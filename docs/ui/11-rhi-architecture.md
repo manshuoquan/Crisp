@@ -2,7 +2,7 @@
 
 > 权威依据：`docs/ui/03-rewrite-proposal.md` §2.3（平台层例外条款）、`docs/ui/05-ui2-architecture.md` §4.2（`CtPaintBackend` 契约）/ §10（D1 记录式批、D2 脏区、D3 clip 记录期消解）、`docs/ui/06-ui3-architecture.md` §4.1（`CtPlatformWindow` 边界）、`AGENTS.md` 六项设计原则。
 > 前置：UI1-UI6 + O4 全部 DEPLOYED_OK。
-> 版本：**rev.5**（rev.1-4 均经架构审查打回；修订逐条记录见 §15-§18）。
+> 版本：**rev.6**（rev.1-5 均经架构审查打回；修订逐条记录见 §15-§19）。
 
 ---
 
@@ -49,7 +49,7 @@
 |-----------|--------|------|
 | 资源 + 管线 + 命令缓冲三层抽象 | ✅ 采用 | 覆盖 D3D11/GL 的最小分层 |
 | 工厂返回指针，调用方 `unique_ptr` 拥有 | ✅ 采用 | 对齐"所有权明确"（P5） |
-| `QRhiResourceUpdateBatch`（每帧一次批量上传） | ✅ 采用 | 对齐 UI2 "一帧一 flush" |
+| 每帧批量上传的**语义**（一次提交、批量生效） | ⚠️ **部分采用**：只取语义；不建 batch 对象（§4.4），上传走 `device.uploadVertices/uploadTexture` | rev.3-5 曾引入 batch 对象，与零分配 ctor 及设备直传双通道冲突，已删除 |
 | 明确"无源码/二进制兼容保证" | ⚠️ 部分 | 内部自用，但接口放独立头边界，允许演进 |
 | 着色器统一编译为 SPIR-V + `.qsb` | ❌ 拒绝 | 需 Qt Shader Tools；改用内置固定着色器（§9A） |
 | `QRhiRenderPassDescriptor` 兼容性校验 | ❌ 拒绝 | 首版只有一条绘制路径，兼容性是常量 |
@@ -224,9 +224,13 @@ inline constexpr std::size_t kMaxVertexBufferBytes =
 ### 4.4 绘制命令与上传批
 
 ```cpp
+/// One draw call. There is NO vertexBuffer field (rev.6): the device owns a
+/// single internal STREAMING vertex buffer, uploadVertices() writes into it,
+/// and draw() reads from it. Leaving a "vertex buffer" pointer here would
+/// give the same object two identities (a pointer the device ignores vs. the
+/// one it actually reads).
 struct CtRhiDrawCmd {
     CtRhiPipeline* pipeline = nullptr;
-    const CtRhiBuffer* vertexBuffer = nullptr;
     std::uint32_t firstVertex = 0, vertexCount = 0;
     const CtRhiTexture* texture = nullptr; ///< nullptr = solid path
     CtRhiRect scissor;                     ///< = flush(damage), see §5.3
@@ -344,10 +348,16 @@ public:
     // compositor (D3D11 Present1); it never limits the copy.
     virtual CtRhiError beginFrame(CtRhiTexture* colorTarget) noexcept = 0;
 
-    /// Upload the vertices of ONE segment with DISCARD semantics (the driver
-    /// may rename the buffer). Safe to call many times per frame: the
-    /// backend uploads the next segment only after the previous draw was
-    /// recorded, so there is no GPU hazard.
+    /// Upload the vertices of ONE segment into the device's internal
+    /// STREAMING vertex buffer with DISCARD semantics (the driver may rename
+    /// the buffer). Safe to call many times per frame: the backend uploads
+    /// the next segment only after the previous draw was recorded, so there
+    /// is no GPU hazard.
+    ///
+    /// OWNERSHIP (rev.6, resolves the two-identities defect): the buffer is
+    /// created BY THE DEVICE during beginFrame()/init() with
+    /// `{ sizeBytes = kMaxVertexBufferBytes, dynamic = true }`; it is never
+    /// exposed to the caller and never appears in a draw command.
     virtual CtRhiError uploadVertices(const CtRhiVertex* verts,
                                       std::uint32_t count) noexcept = 0;
     /// Upload a texture sub-rect (atlas patches).
@@ -390,9 +400,10 @@ public:
                       const CtRhiSize& surfaceSize) noexcept;
     ~CtRhiPaintBackend() override;
 
-    /// Allocate the CPU scratch (1.25 MB), create m_colorTarget / the vertex
-    /// buffer / both pipelines, and init the atlas pages. Call once, on the
-    /// device's thread. On failure the backend stays inert (G6).
+    /// Allocate the CPU scratch (1.25 MB), create m_colorTarget and both
+    /// pipelines, and init the atlas pages. Call once, on the device's
+    /// thread. (The STREAMING VERTEX BUFFER is the DEVICE's, not the
+    /// backend's - see uploadVertices().) On failure the backend stays inert (G6).
     ///
     /// ALLOCATION FAILURE IS MAPPED, NOT FATAL: the body wraps every
     /// allocation in `new (std::nothrow)` (or try/catch around
@@ -453,7 +464,6 @@ private:
     /// The AUTHORITATIVE image (section 5.0): persists across frames, so a
     /// damage-only repaint keeps the untouched pixels.
     std::unique_ptr<CtRhiTexture> m_colorTarget;
-    std::unique_ptr<CtRhiBuffer> m_vertexBuffer;
     std::unique_ptr<CtRhiPipeline> m_solidPipeline;
     std::unique_ptr<CtRhiPipeline> m_glyphPipeline;
     /// Pre-allocated CPU scratch (kMaxVertices) - the zero-alloc path.
@@ -465,8 +475,11 @@ private:
     /// (rev.4 carried both).
     CtRhiDrawCmd m_batch{};
     bool m_ready = false;
+    /// The size passed to the constructor (used by init() unless a
+    /// resizeSurface() arrived first).
+    CtRhiSize m_surfaceSize{};
     /// The size to use at init(): set by a resizeSurface() that arrives
-    /// BEFORE init() (section 5.5). Zero means "use the ctor size".
+    /// BEFORE init() (section 5.5). Zero means "use m_surfaceSize".
     CtRhiSize m_pendingSize{};
     /// Cross-frame phase ring (section 7B): 256 records, no per-record
     /// allocation.
@@ -539,7 +552,17 @@ public:
     /// Upload the pending patches through the device (the SINGLE upload
     /// channel - there is no batch object, section 4.4). Returns kOk when
     /// there was nothing to upload.
-    CtRhiError uploadPatches(CtRenderDevice& device) noexcept;
+    /// Upload the pending patches through the device (the SINGLE upload
+    /// channel - no batch object, section 4.4).
+    ///
+    /// POST-CONDITION: on success the patch list is CLEARED (clearPatches()
+    /// runs inside); on failure the list is KEPT so the next frame retries.
+    /// Returns kOk when there was nothing to upload.
+    ///
+    /// STAGING (W3): the coverage pixels are copied into a PRE-ALLOCATED
+    /// staging block owned by the atlas - sized
+    /// `kMaxPatchesPerFrame * kMaxGlyphPixels` bytes (worst case), allocated
+    /// in initPages(). No per-glyph allocation on the frame path (G5).
 
 private:
     struct Slot; ///< implementation detail (hash -> cell, page allocator)
@@ -720,7 +743,7 @@ CtBackingStore::flush()   -> backend->present(dirty)   // 依返回值写 kPaint
 | 阶段 | RHI 动作 | present? |
 |------|----------|----------|
 | `submitCommands` | 只保存指针（契约允许指针在同步 flush 前有效） | — |
-| `flush` | **翻译 → 组装 uploads → `beginFrame` → `draw` → `endFrame`** | **否** |
+| `flush` | **`beginFrame(m_colorTarget)` → 上传 atlas patch → 翻译并分段 `uploadVertices` → `draw` → `endFrame`**（顺序见 §5.2） | **否** |
 | `present(rect)` | 调设备 `present()`，`CtRhiError` → bool | **是（唯一一次）** |
 
 **J2 契约因此成立**：`present()` 返回 false → `CtBackingStore` 不写 `kPainted`、不清 damage（UI2 §7.1 原语义）。`endFrame()` 只结束命令录制，**不**触碰交换链。
@@ -737,7 +760,7 @@ CtBackingStore::flush()   -> backend->present(dirty)   // 依返回值写 kPaint
 ```
 flush(damage):
   1. m_vertexCount = 0; m_stats 计数清零; m_trace 记录 kFrameBegin
-     device.beginFrame(m_colorTarget)          // 渲染目标 = 持久目标
+     device.beginFrame(m_colorTarget)          // 渲染目标 = 持久目标（必须先于上传）
      m_atlas.uploadPatches(device)             // 上一帧登记的字形 patch
   2. for cmd in pendingCmds:                   // 单遍
        需要 solid 批（fillRect）:
@@ -757,7 +780,6 @@ flush(damage):
 
 flushBatch():
   device.uploadVertices(m_vertexScratch, m_vertexCount)   // DISCARD
-  m_batch.vertexBuffer  = 顶点缓冲
   m_batch.firstVertex   = 0        // ← 段相对：每次 upload 都从 0 开始
   m_batch.vertexCount   = m_vertexCount
   device.draw(&m_batch, 1)         // 单批提交
@@ -783,6 +805,21 @@ flushBatch():
 **为什么接受这个权衡**：备选"帧内二次上传"要么需要缓存整帧顶点（与分段上传冲突），
 要么翻译两遍（CPU 翻倍）。字形插入是**一次性事件**（每个 (font, cp) 一次），延迟一帧
 在 UI 上不可见。这是**显式登记并有测试锁定**的语义。
+
+**`flush()` 内的错误处置（rev.6 明确，W5 遗留）**
+
+`flush` 是基类的 `void` 函数，无法返回错误；而 §6 要求 `beginFrame → draw → endFrame`
+严格成对。因此：
+
+| 失败点 | 行为 |
+|--------|------|
+| `beginFrame` 失败 | **不**调用 `endFrame`、不 `draw`；记 `stats().lastError`、trace `kDegraded`；本帧视为未绘制（`present` 将失败 → J2 生效） |
+| `uploadVertices` / `uploadTexture` 失败 | 跳过该段（不 `draw` 该段），记 `lastError` + trace；继续后续段 |
+| `draw` 失败 | 记 `lastError` + trace；继续（GPU 命令已记录） |
+| `endFrame` 失败 | 记 `lastError` + trace `kDegraded`；`present` 将失败 |
+| 任意失败累计后 | `present()` 返回 false → `CtBackingStore` 不写 `kPainted`、不清 damage → 下一帧重绘（幂等，§5.0） |
+
+**绝不在失败后补调 `endFrame`**：那会破坏帧严格性（§6），且驱动侧状态未定义。
 
 ### 5.3 合批规则（修正 rev.1 的 scissor 误用 C2）
 
@@ -900,6 +937,10 @@ kMaxVertices = 65536
 
 **为什么与 `kMaxPaintCmds` 无关**：一条 `drawText` 产生 `6 × 字符数` 顶点；按 `8192 × 6` 推算，一个文本帧立即溢出（rev.1 C8）。
 
+**atlas 暂存块（W3 补齐预算）**：`kMaxPatchesPerFrame(8) x kMaxGlyphPixels`。
+首版按 64x64 单字形上限估算 = 8 x 4096 B = 32 KB（不是 §7.2 的 1.25 MB 量级，
+但必须计入总预算）。实际字形远小于该上限；超过上限的字形不缓存（走跳过路径）。
+
 **多窗口**：每窗口 × 每后端常驻 1.25 MB；32 位进程下 4 窗口 = 5 MB（可接受）；更紧时按 surface 分级（演进点）。
 
 **超限**：顶点耗尽 → **中途 `flushBatch()` 续批**（零分配，代价是 draw 数上升），`stats().batches++`。
@@ -908,7 +949,7 @@ kMaxVertices = 65536
 
 - atlas 首次插入字形（平台 rasterizer 内部可能临时分配）；
 - atlas 页满时的**页扩容/重建**（§7.4）；
-- 后端构造期一次性分配（顶点缓冲、atlas 纹理、上传批）。
+- **init() 期**一次性分配（`m_vertexScratch`、`m_colorTarget`、两条管线、atlas 页纹理；**无上传批**）。ctor 零分配；流式顶点缓冲由**设备**持有（§4.6）。
 
 以上**不在**逐帧热路径。
 
@@ -1058,6 +1099,12 @@ public:
 |  |  | flush/present 返回 false、有 kDegraded trace |
 | **Null** | resizeSurface | 调用后目标尺寸变化；失败 -> inert + 不产生 kSurfaceResized |
 | **Null** | trace 通道 | solid/glyph 交替 -> kBatchFlush 记录数 == Stats::batches |
+| **Null** | beginFrame 失败 | 注入失败 -> 不调 endFrame、不 draw；`lastError` 置位、
+|  |  | trace 有 `kDegraded`；`present()` 返回 false（§5.3 错误表 + J2） |
+| **Null** | 段上传失败 | 注入 uploadVertices 失败 -> 跳过该段、其余段仍绘制、
+|  |  | `lastError` 置位（不中断整帧） |
+| **Null** | 顶点缓冲归属 | 后端不持有顶点缓冲（成员表无该字段）；整帧 draw 的
+|  |  | 顶点全部来自 device 的流式缓冲（§4.6 所有权契约） |
 | **atlas** | 跨页 patch | 一帧新字形落在两页 -> patchCount()==2、两个 Patch 都上传 |
 | **Ref** | readRenderTarget 错误通道 | Ref 只支持 RGBA8 -> 请求 R8 得 kUnsupportedFormat |
 | **Ref** | 持久性 / damage 语义 | 画满帧 -> 只 flush 小块 damage -> damage 外像素不变；
@@ -1318,6 +1365,24 @@ N1/N2/N4/N5/W5/S1 部分解决；另指出 7 项会导致 **RHI1a 直接编码�
 | W1' | `m_batches[64]` 与即时 flush 重叠 | 改为单个 `m_batch`；不变量 `draw 次数 == Stats::batches` | §4.7, §8 |
 | W2' | 段内 `firstVertex` 未定义 | **段相对，恒为 0**（DISCARD） | §5.2 |
 | S1' | `pageIndex` 与纹理指针重复 | 删除 `pageIndex` | §4.7 |
+
+---
+
+## 19. 修订记录（rev.5 -> rev.6）
+
+rev.5 复审结论：**只剩 1 项阻断（M1）**，其余为同批文档修正与非阻塞补注。
+
+| # | rev.5 缺陷 | rev.6 修订 | 位置 |
+|---|-----------|-----------|------|
+| M1 | **顶点缓冲身份双源**：`uploadVertices` 无 buffer 参数、`CtRhiDrawCmd::vertexBuffer` 要求一个指针、后端又持有 `m_vertexBuffer`，三处无法闭合，`flushBatch()` 写不出合法 draw cmd | 采用方案 (a)：**流式顶点缓冲归设备**。删除 `CtRhiDrawCmd::vertexBuffer` 字段与后端的 `m_vertexBuffer` 成员；`uploadVertices` 注释明确 buffer 由设备以 `{kMaxVertexBufferBytes, dynamic=true}` 创建、永不外露 | §4.4, §4.6, §4.7 |
+| M2 | §7.3 仍写"后端构造期一次性分配（…上传批）" | 改为"**init() 期**一次性分配（scratch / colorTarget / 管线 / atlas 页），无上传批；流式顶点缓冲归设备" | §7.3 |
+| W1 | §5.1 与 §5.2 的上传/beginFrame 顺序不一致 | §5.1 行改写为与 §5.2 完全一致的顺序（beginFrame → atlas patch → 分段上传 → draw → endFrame） | §5.1, §5.2 |
+| W2 | §5.5 说 init 用"ctor 尺寸"，但成员表无该字段 | 新增 `m_surfaceSize`（ctor 保存），`m_pendingSize` 为其覆盖值 | §4.7 |
+| W3 | atlas 暂存像素的容量与归属未定义 | 明确：atlas 持有**预分配**暂存块（`kMaxPatchesPerFrame x kMaxGlyphPixels`，首版约 32 KB），在 `initPages()` 分配，帧路径零分配 | §4A.1, §7.2 |
+| W4 | `uploadPatches()` 后置条件未定义 | 明确：成功则内部 `clearPatches()`；失败则**保留**以便下帧重试 | §4A.1 |
+| W5 | `flush()` 内各调用失败的处置未定义 | 新增错误处置表：`beginFrame` 失败**不补调 endFrame**、不 draw；段上传失败只跳过该段；累计失败使 `present` 失败（J2 → 下帧重绘，幂等） | §5.3 |
+| W6 | §2.1 对照表把 QRhi 批量上传记为"✅ 采用" | 该行在 rev.5 已随类型删除；现记为"**部分采用**：只取语义，不建 batch 对象" | §2.1 |
+| S1b | `CtRhiDrawCmd::vertexBuffer` 保留但恒被忽略 | 已随 M1 **删除字段**（类型即契约） | §4.4 |
 
 ---
 
