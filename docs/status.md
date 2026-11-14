@@ -14,7 +14,7 @@
 | UI 控件 | `crisp::ui` | `QWidget` / `QPainter` / `QStyle` / `QLayout` / QPA 平台窗口 | UI1-UI5 + O4 | ✅ 全部落地（含控件树级双跑） |
 | Qt 桥 | `crisp::event`（bridge 层） | 无（兼容层） | M3/M4 | ✅ 双跑验证通过 |
 
-**代码量**：`src/` 4 个库（event / thread / ui / bridge）+ `src/ui/platform/` 平台层 10 文件；`tests/` 21 个测试 TU + dual 后端；ctest **12/12** 全绿（UI5 新增 7 例 + O4 双跑 3 项）。
+**代码量**：`src/` 4 个库（event / thread / ui / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 24 个测试 TU + dual 后端；ctest **14/14** 全绿（UI6 新增扩展控件 3 TU + 生成器单元 9 例 + 黄金生成头 2 例）。
 
 ---
 
@@ -116,6 +116,7 @@
 | UI4 | `CtLabel` / `CtPushButton` / `CtLineEdit` / `CtBoxLayout` / `CtFocusChain` | ✅ 已落地（07 架构规范） |
 | UI5 | `CtStyle` / `CtBasicStyle` 三原色集 + 控件绘制委托 | ✅ 已落地（08 架构规范） |
 | O4 | 控件树级完整双跑（Win32 vs Qt 宿主字节一致） | ✅ 已落地（09 收尾文档） |
+| UI6 | `CtCheckBox` / `CtScrollBar` / `CtComboBox` + 新语义载荷 + `tools/ui6_builder` 声明式 UI 生成器 | ✅ 已落地（10 架构规范） |
 
 ### 4.3 对比 Qt 的提升
 
@@ -181,16 +182,18 @@
 
 | 套件 | 用例数 | 内容 |
 |------|--------|------|
-| `event_tests` | 39 | M1 同步 + M2 异步核心 |
-| `thread_tests` | 42 | MT1-MT3 |
-| `ui_tests` | 103 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比） |
+| `event_tests` | 49 | M1 同步 + M2 异步核心 |
+| `thread_tests` | 37 | MT1-MT3 |
+| `ui_tests` | 121 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式 + UI6 扩展控件（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比） |
 | `ui3_platform_tests` | 11 | Win32 消息映射 + 双击回归 + 平台窗口 + GDI 全链路 |
 | `ui3_qt_mapper_tests` | 7 | Qt 桥映射 + 跨模式一致性 + 零分配 |
 | `qt_bridge_tests` | 30 | M3/M4 桥 + 翻译器 + 事件源 |
 | `dual_run_qt` / `dual_run_bridge` / `dual_compare` | 3 | M3/M4 双后端字节比对 |
 | `dual_run_ui_win32` / `dual_run_ui_qt` / `dual_ui_compare` | 3 | O4 控件树级双跑：同一控件树双模式字节一致（text/timestamp 排除） |
+| `ui6_builder_tests` | 9 | 生成器三段（词法/语法/生成）+ U6-D8 确定性 + 非法 DSL 拒绝 |
+| `ui6_golden_tests` | 2 | 生成头编译 + 构建完整控件树（结构/id/文本/checked/items） |
 
-**ctest 总计：12/12 通过（100%）**（注册来源：`tests/{event,thread,ui,bridge}/CMakeLists.txt`，共 12 个 add_test）。
+**ctest 总计：14/14 通过（100%）**（注册来源：`tests/{event,thread,ui,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 14 个 add_test）。
 
 ---
 
@@ -198,7 +201,8 @@
 
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
-| UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ⬜ 可选 |
+| UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ✅ 已落地 |
+| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + D3D11/OpenGL 后端）+ 渲染目标/纹理/管线状态 + 与 `CtPaintBackend` 的桥接 | 🔜 **下一阶段（规划中）** |
 | MT4 | work-stealing / `CtPromise<T>` | ⬜ 可选 |
 | 事件系统加固 | 对象池、flat-map、`CtOpaqueEvent` | ⬜ |
 | 跨平台 | Qt 宿主模式完整双跑（非 Win32 环境验证） | ⬜ |

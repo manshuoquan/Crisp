@@ -20,19 +20,28 @@
 #include "event/ct_dispatcher.h"         // crisp::event::CtDispatcher
 #include "event/ct_event_set.h"          // crisp::event::CtEventSet
 #include "event/ct_focus_payload.h"      // crisp::input::CtFocusPayload
+#include "event/ct_scroll_changed_payload.h"  // crisp::input::CtScrollChangedPayload (UI6)
+#include "event/ct_selection_changed_payload.h" // crisp::input::CtSelectionChangedPayload (UI6)
 #include "event/ct_text_changed_payload.h" // crisp::input::CtTextChangedPayload
 #include "event/ct_thread_affinity.h"    // crisp::event::CtThreadId
+#include "event/ct_toggled_payload.h"    // crisp::input::CtToggledPayload (UI6)
 
 namespace crisp::ui {
 
-/// The closed event set of UI4 semantic events (docs/ui/03-rewrite-
-/// proposal.md §4.4). The dispatcher of this set carries the widget-level
-/// semantic payloads ONLY — raw input (CtMousePayload/CtKeyPayload) lives
-/// in the UI3 CtUiEventSet queue, never here.
+/// The closed event set of UI4+UI6 semantic events (docs/ui/03-rewrite-
+/// proposal.md §4.4 + docs/ui/10-ui6-architecture.md §3.4). The
+/// dispatcher of this set carries the widget-level semantic payloads
+/// ONLY — raw input (CtMousePayload/CtKeyPayload) lives in the UI3
+/// CtUiEventSet queue, never here. UI6 EXTENDS the set (append-only,
+/// backward compatible — the compile-time closed set grows, existing
+/// payloads and callers are unchanged).
 using CtSemanticEventSet = crisp::event::CtEventSet<
     crisp::input::CtClickPayload,
     crisp::input::CtTextChangedPayload,
-    crisp::input::CtFocusPayload>;
+    crisp::input::CtFocusPayload,
+    crisp::input::CtToggledPayload,          ///< (UI6) checkbox toggle
+    crisp::input::CtScrollChangedPayload,    ///< (UI6) scroll-bar value change
+    crisp::input::CtSelectionChangedPayload>; ///< (UI6) combo selection commit
 
 /// (UI4) Look up the semantic dispatcher for the current thread, creating
 /// it on first use (one per thread, shared across the thread's widgets).

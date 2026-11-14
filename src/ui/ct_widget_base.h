@@ -27,8 +27,11 @@
 #include "event/ct_click_payload.h"     // crisp::input::CtClickPayload (UI4)
 #include "event/ct_focus_payload.h"     // crisp::input::CtFocusPayload (UI4)
 #include "event/ct_receiver.h"      // crisp::event::CtReceiver (base class)
+#include "event/ct_scroll_changed_payload.h" // crisp::input::CtScrollChangedPayload (UI6)
+#include "event/ct_selection_changed_payload.h" // crisp::input::CtSelectionChangedPayload (UI6)
 #include "event/ct_text_changed_payload.h" // crisp::input::CtTextChangedPayload (UI4)
 #include "event/ct_thread_affinity.h" // crisp::event::CtThreadId
+#include "event/ct_toggled_payload.h" // crisp::input::CtToggledPayload (UI6)
 #include "ct_dispatcher_registry.h" // CtSemanticEventSet (UI4)
 #include "ct_geometry.h"            // CtRect / CtRegion
 #include "ct_paint_backend.h"       // CtPaintBackend (sizeHint signature, UI4)
@@ -148,8 +151,10 @@ public:
     CtRect geometry() const noexcept { return m_geometry; }
 
     /// Set the widget's geometry; negative width/height are normalized to
-    /// zero (§3.4 normalization contract).
-    void setGeometry(const CtRect& rect);
+    /// zero (§3.4 normalization contract). Virtual so container-style
+    /// widgets (UI6: CtComboBox places its drop rows relative to its own
+    /// rect) can re-place children when the owner relayouts.
+    virtual void setGeometry(const CtRect& rect);
 
     /// Widget-local size.
     int width() const noexcept { return m_geometry.width; }
@@ -237,6 +242,30 @@ public:
                                                           name);
     }
 
+    /// (UI6) Bind a toggle handler (CtToggledPayload).
+    crisp::event::CtHandlerToken bindToggledHandler(
+        crisp::event::CtHandler<crisp::input::CtToggledPayload> handler,
+        std::string_view name = {}) {
+        return bindSemantic<crisp::input::CtToggledPayload>(std::move(handler),
+                                                            name);
+    }
+
+    /// (UI6) Bind a scroll-changed handler (CtScrollChangedPayload).
+    crisp::event::CtHandlerToken bindScrollChangedHandler(
+        crisp::event::CtHandler<crisp::input::CtScrollChangedPayload> handler,
+        std::string_view name = {}) {
+        return bindSemantic<crisp::input::CtScrollChangedPayload>(
+            std::move(handler), name);
+    }
+
+    /// (UI6) Bind a selection-changed handler (CtSelectionChangedPayload).
+    crisp::event::CtHandlerToken bindSelectionChangedHandler(
+        crisp::event::CtHandler<crisp::input::CtSelectionChangedPayload> handler,
+        std::string_view name = {}) {
+        return bindSemantic<crisp::input::CtSelectionChangedPayload>(
+            std::move(handler), name);
+    }
+
     /// True if `px`/`py` (widget-local) is inside this widget's bounds.
     bool hitTest(int px, int py) const noexcept {
         return m_geometry.contains(px, py);
@@ -264,8 +293,10 @@ public:
 
     /// (UI4) Set the focus flag (hasFocus) and record the widget trace
     /// (kFocusIn with the focus direction). Called by CtFocusChain only —
-    /// the chain is the SINGLE focus owner.
-    void setFocusFlag(bool focused) noexcept;
+    /// the chain is the SINGLE focus owner. Virtual so container widgets
+    /// (UI6: CtComboBox folds its drop-down on focus loss) can observe the
+    /// kFocusOut transition (same precedent as setGeometry's virtual).
+    virtual void setFocusFlag(bool focused) noexcept;
 
     /// (UI4) Emit a CtFocusPayload (gained) to this widget's handlers —
     /// called by CtFocusChain when focus enters. The direction is the

@@ -139,7 +139,14 @@ void CtWidgetBase::setVisible(bool visible) noexcept {
 void CtWidgetBase::setEnabled(bool enabled) noexcept {
     if (!assertSameThread())
         return;
+    if (m_state.enabled == enabled)
+        return;
     m_state.enabled = enabled;
+    // The disabled state changes the style's text color (kDisabled), so the
+    // widget must repaint. Doing it HERE (not in a derived override) keeps
+    // the behavior uniform through a CtWidgetBase* (UI6 audit: a derived,
+    // non-virtual re-declaration would silently skip this).
+    markDamage(geometry());
 }
 
 void CtWidgetBase::dispatchInput(

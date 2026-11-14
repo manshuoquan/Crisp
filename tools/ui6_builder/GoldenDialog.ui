@@ -1,0 +1,14 @@
+# GoldenDialog.ui - golden sample for the ui6_builder tests.
+# Line-based DSL (docs/ui/10-ui6-architecture.md section 3.5).
+
+window "GoldenDialog" {
+  vbox {
+    label "Name:" id=nameLabel
+    lineedit "edit" id=name
+    hbox {
+      checkbox "Enable" id=enabled checked
+      button "OK" id=ok
+      combobox "select" id=choice { item "A" item "B" }
+    }
+  }
+}

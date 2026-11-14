@@ -21,6 +21,9 @@ add_executable(ui_tests
     test_ct_box_layout.cpp       # UI4: two-pass layout golden cases
     test_ct_focus_chain.cpp      # UI4: focus stepping + trace pairing
     test_ct_style_basic.cpp      # UI5: style palette + paint delegation
+    test_ct_check_box.cpp        # UI6: checkbox toggle + payload + paint
+    test_ct_scroll_bar.cpp       # UI6: scroll value/drag/step + paint
+    test_ct_combo_box.cpp        # UI6: combo open/close + selection + paint
 )
 
 # Reuse the event test harness header (project rule: hand-written, no mock).

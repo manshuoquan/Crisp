@@ -15,6 +15,7 @@
 | 07 | [07-ui4-architecture.md](./07-ui4-architecture.md) | UI4 架构规范：基础控件集 + 布局 + 焦点链 |
 | 08 | [08-ui5-architecture.md](./08-ui5-architecture.md) | UI5 架构规范：样式系统 + 绘制委托 |
 | 09 | [09-ui3-o4-dual-run.md](./09-ui3-o4-dual-run.md) | UI3 O4 收尾：控件树级完整双跑（本文档，新建） |
+| 10 | [10-ui6-architecture.md](./10-ui6-architecture.md) | UI6 架构规范：扩展控件（复选框/滚动条/组合框）+ 声明式 UI 生成器 |
 
 ## 里程碑
 
@@ -27,7 +28,7 @@
 | UI4 | 基础控件集 + 布局 + 焦点链：`CtLabel`/`CtPushButton`/`CtLineEdit` + `CtBoxLayout` + `CtFocusChain` | ✅ 已落地（07 架构规范） |
 | UI5 | 样式系统：`CtStyle` 纯接口 + `CtBasicStyle` 三原色集 + 控件绘制委托 | ✅ 已落地（08 架构规范） |
 | O4 | 控件树级完整双跑（Win32 vs Qt 宿主字节一致，09 收尾） | ✅ 已落地 |
-| UI6 | 扩展控件 + 声明式 UI 工具（可选） | ⬜ 可选未开始 |
+| UI6 | 扩展控件 + 声明式 UI 工具（10 架构规范） | ✅ 已落地（编码+测试全绿，待审计/审查收尾） |
 
 ## 关键咬合点
 

@@ -56,4 +56,12 @@ CtSize CtBasicStyle::sizeHint(const CtWidgetBase& /*w*/) const noexcept {
                   2 * m_palette.verticalPadding + 2 * m_palette.borderWidth};
 }
 
+CtExtendedControlStyle CtBasicStyle::extendedControlStyle(
+    const CtWidgetBase& /*w*/) const noexcept {
+    // (UI6, U6-D6) The DEFAULT extended-control style is a compile-time
+    // constant (the same for every widget — the palette is data, and a
+    // different look is a NEW style, not runtime configuration).
+    return kDefaultExtended;
+}
+
 } // namespace crisp::ui

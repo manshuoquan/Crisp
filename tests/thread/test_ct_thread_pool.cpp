@@ -239,23 +239,38 @@ TEST_CASE(pool_task_trace_records_phases) {
     auto handle = pool.submit<int>([] { return 3; });
     EXPECT_TRUE(handle.waitForDone(5000));
 
+    // waitForDone() is notified by the terminal phase store, which happens
+    // BEFORE the worker records the terminal trace entry (the record is
+    // written after fireCompletion so the snapshot can read the phase).
+    // Poll the bounded trace ring briefly instead of reading it once: a
+    // single read races the worker's own record write.
     std::vector<CtTaskRecord> recs(64);
-    const std::size_t n = pool.copyTaskTrace(recs.data(), recs.size());
-    EXPECT_GE(n, 2u); // kSubmitted + terminal
-
     bool sawSubmitted = false, sawRunning = false, sawTerminal = false;
-    for (std::size_t i = 0; i < n; ++i) {
-        if (recs[i].phase == CtTaskPhase::kSubmitted)
-            sawSubmitted = true;
-        if (recs[i].phase == CtTaskPhase::kRunning)
-            sawRunning = true;
-        if (recs[i].phase == CtTaskPhase::kCompleted ||
-            recs[i].phase == CtTaskPhase::kCancelled)
-            sawTerminal = true;
-        if (recs[i].phase == CtTaskPhase::kCompleted) {
-            EXPECT_NE(recs[i].workerThread, 0u); // ran on a real worker
+    std::size_t n = 0;
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+    for (int attempt = 0; attempt < 200; ++attempt) {
+        n = pool.copyTaskTrace(recs.data(), recs.size());
+        sawSubmitted = sawRunning = sawTerminal = false;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (recs[i].phase == CtTaskPhase::kSubmitted)
+                sawSubmitted = true;
+            if (recs[i].phase == CtTaskPhase::kRunning)
+                sawRunning = true;
+            if (recs[i].phase == CtTaskPhase::kCompleted ||
+                recs[i].phase == CtTaskPhase::kCancelled)
+                sawTerminal = true;
+            if (recs[i].phase == CtTaskPhase::kCompleted) {
+                EXPECT_NE(recs[i].workerThread, 0u); // ran on a real worker
+            }
         }
+        if (sawTerminal)
+            break;
+        if (std::chrono::steady_clock::now() >= deadline)
+            break; // bounded: fail below rather than hang
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+    EXPECT_GE(n, 2u); // kSubmitted + terminal
     EXPECT_TRUE(sawSubmitted);
     EXPECT_TRUE(sawRunning); // code-review WARN-2: in-flight phase recorded
     EXPECT_TRUE(sawTerminal);

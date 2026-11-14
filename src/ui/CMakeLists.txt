@@ -25,6 +25,9 @@ add_library(crisp_ui STATIC
     ct_box_layout.cpp         # UI4: two-pass box layout
     ct_focus_chain.cpp        # UI4: explicit focus chain
     ct_style_basic.cpp        # UI5: basic style (compile-time palette)
+    ct_check_box.cpp          # UI6: checkbox (explicit checked state)
+    ct_scroll_bar.cpp         # UI6: scroll bar (range/value + drag)
+    ct_combo_box.cpp          # UI6: combo box (closed/open + drop-down)
 )
 
 # platform layer (WARN-5: REQUIRED on Win32, README exception clause):

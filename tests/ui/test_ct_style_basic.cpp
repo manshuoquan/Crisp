@@ -12,6 +12,8 @@
 
 #include "ui/ct_style_basic.h"
 #include "ui/ct_push_button.h"
+#include "ui/ct_check_box.h"
+#include "ui/ct_combo_box.h"
 #include "ui/ct_label.h"
 #include "ui/ct_line_edit.h"
 #include "ui/ct_paint_backend.h"
@@ -23,7 +25,10 @@
 
 using crisp::ui::CtBasicStyle;
 using crisp::ui::CtButtonState;
+using crisp::ui::CtCheckBox;
+using crisp::ui::CtComboBox;
 using crisp::ui::CtColor;
+using crisp::ui::CtExtendedControlStyle;
 using crisp::ui::CtLabel;
 using crisp::ui::CtLineEdit;
 using crisp::ui::CtPaintBackend;
@@ -59,6 +64,22 @@ public:
     }
     CtSize sizeHint(const CtWidgetBase&) const noexcept override {
         return CtSize{20, 10};
+    }
+    CtExtendedControlStyle extendedControlStyle(
+        const CtWidgetBase&) const noexcept override {
+        // (UI6, U6-D6) A DISTINCT extended palette — the P3 assertion
+        // driver for the extended controls.
+        CtExtendedControlStyle ext;
+        ext.checkBoxBoxBorder = CtColor{9, 9, 9, 255};
+        ext.checkBoxBoxFill = CtColor{8, 8, 8, 255};
+        ext.checkMark = CtColor{7, 7, 7, 255};
+        ext.comboArrow = CtColor{6, 6, 6, 255};
+        ext.scrollTrack = CtColor{5, 5, 5, 255};
+        ext.scrollThumb = CtColor{4, 4, 4, 255};
+        ext.comboArrowWidthPx = 16;
+        ext.checkBoxBoxSizePx = 16;
+        ext.scrollBarThicknessPx = 16;
+        return ext;
     }
 };
 
@@ -216,6 +237,81 @@ TEST_CASE(style_label_paints_text_with_style_color)
     // with the style's text color. Assert the first glyph cell pixel.
     const CtColor textPx = backend.pixel(1, 5);
     EXPECT_EQ(textPx, CtBasicStyle::kDefaultPalette.textNormal);
+}
+
+TEST_CASE(style_extended_size_drives_checkbox_and_combo_paint)
+{
+    // K1 gap (audit): the extendedControlStyle DIMENSIONS must actually
+    // drive layout/paint, not just the colors. CtDistinctStyle reports the
+    // same 16px sizes as the default, so use a dedicated small-box style.
+    // CtBasicStyle is final, so delegate to a concrete instance instead of
+    // deriving from it.
+    class CtSmallBoxStyle final : public CtStyle {
+    public:
+        CtColor textColor(const CtWidgetBase& w) const noexcept override {
+            return m_base.textColor(w);
+        }
+        CtColor backgroundColor(const CtWidgetBase& w) const noexcept override {
+            return m_base.backgroundColor(w);
+        }
+        CtColor borderColor(const CtWidgetBase& w) const noexcept override {
+            return m_base.borderColor(w);
+        }
+        int borderWidth(const CtWidgetBase& w) const noexcept override {
+            return m_base.borderWidth(w);
+        }
+        CtColor textColorForState(const CtWidgetBase& w,
+                                  CtButtonState s) const noexcept override {
+            return m_base.textColorForState(w, s);
+        }
+        CtSize sizeHint(const CtWidgetBase& w) const noexcept override {
+            return m_base.sizeHint(w);
+        }
+        CtExtendedControlStyle extendedControlStyle(
+            const CtWidgetBase& w) const noexcept override {
+            CtExtendedControlStyle ext = m_base.extendedControlStyle(w);
+            ext.checkBoxBoxSizePx = 8; // half the default box
+            ext.comboArrowWidthPx = 8; // half the default arrow
+            return ext;
+        }
+
+    private:
+        CtBasicStyle m_base;
+    };
+
+    auto root = CtWidgetBase::create();
+    auto cb = CtCheckBox::create(root, u"Hi");
+    cb->setGeometry(CtRect{0, 0, 80, 24});
+
+    CtSmallBoxStyle small;
+    cb->setStyle(&small);
+
+    // sizeHint shrinks by exactly (16 - 8) = 8 px.
+    CtPaintBackendPixelBuffer backend(CtSize{100, 50});
+    const int smallHint = cb->sizeHint(backend).width;
+    cb->setStyle(nullptr);
+    const int defaultHint = cb->sizeHint(backend).width;
+    EXPECT_EQ(defaultHint - smallHint, 8);
+
+    // Paint: the box is 8x8 now, so the pixel just outside the smaller box
+    // (x = 9 + 8 = 17) is the background, while at the default it is fill.
+    cb->setStyle(&small);
+    CtPaintBackendPixelBuffer smallPixels(CtSize{100, 50});
+    CtPainter painterSmall;
+    EXPECT_TRUE(painterSmall.begin(smallPixels));
+    cb->paint(painterSmall, cb->geometry());
+    painterSmall.end();
+    EXPECT_NE(smallPixels.pixel(17, 12),
+              CtBasicStyle::kDefaultExtended.checkBoxBoxFill);
+
+    // The combo arrow follows the same rule (arrow narrower by 8px).
+    auto combo = CtComboBox::create(root, u"pick");
+    combo->addItem(u"A");
+    combo->setGeometry(CtRect{0, 0, 120, 24});
+    const int comboSmall = combo->sizeHint(backend).width;
+    combo->setStyle(&small);
+    const int comboSmallStyled = combo->sizeHint(backend).width;
+    EXPECT_EQ(comboSmall - comboSmallStyled, 8);
 }
 
 } // namespace (anonymous)

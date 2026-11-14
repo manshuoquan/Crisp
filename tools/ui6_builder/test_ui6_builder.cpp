@@ -1,0 +1,311 @@
+// test_ui6_builder.cpp - UI6 generator unit tests (tools/ui6_builder).
+//
+// Covers the THREE stages (docs/ui/10-ui6-architecture.md section 3.5 + section 4):
+//   lexical     - tokenization + U6-D8 input normalization (BOM/CRLF/
+//                 comment/trailing-whitespace/blank-line collapsing);
+//   syntactic   - parseUi: window/layout/control/attrs/item structure,
+//                 duplicate-id + bad-identifier rejection;
+//   generation  - generateHeader determinism (two runs byte-identical),
+//                 the golden-sample header COMPILES and builds the tree
+//                 (structure/id/text/checked/items asserted).
+//
+// Hand-written test doubles, no mock framework (project rule). The test
+// TU compiles ui6_builder.cpp into itself (UI6_BUILDER_NO_MAIN) and brings
+// its own main() via the shared ui test harness.
+
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+
+#include "ui6_builder.h"
+
+#include "test_harness.h" // ::test::CtTestRegistry (tests/ui harness)
+
+using crisp::ui6::generateHeader;
+using crisp::ui6::parseUi;
+using crisp::ui6::CtUi6Window;
+
+namespace {
+
+/// The golden sample (identical to tools/ui6_builder/golden_dialog.ui).
+const char* kGolden = R"ui(
+# golden_dialog.ui - golden sample.
+window "GoldenDialog" {
+  vbox {
+    label "Name:" id=nameLabel
+    lineedit "edit" id=name
+    hbox {
+      checkbox "Enable" id=enabled checked
+      button "OK" id=ok
+      combobox "select" id=choice { item "A" item "B" }
+    }
+  }
+}
+)ui";
+
+TEST_CASE(lexer_normalizes_input_u6d8)
+{
+    // BOM + CRLF + comments + trailing whitespace + blank-line runs: the
+    // normalized source must collapse to the SAME canonical text.
+    const std::string dirty =
+        "\xEF\xBB\xBF# comment line\r\n"
+        "window \"Dlg\" {\r\n"
+        "  vbox {   \r\n"
+        "# a comment\r\n"
+        "\r\n"
+        "\r\n"
+        "    label \"Hi\"    \r\n"
+        "  }\r\n"
+        "}\r\n";
+    const std::string clean =
+        "window \"Dlg\" {\n"
+        "  vbox {\n"
+        "    label \"Hi\"\n"
+        "  }\n"
+        "}\n";
+
+    // Two runs over the SAME source are byte-identical (determinism) and
+    // the canonical form is a pure function of the content.
+    const CtUi6Window a = parseUi(dirty, "Dlg.ui");
+    const CtUi6Window b = parseUi(dirty, "Dlg.ui");
+    EXPECT_EQ(a.name, b.name);
+    EXPECT_EQ(a.root.entries.size(), b.root.entries.size());
+
+    const std::string ha = generateHeader(a);
+    const std::string hb = generateHeader(b);
+    EXPECT_EQ(ha, hb);
+
+    // The clean form parses to the same tree (the normalization collapsed
+    // the noise; the tree is content-only).
+    const CtUi6Window c = parseUi(clean, "Dlg.ui");
+    EXPECT_EQ(c.name, a.name);
+    EXPECT_EQ(c.root.entries.size(), a.root.entries.size());
+    (void)c;
+}
+
+TEST_CASE(lexer_rejects_bad_characters)
+{
+    bool threw = false;
+    try {
+        parseUi("window \"X\" { vbox { label @ } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    threw = false;
+    try {
+        parseUi("window \"X\" { vbox { label \"unterminated } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+TEST_CASE(parser_rejects_unknown_control)
+{
+    bool threw = false;
+    try {
+        parseUi("window \"X\" { vbox { slider \"S\" } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+TEST_CASE(parser_rejects_duplicate_id)
+{
+    bool threw = false;
+    try {
+        parseUi("window \"X\" { vbox {"
+                " label \"A\" id=dup"
+                " button \"B\" id=dup } }",
+                "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+TEST_CASE(parser_rejects_bad_identifier)
+{
+    bool threw = false;
+    try {
+        parseUi("window \"X\" { vbox { label \"A\" id=BadId } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    threw = false;
+    try {
+        parseUi("window \"X\" { vbox { label \"A\" id=2bad } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+TEST_CASE(parser_rejects_checked_on_non_checkbox)
+{
+    bool threw = false;
+    try {
+        parseUi("window \"X\" { vbox { button \"B\" checked } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+TEST_CASE(parser_builds_golden_tree_structure)
+{
+    const CtUi6Window win = parseUi(kGolden, "GoldenDialog.ui");
+    EXPECT_EQ(win.name, "GoldenDialog");
+
+    // Root: one vbox with two direct entries (label, lineedit) + one
+    // nested hbox (the golden sample's layout nesting is preserved).
+    EXPECT_FALSE(win.root.horizontal);
+    EXPECT_EQ(win.root.entries.size(), 3u);
+    EXPECT_FALSE(win.root.entries[0].isLayout);
+    EXPECT_FALSE(win.root.entries[1].isLayout);
+    EXPECT_TRUE(win.root.entries[2].isLayout);
+
+    const auto& nested = *win.root.entries[2].layout;
+    EXPECT_TRUE(nested.horizontal);
+    EXPECT_EQ(nested.entries.size(), 3u);
+
+    // Checkbox: text + id + checked.
+    const auto& cb = nested.entries[0].widget;
+    EXPECT_EQ(cb.kind, "checkbox");
+    EXPECT_EQ(cb.text, "Enable");
+    EXPECT_EQ(cb.id, "enabled");
+    EXPECT_TRUE(cb.checked);
+
+    // Combobox: placeholder text + id + two items.
+    const auto& combo = nested.entries[2].widget;
+    EXPECT_EQ(combo.kind, "combobox");
+    EXPECT_EQ(combo.text, "select");
+    EXPECT_EQ(combo.id, "choice");
+    EXPECT_EQ(combo.items.size(), 2u);
+    EXPECT_EQ(combo.items[0].text, "A");
+    EXPECT_EQ(combo.items[1].text, "B");
+}
+
+TEST_CASE(generator_is_deterministic)
+{
+    const CtUi6Window win = parseUi(kGolden, "GoldenDialog.ui");
+    const std::string h1 = generateHeader(win);
+    const std::string h2 = generateHeader(win);
+    EXPECT_EQ(h1, h2); // byte-identical (U6-D8 acceptance)
+    EXPECT_FALSE(h1.empty());
+
+    // LF line endings + UTF-8 without BOM (the emitted text is pure ASCII
+    // except the escaped u16 literals).
+    EXPECT_EQ(h1.find("\r\n"), std::string::npos);
+    EXPECT_EQ(h1.find('\xEF'), std::string::npos);
+}
+
+TEST_CASE(generator_emits_expected_header_shape)
+{
+    const CtUi6Window win = parseUi(kGolden, "GoldenDialog.ui");
+    const std::string h = generateHeader(win);
+
+    // The contract: namespace crisp::ui, Ct<Name>Ui struct, members =
+    // ids, inline build<Name>Ui(parent), includes.
+    EXPECT_NE(h.find("namespace crisp::ui"), std::string::npos);
+    EXPECT_NE(h.find("struct CtGoldenDialogUi"), std::string::npos);
+    EXPECT_NE(h.find("std::shared_ptr<CtCheckBox> enabled"), std::string::npos);
+    EXPECT_NE(h.find("std::shared_ptr<CtComboBox> choice"), std::string::npos);
+    EXPECT_NE(h.find("inline CtGoldenDialogUi buildGoldenDialogUi("),
+              std::string::npos);
+    EXPECT_NE(h.find("CtCheckBox::create(ui.root, u\"Enable\")"),
+              std::string::npos);
+    // Every widget gets a UNIQUE local (`w0`, `w1`, ...) - the generated
+    // function must compile (no same-scope redefinition, MUST-1 fix).
+    EXPECT_NE(h.find("auto w0 = CtLabel::create(ui.root, u\"Name:\")"),
+              std::string::npos);
+    EXPECT_NE(h.find("ui.enabled = w2;"), std::string::npos);
+    EXPECT_NE(h.find("w2->setChecked(true)"), std::string::npos);
+    EXPECT_NE(h.find("w4->addItem(u\"A\")"), std::string::npos);
+    EXPECT_NE(h.find("w4->addItem(u\"B\")"), std::string::npos);
+    // The ROOT layout follows the DSL root (vbox -> kVertical, MUST-3).
+    EXPECT_NE(h.find("auto rootLayout = std::make_unique<CtBoxLayout>(\n"
+                     "        CtBoxLayout::Direction::kVertical);"),
+              std::string::npos);
+    EXPECT_NE(h.find("#include \"ui/ct_check_box.h\""), std::string::npos);
+    EXPECT_NE(h.find("#include \"ui/ct_combo_box.h\""), std::string::npos);
+}
+
+TEST_CASE(generator_encodes_utf8_text_as_utf16)
+{
+    // A non-ASCII literal in the DSL is UTF-8. Emitting its raw bytes one
+    // by one as \u00XX would corrupt the text; the generator must decode
+    // the code points first.
+    const std::string src =
+        "window \"U\" {\n  vbox {\n    label \"\xE4\xB8\xAD\xE6\x96\x87\"\n"
+        "  }\n}\n";
+    const CtUi6Window win = parseUi(src, "u.ui");
+    const std::string h = generateHeader(win);
+    // U+4E2D, U+6587
+    EXPECT_NE(h.find("u\"\\u4E2D\\u6587\""), std::string::npos);
+    EXPECT_EQ(h.find("\\u00E4"), std::string::npos); // no raw-byte escape
+}
+
+TEST_CASE(generator_rejects_invalid_utf8_text)
+{
+    // A malformed UTF-8 byte must fail the generation (non-zero exit in the
+    // CLI) instead of silently producing a corrupt literal.
+    bool threw = false;
+    try {
+        const CtUi6Window win =
+            parseUi("window \"U\" {\n  vbox {\n    label \"\xFF\"\n  }\n}\n",
+                    "u.ui");
+        (void)generateHeader(win);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+TEST_CASE(lexer_keeps_hash_inside_string_literals)
+{
+    // '#' is a comment delimiter ONLY outside a "..." literal.
+    const CtUi6Window win = parseUi(
+        "window \"H\" {\n  vbox {\n    label \"a#b\"\n  }\n}\n", "h.ui");
+    EXPECT_EQ(win.root.entries.size(), 1u);
+    EXPECT_EQ(win.root.entries[0].widget.text, "a#b");
+}
+
+TEST_CASE(parser_rejects_excessive_nesting)
+{
+    // Bounded recursion: 100+ nested layouts must be rejected, not crash.
+    std::string src = "window \"Deep\" {\n";
+    for (int i = 0; i < 100; ++i)
+        src += "vbox {\n";
+    src += "label \"x\"\n";
+    for (int i = 0; i < 100; ++i)
+        src += "}\n";
+    src += "}\n";
+
+    bool threw = false;
+    try {
+        parseUi(src, "deep.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+} // namespace (anonymous)
+
+/// The generator test entry point (the ui_tests harness runs registered
+/// cases; this TU's main is used by the standalone ui6_builder_tests).
+int main() {
+    const int failures = ::test::CtTestRegistry::instance().runAll();
+    if (failures == 0) {
+        std::printf("ALL UI6_BUILDER TESTS PASSED\n");
+        return 0;
+    }
+    std::printf("%d UI6_BUILDER TEST(S) FAILED\n", failures);
+    return 1;
+}

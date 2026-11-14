@@ -9,7 +9,10 @@
 #include <cstdint>
 
 #include "ct_button_state.h" // CtButtonState (shared state enum)
+#include "ct_check_box.h"   // kCheckBoxBoxSizePx (UI6 shared constant)
+#include "ct_combo_box.h"   // kComboBoxArrowWidthPx (UI6 shared constant)
 #include "ct_paint_types.h" // CtColor / CtSize
+#include "ct_scroll_bar.h"  // kScrollBarThicknessPx (UI6 shared constant)
 #include "ct_style.h"       // CtStyle (base)
 
 namespace crisp::ui {
@@ -60,9 +63,26 @@ public:
         const CtWidgetBase& w,
         CtButtonState state) const noexcept override;
     CtSize sizeHint(const CtWidgetBase& w) const noexcept override;
+    CtExtendedControlStyle extendedControlStyle(
+        const CtWidgetBase& w) const noexcept override;
 
     /// The active palette (read-only; a different palette is a NEW style).
     const Palette& palette() const noexcept { return m_palette; }
+
+    /// (UI6) The DEFAULT extended-control style (compile-time constants,
+    /// U6-D6). Must not drift from the shared k* constants in the control
+    /// headers (ct_check_box.h/ct_scroll_bar.h/ct_combo_box.h).
+    static constexpr CtExtendedControlStyle kDefaultExtended{
+        /*checkBoxBoxBorder*/ CtColor{120, 120, 120, 255},
+        /*checkBoxBoxFill*/ CtColor{255, 255, 255, 255},
+        /*checkMark*/ CtColor{0, 0, 0, 255},
+        /*comboArrow*/ CtColor{60, 60, 60, 255},
+        /*scrollTrack*/ CtColor{220, 220, 220, 255},
+        /*scrollThumb*/ CtColor{150, 150, 150, 255},
+        /*comboArrowWidthPx*/ kComboBoxArrowWidthPx,
+        /*checkBoxBoxSizePx*/ kCheckBoxBoxSizePx,
+        /*scrollBarThicknessPx*/ kScrollBarThicknessPx,
+    };
 
 private:
     Palette m_palette{kDefaultPalette};

@@ -1,0 +1,106 @@
+// test_golden_generated.cpp - golden-sample GENERATED-header test
+// (UI6 section 4 acceptance: the generated header must compile and
+// build the whole tree).
+//
+// This TU includes the BUILD-TIME generated header
+// (GoldenDialog_ui_builder.h - produced by the CMake generation rule) and
+// builds the widget tree it describes, asserting the structure, ids,
+// texts, checked state and item lists. The header is generated from
+// golden_dialog.ui by the ui6_builder host tool: parsing + generation +
+// compilation + tree construction happen in one build.
+//
+// Hand-written test doubles, no mock framework (project rule).
+
+#include <cstdio>
+#include <memory>
+
+#include "ui/ct_widget_base.h"
+#include "ui/ct_check_box.h"
+#include "ui/ct_combo_box.h"
+#include "ui/ct_label.h"
+#include "ui/ct_line_edit.h"
+#include "ui/ct_push_button.h"
+
+#include "GoldenDialog_ui_builder.h" // generated at build time
+
+#include "test_harness.h"
+
+using crisp::ui::CtCheckBox;
+using crisp::ui::CtComboBox;
+using crisp::ui::CtLabel;
+using crisp::ui::CtLineEdit;
+using crisp::ui::CtPushButton;
+using crisp::ui::CtWidgetBase;
+
+namespace {
+
+TEST_CASE(golden_header_builds_the_described_tree)
+{
+    auto parent = CtWidgetBase::create();
+    const crisp::ui::CtGoldenDialogUi ui =
+        crisp::ui::buildGoldenDialogUi(parent);
+
+    // The tree root + the strong id references are populated.
+    EXPECT_TRUE(ui.root != nullptr);
+    EXPECT_TRUE(ui.nameLabel != nullptr);
+    EXPECT_TRUE(ui.name != nullptr);
+    EXPECT_TRUE(ui.enabled != nullptr);
+    EXPECT_TRUE(ui.ok != nullptr);
+    EXPECT_TRUE(ui.choice != nullptr);
+
+    // Widget texts (from the DSL literals).
+    EXPECT_EQ(ui.nameLabel->text(), u"Name:");
+    EXPECT_EQ(ui.name->text(), u"edit");
+    EXPECT_EQ(ui.enabled->text(), u"Enable");
+    EXPECT_EQ(ui.ok->text(), u"OK");
+
+    // The checkbox starts CHECKED (the DSL `checked` attribute).
+    EXPECT_TRUE(ui.enabled->isChecked());
+
+    // The combo carries its items + placeholder.
+    EXPECT_EQ(ui.choice->itemCount(), 2);
+    EXPECT_EQ(ui.choice->itemText(0), u"A");
+    EXPECT_EQ(ui.choice->itemText(1), u"B");
+    EXPECT_EQ(ui.choice->currentIndex(), -1); // nothing selected yet
+
+    // All id'd widgets are children of the generated root (the tree is
+    // structurally intact: each strong ref's parent is the root).
+    EXPECT_EQ(ui.nameLabel->parent().lock(), ui.root);
+    EXPECT_EQ(ui.name->parent().lock(), ui.root);
+    EXPECT_EQ(ui.enabled->parent().lock(), ui.root);
+    EXPECT_EQ(ui.ok->parent().lock(), ui.root);
+    EXPECT_EQ(ui.choice->parent().lock(), ui.root);
+
+    // The combo's drop rows are its children (U6-D5: children, not a
+    // platform popup).
+    EXPECT_EQ(ui.choice->children().size(), 2u);
+}
+
+TEST_CASE(golden_header_is_rebuildable_and_idempotent)
+{
+    // Building the same tree twice yields the same structure (the
+    // generated builder is a pure constructor, no hidden state).
+    auto p1 = CtWidgetBase::create();
+    auto p2 = CtWidgetBase::create();
+    const auto u1 = crisp::ui::buildGoldenDialogUi(p1);
+    const auto u2 = crisp::ui::buildGoldenDialogUi(p2);
+
+    EXPECT_NE(u1.root.get(), u2.root.get());
+    EXPECT_EQ(u1.enabled->isChecked(), u2.enabled->isChecked());
+    EXPECT_EQ(u1.choice->itemCount(), u2.choice->itemCount());
+    EXPECT_EQ(u1.choice->itemText(0), u2.choice->itemText(0));
+}
+
+} // namespace (anonymous)
+
+/// Golden-generated-header test entry point (standalone binary: this TU
+/// brings its own main; the harness registry drives the cases).
+int main() {
+    const int failures = ::test::CtTestRegistry::instance().runAll();
+    if (failures == 0) {
+        std::printf("ALL UI6 GOLDEN GENERATED TESTS PASSED\n");
+        return 0;
+    }
+    std::printf("%d UI6 GOLDEN TEST(S) FAILED\n", failures);
+    return 1;
+}

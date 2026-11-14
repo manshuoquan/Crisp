@@ -37,3 +37,6 @@ compile_commands.json
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Personal scratch / non-project data (not part of CRISP)
+/体检报告提取/
