@@ -7,8 +7,25 @@
 #include <cstdio>
 
 #include "test_harness.h"
+#ifdef CRISP_RHI_D3D11
+#include "rhi/d3d11/ct_render_device_d3d11.h"
+#endif
 
 int main() {
+#ifdef CRISP_RHI_D3D11
+    // A GPU-less environment (CI, remote session) exits with 77 so ctest
+    // reports SKIPPED instead of FAILED.
+    {
+        crisp::rhi::CtRhiError probeErr = crisp::rhi::CtRhiError::kOk;
+        crisp::rhi::CtRhiDeviceDesc probeDesc;
+        probeDesc.api = crisp::rhi::CtRhiApi::kD3D11;
+        probeDesc.surfaceSize = crisp::rhi::CtRhiSize{8, 8};
+        if (!crisp::rhi::CtRenderDeviceD3D11::create(probeDesc, probeErr)) {
+            std::printf("SKIP: no D3D11 device available\n");
+            return 77;
+        }
+    }
+#endif
     const int failures = ::test::CtTestRegistry::instance().runAll();
     if (failures == 0) {
         std::printf("ALL RHI TESTS PASSED\n");

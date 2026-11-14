@@ -35,12 +35,18 @@ target_compile_features(crisp_rhi PUBLIC cxx_std_17)
 # lock-free ring discipline and the paint backend implements CtPaintBackend).
 target_link_libraries(crisp_rhi PUBLIC crisp::ui)
 
-# RHI2 adds the D3D11 backend. Off by default so the layer builds without
-# any GPU API (the core stays platform-free and CI stays green).
-option(CRISP_RHI_D3D11 "Build the D3D11 backend (d3d11/dxgi/d3dcompiler)" OFF)
-# RHI2 creates the D3D11 source; until then the option is inert.
-if(WIN32 AND CRISP_RHI_D3D11 AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/d3d11/ct_render_device_d3d11.cpp)
+# RHI2: D3D11 backend (off-screen + readback). ON by default on Windows because
+# RHI2 is the milestone's deliverable; turn it OFF to build the core layer with
+# no GPU API at all (the core sources stay platform-free either way).
+option(CRISP_RHI_D3D11 "Build the D3D11 backend (d3d11/dxgi/d3dcompiler)" ON)
+if(WIN32 AND CRISP_RHI_D3D11)
     target_sources(crisp_rhi PRIVATE d3d11/ct_render_device_d3d11.cpp)
+    # The factory needs the macro too, so it can forward kD3D11.
+    set_source_files_properties(ct_render_device_factory.cpp
+        PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_D3D11)
+    # The D3D11 TU is the ONLY place allowed to see platform headers.
+    set_source_files_properties(d3d11/ct_render_device_d3d11.cpp
+        PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_D3D11)
     # d3dcompiler supplies D3DCompile for the two built-in shaders.
     target_link_libraries(crisp_rhi PRIVATE d3d11 dxgi d3dcompiler)
 endif()

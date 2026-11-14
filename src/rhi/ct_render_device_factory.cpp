@@ -8,6 +8,10 @@
 
 #include "ct_render_device.h"
 #include "ct_render_device_ref.h"
+
+#ifdef CRISP_RHI_D3D11
+#include "d3d11/ct_render_device_d3d11.h"
+#endif
 #include "null/ct_render_device_null.h"
 
 namespace crisp::rhi {
@@ -48,8 +52,15 @@ std::unique_ptr<CtRenderDevice> createRenderDevice(
         return dev;
     }
 
-    // RHI2/RHI4 add these backends; until then the request is refused so the
-    // caller degrades to PixelBuffer instead of crashing.
+#ifdef CRISP_RHI_D3D11
+    if (desc.api == CtRhiApi::kD3D11) {
+        // RHI2: a real device, or a clean failure the caller can degrade on.
+        return CtRenderDeviceD3D11::create(desc, err);
+    }
+#endif
+
+    // RHI4 adds OpenGL; until then the request is refused so the caller
+    // degrades to PixelBuffer instead of crashing.
     err = CtRhiError::kDeviceCreationFailed;
     return nullptr;
 }

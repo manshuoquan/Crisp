@@ -238,14 +238,22 @@ TEST_CASE(rhi_factory_creates_null_and_ref_and_rejects_others)
     EXPECT_EQ(static_cast<int>(refDev->api()),
               static_cast<int>(CtRhiApi::kRef));
 
-    // Not built yet: the request is refused so the app can degrade.
+    // RHI2 built the D3D11 backend, so the result is now environment
+    // dependent: either a real device, or a clean, reportable failure the
+    // caller can degrade on. Both outcomes satisfy the factory contract.
     CtRhiDeviceDesc d3dDesc;
     d3dDesc.api = CtRhiApi::kD3D11;
     d3dDesc.surfaceSize = CtRhiSize{32, 32};
-    auto d3dDev = createRenderDevice(d3dDesc, err);
-    EXPECT_TRUE(d3dDev == nullptr);
-    EXPECT_EQ(static_cast<int>(err),
-              static_cast<int>(CtRhiError::kDeviceCreationFailed));
+    CtRhiError d3dErr = CtRhiError::kOk;
+    auto d3dDev = createRenderDevice(d3dDesc, d3dErr);
+    if (d3dDev) {
+        EXPECT_EQ(static_cast<int>(d3dDev->api()),
+                  static_cast<int>(CtRhiApi::kD3D11));
+        EXPECT_EQ(static_cast<int>(d3dErr), static_cast<int>(CtRhiError::kOk));
+    } else {
+        // No GPU / no WARP: must be a DEFINED error, never a silent null.
+        EXPECT_TRUE(d3dErr != CtRhiError::kOk);
+    }
 
     // A zero-sized target is refused up front.
     CtRhiDeviceDesc badDesc;
