@@ -943,7 +943,7 @@ endif()
 | RHI-D1 | 第三方 RHI | **否**，自研 | 零框架依赖 |
 | RHI-D2 | 着色器策略 | **内置固定着色器**（2 个），不引入 glslang/DXC | 只有 2 条绘制路径 |
 | RHI-D3 | 首版后端 | **Null + Ref + D3D11**，OpenGL 次之 | D3D11 覆盖目标平台 |
-| RHI-D4 | 合批粒度 | **切批键 = 管线状态**；scissor = 整帧 damage 常量 | `CtPaintCmd` 无 clip 字段（C2） |
+| RHI-D4 | 合批粒度 | **切批键 = (管线, 纹理) 对**（见 RHI-D19）；scissor = 整帧 damage 常量 | `CtPaintCmd` 无 clip 字段（C2） |
 | RHI-D5 | 文本路径 | **glyph atlas quad**；页满 → 跳过 + 计数（**不回退 CPU**） | GPU 无 CPU 表面（C-Fix） |
 | RHI-D6 | alpha 模型 | **预乘 alpha 不变量**，`ONE/ONE_MINUS_SRC_ALPHA` | 否则边缘发黑 |
 | RHI-D7 | 顶点容量 | **按顶点 `kMaxVertices=65536`**（1.25 MB），超限中途切批 | 文本 6 顶点/字形（C8） |
