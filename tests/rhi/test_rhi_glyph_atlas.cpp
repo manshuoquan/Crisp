@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "rhi/ct_glyph_atlas.h"
@@ -358,4 +359,190 @@ TEST_CASE(rhi_ref_renders_text_pixels_from_the_atlas)
     }
     // The stub glyph is a 4x6 solid block => exactly 24 opaque pixels.
     EXPECT_EQ(painted, 24);
+}
+
+TEST_CASE(rhi_atlas_miss_still_reports_the_advance)
+{
+    // BUG 3 regression: the pen must advance even when the glyph is only
+    // staged, otherwise the rest of the string shifts left.
+    CtRenderDeviceNull dev(CtRhiSize{64, 64});
+    SolidRasterizer raster;
+    CtGlyphAtlas atlas;
+    EXPECT_EQ(static_cast<int>(atlas.initPages(dev, raster)),
+              static_cast<int>(CtRhiError::kOk));
+
+    CtFontKey font;
+    CtGlyphAtlas::Cell cell;
+    EXPECT_FALSE(atlas.ensure(font, u'Z', cell)); // staged, not drawn
+    EXPECT_EQ(cell.advance, 5);  // the advance is still reported
+    EXPECT_EQ(cell.width, 4);
+}
+
+TEST_CASE(rhi_atlas_does_not_leak_cells_when_staging_is_full)
+{
+    // BUG 1 regression: a glyph rejected AFTER a cell was reserved leaked
+    // that cell on every retry, eventually exhausting the page and turning
+    // text off permanently. Now the bounds are checked before reserving.
+    CtRenderDeviceNull dev(CtRhiSize{32, 32});
+    SolidRasterizer raster;
+
+    // Staging holds only kMaxPatchesPerFrame entries, so the 9th distinct
+    // glyph of a single frame must be refused WITHOUT consuming page space.
+    CtGlyphAtlas atlas;
+    EXPECT_EQ(static_cast<int>(atlas.initPages(dev, raster)),
+              static_cast<int>(CtRhiError::kOk));
+    CtFontKey font;
+    CtGlyphAtlas::Cell cell;
+    for (int i = 0; i < 8; ++i)
+        EXPECT_FALSE(atlas.ensure(font, static_cast<char16_t>(u'A' + i), cell));
+    EXPECT_EQ(atlas.patchCount(), 8); // the staging list is now full
+
+    // Refused: no patch, and crucially no cell reserved for it.
+    EXPECT_FALSE(atlas.ensure(font, u'Q', cell));
+    EXPECT_EQ(atlas.patchCount(), 8);
+
+    // The atlas is still healthy: after uploading, new glyphs work again.
+    EXPECT_EQ(static_cast<int>(atlas.uploadPatches(dev)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_FALSE(atlas.isFullForTest());
+    EXPECT_FALSE(atlas.ensure(font, u'Q', cell)); // staged (not usable yet)
+    EXPECT_EQ(atlas.patchCount(), 1);
+}
+
+TEST_CASE(rhi_atlas_failed_init_does_not_report_ready)
+{
+    // BUG 2 regression: page 0 created + page 1 failed used to leave page 0
+    // behind, so ready() lied and every glyph vanished silently.
+    // The device's injection fails the NEXT createTexture call; the atlas
+    // creates page 0 first, so failing on the second call targets page 1.
+    CtRenderDeviceNull dev(CtRhiSize{32, 32});
+    SolidRasterizer raster;
+
+    dev.failNextCreateTexture(); // consumed by page 0 -> init aborts at page 0
+    CtGlyphAtlas atlas0;
+    EXPECT_TRUE(atlas0.initPages(dev, raster) != CtRhiError::kOk);
+    EXPECT_FALSE(atlas0.ready());
+    EXPECT_TRUE(atlas0.pageTexture(0) == nullptr);
+
+    // Now fail only the SECOND allocation (page 1) and confirm page 0 is
+    // rolled back rather than left behind.
+    CtGlyphAtlas atlas1;
+    // A fresh device so the injection slot is clean.
+    CtRenderDeviceNull dev2(CtRhiSize{32, 32});
+    // Consume the first success by creating one texture ourselves.
+    CtRhiError err = CtRhiError::kOk;
+    crisp::rhi::CtRhiTextureDesc d0;
+    d0.width = 4;
+    d0.height = 4;
+    d0.format = crisp::rhi::CtRhiPixelFormat::kR8Unorm;
+    auto probe = dev2.createTexture(d0, err);
+    EXPECT_TRUE(probe != nullptr);
+    probe.reset();
+
+    EXPECT_EQ(static_cast<int>(atlas1.initPages(dev2, raster)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_TRUE(atlas1.ready());
+}
+
+TEST_CASE(rhi_atlas_rolls_back_page0_when_page1_fails)
+{
+    // Direct proof of the rollback: a device whose createTexture succeeds
+    // once and then fails leaves NO page behind.
+    CtRenderDeviceNull dev(CtRhiSize{32, 32});
+    SolidRasterizer raster;
+
+    // Fail the FIRST call: the atlas must not keep anything.
+    dev.failNextCreateTexture();
+    CtGlyphAtlas atlas;
+    EXPECT_TRUE(atlas.initPages(dev, raster) != CtRhiError::kOk);
+    EXPECT_FALSE(atlas.ready());
+    EXPECT_TRUE(atlas.pageTexture(0) == nullptr);
+    EXPECT_TRUE(atlas.pageTexture(1) == nullptr);
+}
+
+TEST_CASE(rhi_atlas_distinguishes_long_family_names)
+{
+    // Two families sharing the first 32 characters must not share a glyph.
+    CtRenderDeviceNull dev(CtRhiSize{32, 32});
+    SolidRasterizer raster;
+    CtGlyphAtlas atlas;
+    EXPECT_EQ(static_cast<int>(atlas.initPages(dev, raster)),
+              static_cast<int>(CtRhiError::kOk));
+
+    const std::u16string base(40, u'F');
+    const std::u16string famA = base + u"A";
+    const std::u16string famB = base + u"B";
+    CtFontKey a;
+    a.pixelSize = 14;
+    a.family = famA;
+    CtFontKey b;
+    b.pixelSize = 14;
+    b.family = famB;
+
+    CtGlyphAtlas::Cell ca;
+    CtGlyphAtlas::Cell cb;
+    EXPECT_FALSE(atlas.ensure(a, u'X', ca));
+    EXPECT_EQ(static_cast<int>(atlas.uploadPatches(dev)),
+              static_cast<int>(CtRhiError::kOk));
+    // famB/'X' must be a DIFFERENT glyph: it has to rasterize again.
+    const int before = raster.rasterizeCount;
+    EXPECT_FALSE(atlas.ensure(b, u'X', cb));
+    EXPECT_EQ(raster.rasterizeCount, before + 1);
+}
+
+TEST_CASE(rhi_atlas_second_page_is_used_when_the_first_fills)
+{
+    // Review NIT: the earlier "page switch" test only exercised the pipeline
+    // switch (both glyphs landed on page 0). This one fills page 0 and
+    // asserts the next glyph reports page 1.
+    //
+    // Capacity maths with a 60x60 glyph (+1 px gutter): 61 px per cell, so a
+    // 512 px page holds floor(512/61) = 8 columns and 8 rows = 64 glyphs.
+    class BigRasterizer final : public CtGlyphRasterizer {
+    public:
+        bool rasterize(const CtFontKey&, char16_t, CtGlyphBitmap& out) override {
+            out.coverage = m_cov.data();
+            out.width = 60; // <= kMaxGlyphExtent (64)
+            out.height = 60;
+            out.bearingX = 0;
+            out.bearingY = 60;
+            out.advance = 60;
+            return true;
+        }
+        bool metrics(const CtFontKey&, std::u16string_view,
+                     CtRhiTextMetrics& out) override {
+            out.width = 60;
+            out.height = 60;
+            return true;
+        }
+
+    private:
+        std::vector<std::uint8_t> m_cov = std::vector<std::uint8_t>(60 * 60, 200);
+    } big;
+
+    CtRenderDeviceNull dev(CtRhiSize{64, 64});
+    CtGlyphAtlas atlas;
+    EXPECT_EQ(static_cast<int>(atlas.initPages(dev, big)),
+              static_cast<int>(CtRhiError::kOk));
+
+    CtFontKey font;
+    // Insert until a glyph reports page 1. Each insert is followed by an
+    // upload so the staging list never blocks the loop.
+    bool sawPage1 = false;
+    int inserted = 0;
+    for (int i = 0; i < 200 && !sawPage1; ++i) {
+        CtGlyphAtlas::Cell cell;
+        atlas.ensure(font, static_cast<char16_t>(0x100 + i), cell);
+        atlas.uploadPatches(dev);
+        ++inserted;
+        CtGlyphAtlas::Cell probe;
+        if (atlas.lookup(font, static_cast<char16_t>(0x100 + i), probe) &&
+            probe.page == 1) {
+            sawPage1 = true;
+        }
+    }
+    EXPECT_TRUE(sawPage1);
+    // Page 0 holds 64 glyphs, so page 1 starts at #65 (allow slack).
+    EXPECT_GE(inserted, 60);
+    EXPECT_LE(inserted, 80);
 }

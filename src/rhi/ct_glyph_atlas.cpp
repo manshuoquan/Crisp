@@ -33,10 +33,10 @@ std::uint32_t CtGlyphAtlas::hashKey(const CtFontKey& font,
         h *= 16777619u;
     };
     mix(font.pixelSize);
-    const std::size_t n = font.family.size() < kMaxFamilyChars
-                              ? font.family.size()
-                              : kMaxFamilyChars;
-    for (std::size_t i = 0; i < n; ++i)
+    // Hash the WHOLE family, not just the stored prefix: two names that
+    // share the first kMaxFamilyChars characters are distinct fonts and
+    // must never share a cache slot.
+    for (std::size_t i = 0; i < font.family.size(); ++i)
         mix(static_cast<std::uint32_t>(font.family[i]));
     mix(static_cast<std::uint32_t>(cp));
     return h;
@@ -53,8 +53,14 @@ CtGlyphAtlas::Slot* CtGlyphAtlas::findSlot(const CtFontKey& font,
         Slot& s = m_slots[(start + probe) & (kSlotCount - 1)];
         if (!s.used)
             return &s; // empty: the insert position
+        // The FULL length participates: two families sharing the first
+        // 32 chars would otherwise collide and hand back another
+        // font's glyph.
         if (s.hash == h && s.pixelSize == font.pixelSize &&
-            s.codepoint == cp && s.familyLen == n) {
+            s.codepoint == cp &&
+            s.familyLen == static_cast<std::uint32_t>(n) &&
+            s.familyFullLen ==
+                static_cast<std::uint32_t>(font.family.size())) {
             bool same = true;
             for (std::size_t i = 0; i < n; ++i) {
                 if (s.family[i] != font.family[i]) {
@@ -80,8 +86,14 @@ const CtGlyphAtlas::Slot* CtGlyphAtlas::findSlot(const CtFontKey& font,
         const Slot& s = m_slots[(start + probe) & (kSlotCount - 1)];
         if (!s.used)
             return nullptr;
+        // The FULL length participates: two families sharing the first
+        // 32 chars would otherwise collide and hand back another
+        // font's glyph.
         if (s.hash == h && s.pixelSize == font.pixelSize &&
-            s.codepoint == cp && s.familyLen == n) {
+            s.codepoint == cp &&
+            s.familyLen == static_cast<std::uint32_t>(n) &&
+            s.familyFullLen ==
+                static_cast<std::uint32_t>(font.family.size())) {
             bool same = true;
             for (std::size_t i = 0; i < n; ++i) {
                 if (s.family[i] != font.family[i]) {
@@ -140,7 +152,9 @@ bool CtGlyphAtlas::allocateCell(int w, int h, Cell& out) noexcept {
             st.rowHeight = cellH;
         return true;
     }
-    // Every page is exhausted.
+    // Exhausted: latch, but only here - the earlier `cellW > kPageSize`
+    // early return is a per-glyph rejection, not atlas exhaustion, and must
+    // not turn text off for the rest of the session.
     m_full = true;
     return false;
 }
@@ -204,15 +218,36 @@ bool CtGlyphAtlas::ensure(const CtFontKey& font, char16_t cp,
     if (!rasterized || !bmp.coverage || bmp.width <= 0 || bmp.height <= 0)
         return false;
 
+    // Reject glyphs the staging block cannot hold BEFORE consuming any
+    // shelf space: allocating first and failing to stage would leak one cell
+    // per retry until the pages were exhausted and text stopped forever.
+    // Report the advance even though nothing is drawn this frame: the caller
+    // keeps the pen position correct while it skips the quad.
+    out.advance = bmp.advance > 0 ? bmp.advance : bmp.width;
+    out.width = bmp.width;
+    out.height = bmp.height;
+    out.bearingX = bmp.bearingX;
+    out.bearingY = bmp.bearingY;
+
+    if (bmp.width > kMaxGlyphExtent || bmp.height > kMaxGlyphExtent)
+        return false;
+    if (m_patchCount >= kMaxPatchesPerFrame)
+        return false; // this frame's staging list is full: retry next frame
+
     Cell cell;
     if (!allocateCell(bmp.width, bmp.height, cell))
         return false; // pages exhausted -> skip + count
 
     // Stage for the NEXT frame: this frame cannot sample the new texels yet.
+    // Staging cannot fail here (the bounds and slot count were checked above),
+    // but roll the shelf back defensively if it ever does.
+    const PageState saved = m_pages[cell.page];
     if (!stagePatch(cell.page, static_cast<int>(cell.u0 * kPageSize),
                     static_cast<int>(cell.v0 * kPageSize), bmp.width,
-                    bmp.height, bmp))
+                    bmp.height, bmp)) {
+        m_pages[cell.page] = saved; // undo the reservation: no cell leaked
         return false;
+    }
 
     cell.bearingX = bmp.bearingX;
     cell.bearingY = bmp.bearingY;
@@ -229,13 +264,16 @@ bool CtGlyphAtlas::ensure(const CtFontKey& font, char16_t cp,
                               ? font.family.size()
                               : kMaxFamilyChars;
     slot->familyLen = static_cast<std::uint16_t>(n);
+    slot->familyFullLen = static_cast<std::uint32_t>(font.family.size());
     for (std::size_t i = 0; i < n; ++i)
         slot->family[i] = font.family[i];
     slot->codepoint = cp;
     slot->cell = cell;
     ++m_slotUsed;
 
-    (void)out; // NOT usable this frame: deferred upload
+    // NOT usable this frame (deferred upload): the caller skips the quad but
+    // still has the advance in `out`.
+    out = cell;
     return false;
 }
 
@@ -263,6 +301,11 @@ CtRhiError CtGlyphAtlas::initPages(CtRenderDevice& device,
         CtRhiError err = CtRhiError::kOk;
         m_pageTextures[p] = device.createTexture(d, err);
         if (!m_pageTextures[p]) {
+            // Roll back EVERY page created so far: leaving page 0 behind
+            // would make ready() true while staging is gone, so the atlas
+            // would look usable and silently draw nothing.
+            for (int q = 0; q < p; ++q)
+                m_pageTextures[q].reset();
             m_staging.reset();
             return err == CtRhiError::kOk ? CtRhiError::kOutOfDeviceMemory
                                           : err;

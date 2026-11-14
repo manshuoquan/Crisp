@@ -547,7 +547,8 @@ public:
     CtRhiTexture* pageTexture(std::uint8_t page) const noexcept;
 
     /// Allocate the page textures through the device (init() phase).
-    CtRhiError initPages(CtRenderDevice& device) noexcept;
+    CtRhiError initPages(CtRenderDevice& device,
+                         CtGlyphRasterizer& rasterizer) noexcept;
     /// Upload the pending patches (called from the frame's upload batch).
     /// Upload the pending patches through the device (the SINGLE upload
     /// channel - there is no batch object, section 4.4). Returns kOk when

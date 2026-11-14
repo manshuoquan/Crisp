@@ -277,6 +277,10 @@ bool CtRhiPaintBackend::drawOneGlyph(const CtFontKey& key, char16_t cp,
         m_trace.record(m_atlas.full() ? CtRhiPhase::kAtlasFull
                                       : CtRhiPhase::kAtlasMiss,
                        m_stats.frameSeq, static_cast<std::uint32_t>(cp));
+        // The pen still advances: otherwise the NEXT glyph of this string
+        // would be drawn at this glyph's position and the line would shift.
+        if (cell.advance > 0)
+            penX += cell.advance;
         return false;
     }
     m_stats.atlasHits++;

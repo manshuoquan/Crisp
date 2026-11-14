@@ -100,11 +100,21 @@ public:
     /// Page texture for pipeline bindings (nullptr until initPages()).
     CtRhiTexture* pageTexture(std::uint8_t page) const noexcept;
 
-    /// True when every page is full (further glyphs are skipped + counted).
+    /// True when the pages are exhausted. Latched on purpose (there is no
+    /// eviction in v1), but only set when a cell that COULD fit did not
+    /// - an oversized glyph does not poison the atlas for the rest of
+    /// the session.
     bool full() const noexcept { return m_full; }
 
+    /// TEST HOOK: whether the pages are exhausted (see allocateCell).
+    bool isFullForTest() const noexcept { return m_full; }
+
     /// True once initPages() succeeded.
-    bool ready() const noexcept { return m_pageTextures[0] != nullptr; }
+    bool ready() const noexcept {
+        // Both are required: page 0 alone would report ready while
+        // staging is gone, and every glyph would silently vanish.
+        return m_pageTextures[0] != nullptr && m_staging != nullptr;
+    }
 
 private:
     /// One cache entry. The family lives inline: 32 char16_t keeps the table
@@ -112,7 +122,8 @@ private:
     struct Slot {
         std::uint32_t hash = 0;
         std::uint32_t pixelSize = 0;
-        std::uint16_t familyLen = 0;
+        std::uint16_t familyLen = 0;   ///< chars copied (<= 32)
+        std::uint32_t familyFullLen = 0; ///< TRUE length (collision-free)
         bool used = false;
         char16_t family[kMaxFamilyChars]{};
         char16_t codepoint = 0;
