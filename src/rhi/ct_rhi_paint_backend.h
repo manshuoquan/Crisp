@@ -97,6 +97,14 @@ private:
     void startBatch(CtRhiPipeline& pipeline, CtRhiTexture* pageTexture,
                     const CtRhiRect& scissor) noexcept;
     /// Frame helpers (split out of flush() for the 60-line rule).
+    /// Draw one text command through the glyph atlas (RHI1b). Splits out
+    /// of translateAndDraw() to keep both readable.
+    void drawText(const crisp::ui::CtPaintCmd& cmd,
+                  const CtRhiRect& scissor) noexcept;
+    /// Emit one glyph quad (or count a miss); advances the pen.
+    bool drawOneGlyph(const CtFontKey& key, char16_t cp, int& penX,
+                      int penY, std::uint32_t rgba,
+                      const CtRhiRect& scissor) noexcept;
     void beginFrameFor(const crisp::ui::CtRegion& damage) noexcept;
     bool startDeviceFrame() noexcept;
     void endDeviceFrame() noexcept;

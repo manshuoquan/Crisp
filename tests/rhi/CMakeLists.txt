@@ -12,6 +12,7 @@ add_executable(rhi_tests
     test_rhi_device_ref.cpp
     test_rhi_paint_backend.cpp
     test_rhi_pixel_compare.cpp
+    test_rhi_glyph_atlas.cpp
     rhi_alloc_tracking.cpp   # operator new/delete anchor for the
                              # zero-allocation assertions
 )

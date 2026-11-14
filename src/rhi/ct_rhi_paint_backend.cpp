@@ -101,7 +101,7 @@ CtRhiError CtRhiPaintBackend::init() noexcept {
     if (!m_glyphPipeline)
         return err == CtRhiError::kOk ? CtRhiError::kDeviceCreationFailed : err;
 
-    const CtRhiError atlasErr = m_atlas.initPages(m_device);
+    const CtRhiError atlasErr = m_atlas.initPages(m_device, m_rasterizer);
     if (atlasErr != CtRhiError::kOk)
         return atlasErr;
 
@@ -236,16 +236,8 @@ void CtRhiPaintBackend::translateAndDraw(const crisp::ui::CtPaintCmd* cmds,
         return;
     for (std::size_t i = 0; i < count; ++i) {
         const crisp::ui::CtPaintCmd& cmd = cmds[i];
-        if (cmd.type != crisp::ui::CtPaintCmdType::kFillRect) {
-            // RHI1b adds the glyph path. Counting the skip (instead of
-            // dropping it silently) keeps the RHI1b counters honest from day
-            // one and makes a text frame diagnosable now. Counted PER GLYPH:
-            // that is the unit the atlas works in.
-            const std::uint32_t glyphs =
-                static_cast<std::uint32_t>(cmd.text.size());
-            m_stats.glyphsSkipped += glyphs;
-            m_trace.record(CtRhiPhase::kGlyphSkipped, m_stats.frameSeq,
-                           glyphs, /*aux1=*/1u /* RHI1b not implemented */);
+        if (cmd.type == crisp::ui::CtPaintCmdType::kDrawText) {
+            drawText(cmd, scissor);
             continue;
         }
 
@@ -270,6 +262,73 @@ void CtRhiPaintBackend::translateAndDraw(const crisp::ui::CtPaintCmd* cmds,
         appendQuad(quad);
     }
     flushBatch();
+}
+
+bool CtRhiPaintBackend::drawOneGlyph(const CtFontKey& key, char16_t cp,
+                                    int& penX, int penY,
+                                    std::uint32_t rgba,
+                                    const CtRhiRect& scissor) noexcept {
+    CtGlyphAtlas::Cell cell;
+    // Hit = usable this frame; a miss rasterizes + stages for the NEXT frame
+    // (deferred upload, section 5.2) and counts as skipped now.
+    if (!m_atlas.ensure(key, cp, cell)) {
+        m_stats.atlasMisses++;
+        m_stats.glyphsSkipped++;
+        m_trace.record(m_atlas.full() ? CtRhiPhase::kAtlasFull
+                                      : CtRhiPhase::kAtlasMiss,
+                       m_stats.frameSeq, static_cast<std::uint32_t>(cp));
+        return false;
+    }
+    m_stats.atlasHits++;
+
+    CtRhiTexture* page = m_atlas.pageTexture(cell.page);
+    if (!page) {
+        m_stats.glyphsSkipped++;
+        return false;
+    }
+    // Batch key = (glyph pipeline, PAGE texture): a page switch flushes.
+    if (!m_hasBatch || m_batch.pipeline != m_glyphPipeline.get() ||
+        m_batch.texture != page) {
+        flushBatch();
+        startBatch(*m_glyphPipeline, page, scissor);
+    }
+
+    // Ink box: the glyph origin sits on the baseline, the cell top is
+    // bearingY above it (Y down).
+    const int gx = penX + cell.bearingX;
+    const int gy = penY - cell.bearingY;
+    const auto fx = static_cast<float>(gx);
+    const auto fy = static_cast<float>(gy);
+    const auto fw = static_cast<float>(cell.width);
+    const auto fh = static_cast<float>(cell.height);
+    const CtRhiVertex quad[4] = {
+        CtRhiVertex{fx, fy, cell.u0, cell.v0, rgba},
+        CtRhiVertex{fx + fw, fy, cell.u1, cell.v0, rgba},
+        CtRhiVertex{fx + fw, fy + fh, cell.u1, cell.v1, rgba},
+        CtRhiVertex{fx, fy + fh, cell.u0, cell.v1, rgba},
+    };
+    appendQuad(quad);
+    penX += cell.advance > 0 ? cell.advance : cell.width;
+    return true;
+}
+
+void CtRhiPaintBackend::drawText(const crisp::ui::CtPaintCmd& cmd,
+                                 const CtRhiRect& scissor) noexcept {
+    if (!m_glyphPipeline) {
+        const std::uint32_t n = static_cast<std::uint32_t>(cmd.text.size());
+        m_stats.glyphsSkipped += n;
+        m_trace.record(CtRhiPhase::kGlyphSkipped, m_stats.frameSeq, n, 2u);
+        return;
+    }
+
+    CtFontKey key;
+    key.pixelSize = cmd.fontPixelSize;
+    key.family = cmd.family;
+
+    const std::uint32_t rgba = premultiply(cmd.color);
+    int penX = cmd.origin.x;
+    for (const char16_t cp : cmd.text)
+        drawOneGlyph(key, cp, penX, cmd.origin.y, rgba, scissor);
 }
 
 void CtRhiPaintBackend::beginFrameFor(const crisp::ui::CtRegion& damage) noexcept {
