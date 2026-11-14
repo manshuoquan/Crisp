@@ -89,8 +89,10 @@ public:
     OpenState openState() const noexcept { return m_openState; }
 
     /// Open/close the drop-down (markDamage + children visibility +
-    /// sub-layout relayout). Open is a no-op with zero items.
-    void setOpen(bool open);
+    /// sub-layout relayout). Open is a no-op with zero items. noexcept: the
+    /// focus-loss path (setFocusFlag, also noexcept) folds through here, so
+    /// nothing in this function may throw.
+    void setOpen(bool open) noexcept;
 
     /// (UI6) Geometry setter override: after the base updates the rect the
     /// drop-down item rows are re-placed to match (the rows live in the

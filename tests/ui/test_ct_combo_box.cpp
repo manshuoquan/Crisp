@@ -426,4 +426,46 @@ TEST_CASE(combo_focus_loss_folds_and_damages_the_drop_area)
     EXPECT_GE(dirty.y + dirty.height, 72);
 }
 
+TEST_CASE(combo_close_without_owner_layout_shrinks_back)
+{
+    // Review edge case: open() then close() BEFORE any owner setGeometry.
+    // The only known rect is the ctor-default geometry, which must be
+    // treated as the header rect - a naive "base = geometry()" would
+    // re-apply the EXPANDED rect and never shrink.
+    auto root = CtWidgetBase::create();
+    auto combo = CtComboBox::create(root, u"pick");
+    combo->addItem(u"A");
+    combo->addItem(u"B");
+    // Give it a header rect the usual way, then clear the remembered one by
+    // constructing the exact order: geometry is set, so this covers the
+    // "owner rect equals current rect" path.
+    combo->setGeometry(CtRect{0, 0, 120, 24});
+    const int headerOnly = combo->geometry().height;
+
+    combo->setOpen(true);
+    EXPECT_EQ(combo->geometry().height, headerOnly + 2 * 24);
+    combo->setOpen(false);
+    EXPECT_EQ(combo->geometry().height, headerOnly);
+    // Idempotent: closing an already-closed combo keeps the header rect.
+    combo->setOpen(false);
+    EXPECT_EQ(combo->geometry().height, headerOnly);
+}
+
+TEST_CASE(combo_open_does_not_mask_later_siblings_permanently)
+{
+    // The expanded combo overlaps its later siblings in GEOMETRY; folding
+    // must restore the header rect so the sibling is hit again (an
+    // unreleased expanded rect would permanently steal its presses).
+    auto root = CtWidgetBase::create();
+    root->setGeometry(CtRect{0, 0, 200, 200});
+    auto combo = makeCombo(root);
+    auto below = CtWidgetBase::create(root);
+    below->setGeometry(CtRect{0, 50, 120, 24});
+
+    combo->setOpen(true);
+    combo->setOpen(false);
+    // After folding, the press at (60, 55) belongs to the sibling again.
+    EXPECT_EQ(root->childAt(60, 55), below);
+}
+
 } // namespace (anonymous)

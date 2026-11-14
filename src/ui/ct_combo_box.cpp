@@ -62,7 +62,7 @@ void CtComboBox::setCurrentIndex(int index) {
     markDamage(geometry());
 }
 
-void CtComboBox::setOpen(bool open) {
+void CtComboBox::setOpen(bool open) noexcept {
     if (!assertSameThread())
         return;
     if (open && m_items.empty())
@@ -238,14 +238,26 @@ void CtComboBox::applyOpenGeometry(bool open) {
     // Section 3.3: open = header + drop list; closed = header only. The
     // owner's rect is the header rect (it lays the combo out like any other
     // single-line control); the expanded extent is derived from it.
-    const CtRect base = m_headerRect.width > 0 || m_headerRect.height > 0
-                            ? m_headerRect
-                            : geometry();
-    if (open) {
-        CtWidgetBase::setGeometry(CtRect{base.x, base.y, base.width,
-                                        base.height + dropHeight()});
-    } else {
-        CtWidgetBase::setGeometry(base);
+    //
+    // KNOWN-EXTENT RULE: m_headerRect is only trusted once setGeometry ran.
+    // Without it there is exactly ONE known rect — whatever geometry()
+    // holds — and it must be treated as the header rect (a close before any
+    // owner layout would otherwise re-apply the EXPANDED rect as "base" and
+    // never shrink back).
+    if (m_headerRect.width > 0 || m_headerRect.height > 0) {
+        CtWidgetBase::setGeometry(open
+                                      ? CtRect{m_headerRect.x, m_headerRect.y,
+                                               m_headerRect.width,
+                                               m_headerRect.height +
+                                                   dropHeight()}
+                                      : m_headerRect);
+    } else if (!open) {
+        // No owner layout yet: shrink the header band back out of the
+        // current rect (it currently holds the expanded extent).
+        const CtRect cur = geometry();
+        const int headerH = cur.height - dropHeight();
+        CtWidgetBase::setGeometry(CtRect{cur.x, cur.y, cur.width,
+                                        headerH > 0 ? headerH : cur.height});
     }
     // Re-place the rows inside the (possibly new) extent.
     const int w = geometry().width;
