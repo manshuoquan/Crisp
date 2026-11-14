@@ -23,6 +23,10 @@
 
 namespace crisp::rhi {
 
+/// The CPU texture implementation (defined in the .cpp). Forwarddeclared so the private rasterizer helper can name it without
+/// exposing the type in the public surface.
+class CtRefTexture;
+
 /// CPU rasterizer for the RHI vertex stream (RGBA8 only).
 class CtRenderDeviceRef final : public CtRenderDevice {
 public:
@@ -67,6 +71,12 @@ public:
     }
 
 private:
+    /// Rasterize one triangle (barycentric UV + colour interpolation,
+    /// top-left fill rule). Split out of draw() to respect the 60-line
+    /// rule and to keep the two shading paths readable.
+    void rasterizeTriangle(const CtRhiVertex& a, const CtRhiVertex& b,
+                           const CtRhiVertex& c, const CtRhiTexture* tex,
+                           int sx0, int sy0, int sx1, int sy1) noexcept;
     void clearTarget() noexcept;
 
     /// Thread guard anchor (AGENTS.md principle 4): bound to the creating

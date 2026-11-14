@@ -19,7 +19,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <string_view>
 
 #include "ct_render_device.h" // CtFontKey / CtRhiTextMetrics

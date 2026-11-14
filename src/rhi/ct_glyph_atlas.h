@@ -82,12 +82,14 @@ public:
     bool full() const noexcept { return m_full; }
 
 private:
-    struct Impl;
-    Impl* m_impl = nullptr;
-
+    // NOTE (audit M1): RHI1a deliberately has NO heap state. An earlier
+    // revision allocated its Impl in the constructor, which runs inside
+    // CtRhiPaintBackend's noexcept ctor - an OOM there would have terminated
+    // the process, defeating the documented two-phase construction
+    // (architecture doc section 4.7 / N9). RHI1b adds the page storage and
+    // allocates it in initPages(), which returns CtRhiError.
     Patch m_patches[kMaxPatchesPerFrame]{};
     int m_patchCount = 0;
-    std::uint8_t* m_staging = nullptr; ///< pre-allocated coverage staging
     bool m_full = false;
 };
 

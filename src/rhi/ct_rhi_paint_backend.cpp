@@ -138,6 +138,8 @@ crisp::ui::CtSize CtRhiPaintBackend::size() const noexcept {
 
 void CtRhiPaintBackend::submitCommands(const crisp::ui::CtPaintCmd* cmds,
                                        std::size_t count) noexcept {
+    if (!m_affinity.assertSameThread())
+        return;
     // The batch stays valid until the synchronous flush (interface contract).
     m_pendingCmds = cmds;
     m_pendingCount = count;
@@ -193,6 +195,10 @@ void CtRhiPaintBackend::flushBatch() noexcept {
 }
 
 void CtRhiPaintBackend::translateAndDraw(const CtRhiRect& scissor) noexcept {
+    // The batch is single-use (ct_paint_backend.h): a stale pointer must
+    // never be replayed.
+    if (!m_pendingCmds || m_pendingCount == 0)
+        return;
     for (std::size_t i = 0; i < m_pendingCount; ++i) {
         const crisp::ui::CtPaintCmd& cmd = m_pendingCmds[i];
         if (cmd.type != crisp::ui::CtPaintCmdType::kFillRect)
@@ -222,8 +228,27 @@ void CtRhiPaintBackend::translateAndDraw(const CtRhiRect& scissor) noexcept {
 }
 
 void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
+    // ct_paint_backend.h: flush/present must be UI-thread affined.
+    if (!m_affinity.assertSameThread()) {
+        m_stats.lastError = CtRhiError::kNotInitialized;
+        return;
+    }
+    // The command array is valid only for THIS synchronous flush
+    // (ct_paint_backend.h: "...and clear it after flush"). Clearing on every
+    // exit path - including the early returns below - prevents a later flush
+    // from replaying a dangling pointer.
+    const crisp::ui::CtPaintCmd* const cmds = m_pendingCmds;
+    const std::size_t count = m_pendingCount;
+    m_pendingCmds = nullptr;
+    m_pendingCount = 0;
+
+    // J2 (audit M3): if any stage of the frame failed, present() must report
+    // failure so CtBackingStore keeps the damage instead of clearing it.
+    m_frameFailed = false;
+
     if (!m_ready) {
         m_stats.lastError = CtRhiError::kNotInitialized;
+        m_frameFailed = true;
         return;
     }
 
@@ -245,6 +270,7 @@ void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
     if (beginErr != CtRhiError::kOk) {
         // Do NOT call endFrame afterwards: that breaks the frame contract.
         m_stats.lastError = beginErr;
+        m_frameFailed = true;
         return;
     }
 
@@ -253,18 +279,32 @@ void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
     if (patchErr != CtRhiError::kOk)
         m_stats.lastError = patchErr;
 
+    m_pendingCmds = cmds;
+    m_pendingCount = count;
     translateAndDraw(scissor);
+    m_pendingCmds = nullptr;
+    m_pendingCount = 0;
 
     const CtRhiError endErr = m_device.endFrame();
-    if (endErr != CtRhiError::kOk)
+    if (endErr != CtRhiError::kOk) {
         m_stats.lastError = endErr;
+        m_frameFailed = true;
+    }
 }
 
 bool CtRhiPaintBackend::present(const crisp::ui::CtRect& rect) noexcept {
+    if (!m_affinity.assertSameThread()) {
+        m_stats.lastError = CtRhiError::kNotInitialized;
+        return false;
+    }
     if (!m_ready) {
         m_stats.lastError = CtRhiError::kNotInitialized;
         return false;
     }
+    // A failed frame means the target does not hold this frame's content:
+    // report failure so the caller keeps its damage and retries (J2).
+    if (m_frameFailed)
+        return false;
     // Blit the WHOLE target (rect is only a compositor hint), then present:
     // one place, one Present() call (sections 5.0 / RHI-D14).
     const CtRhiRect hint{rect.x, rect.y, rect.width, rect.height};

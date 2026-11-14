@@ -12,13 +12,11 @@
 #include "ct_render_device_ref.h"
 
 #include <algorithm>
+#include <cmath>
 #include <new>
 
 namespace crisp::rhi {
 
-namespace {
-
-/// A CPU texture (RGBA8 or R8) owned by the caller.
 class CtRefTexture final : public CtRhiTexture {
 public:
     CtRefTexture(const CtRhiTextureDesc& d, std::size_t bytes)
@@ -36,6 +34,8 @@ private:
     CtRhiTextureDesc m_desc;
     std::vector<std::uint8_t> m_pixels;
 };
+
+namespace {
 
 class CtRefBuffer final : public CtRhiBuffer {
 public:
@@ -145,9 +145,12 @@ CtRenderDeviceRef::CtRenderDeviceRef(const CtRhiSize& surfaceSize) noexcept
 CtRenderDeviceRef::~CtRenderDeviceRef() = default;
 
 bool CtRenderDeviceRef::supports(CtRhiFeature f) const noexcept {
+    // ALL-BITS semantics, matching CtRenderDeviceNull: a device supports a
+    // COMBINED mask only when it supports every bit in it.
     if (f == CtRhiFeature::kNone)
         return true;
-    return hasFeature(f, CtRhiFeature::kTextureReadback);
+    // This device can read its target back but has no multisampling.
+    return !hasFeature(f, CtRhiFeature::kMsaa);
 }
 
 CtRhiError CtRenderDeviceRef::attachSurface(
@@ -248,7 +251,9 @@ CtRhiError CtRenderDeviceRef::uploadVertices(const CtRhiVertex* verts,
                                              std::uint32_t count) noexcept {
     if (!m_affinity.assertSameThread())
         return CtRhiError::kNotInitialized;
-    if (!verts && count > 0)
+    // The segment cap matches the fixed streaming buffer a GPU backend has;
+    // accepting more here would make the reference device diverge.
+    if (!verts || count == 0 || count > kMaxVertices)
         return CtRhiError::kResourceLimit;
     try {
         m_vertices.assign(verts, verts + count); // one segment at a time
@@ -267,6 +272,8 @@ CtRhiError CtRenderDeviceRef::uploadTexture(CtRhiTexture& tex,
     // A texture from ANOTHER backend would make a static_cast down here
     // undefined behaviour. dynamic_cast is the honest check (RTTI is enabled
     // in this build) and the cost is irrelevant on the upload path.
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     auto* t = dynamic_cast<CtRefTexture*>(&tex);
     if (!t)
         return CtRhiError::kUnsupportedFormat;
@@ -275,9 +282,10 @@ CtRhiError CtRenderDeviceRef::uploadTexture(CtRhiTexture& tex,
     const int bpp = t->bytesPerPixel();
     const int texW = t->desc().width;
     const int texH = t->desc().height;
+    // Overflow-safe bounds check (x + width could wrap).
     if (region.x < 0 || region.y < 0 || region.width <= 0 ||
-        region.height <= 0 || region.x + region.width > texW ||
-        region.y + region.height > texH)
+        region.height <= 0 || region.x > texW || region.y > texH ||
+        region.width > texW - region.x || region.height > texH - region.y)
         return CtRhiError::kResourceLimit;
 
     auto* dstBase = t->data();
@@ -298,21 +306,132 @@ CtRhiError CtRenderDeviceRef::uploadTexture(CtRhiTexture& tex,
     return CtRhiError::kOk;
 }
 
+namespace {
+
+/// Attribute interpolation setup for one triangle.
+struct CtRefBary {
+    float invArea = 0.0f;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+
+    /// Weights of the three vertices at a pixel centre.
+    ///
+    /// The standard sub-triangle form, with w[0] belonging to vertex 0:
+    ///   w0 = area(P, B, C) / area(A, B, C), etc.
+    /// An earlier version swapped the terms and produced weights outside
+    /// [0,1] (caught by rhi_ref_textured_quad_samples_by_vertex_uv).
+    void weights(int px, int py, float w[3]) const noexcept {
+        const float sx = static_cast<float>(px) + 0.5f;
+        const float sy = static_cast<float>(py) + 0.5f;
+        w[0] = ((x1 - sx) * (y2 - sy) - (x2 - sx) * (y1 - sy)) * invArea;
+        w[1] = ((x2 - sx) * (y0 - sy) - (x0 - sx) * (y2 - sy)) * invArea;
+        w[2] = 1.0f - w[0] - w[1];
+    }
+};
+
+} // namespace
+
+void CtRenderDeviceRef::rasterizeTriangle(const CtRhiVertex& a,
+                                          const CtRhiVertex& b,
+                                          const CtRhiVertex& c,
+                                          const CtRhiTexture* tex, int sx0,
+                                          int sy0, int sx1, int sy1) noexcept {
+    // Non-finite geometry: float -> int would be undefined behaviour.
+    if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) ||
+        !std::isfinite(b.y) || !std::isfinite(c.x) || !std::isfinite(c.y))
+        return;
+
+    const float minX = std::min(std::min(a.x, b.x), c.x);
+    const float maxX = std::max(std::max(a.x, b.x), c.x);
+    const float minY = std::min(std::min(a.y, b.y), c.y);
+    const float maxY = std::max(std::max(a.y, b.y), c.y);
+
+    // floor/ceil (not truncation) so negative coordinates stay correct.
+    const int x0 = std::max(static_cast<int>(std::floor(minX)), sx0);
+    const int x1 = std::min(static_cast<int>(std::ceil(maxX)), sx1);
+    const int y0 = std::max(static_cast<int>(std::floor(minY)), sy0);
+    const int y1 = std::min(static_cast<int>(std::ceil(maxY)), sy1);
+    if (x1 <= x0 || y1 <= y0)
+        return;
+
+    CtRefBary bary;
+    const float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    if (area == 0.0f)
+        return; // degenerate triangle
+    bary.invArea = 1.0f / area;
+    bary.x0 = a.x;
+    bary.y0 = a.y;
+    bary.x1 = b.x;
+    bary.y1 = b.y;
+    bary.x2 = c.x;
+    bary.y2 = c.y;
+
+    const auto* refTex = dynamic_cast<const CtRefTexture*>(tex);
+    const int tw = refTex ? refTex->desc().width : 0;
+    const int th = refTex ? refTex->desc().height : 0;
+    const int targetW = m_size.width;
+
+    for (int y = y0; y < y1; ++y) {
+        std::uint8_t* row = m_target.data() +
+                            (static_cast<std::size_t>(y) *
+                                 static_cast<std::size_t>(targetW) +
+                             static_cast<std::size_t>(x0)) *
+                                4u;
+        for (int x = x0; x < x1; ++x, row += 4) {
+            if (!coversPixel(a.x, a.y, b.x, b.y, c.x, c.y, x, y))
+                continue;
+
+            float w[3];
+            bary.weights(x, y, w);
+
+            // Per-vertex colour interpolation, matching the GPU pipeline.
+            const auto interp = [&](int shift) {
+                const float v =
+                    w[0] * static_cast<float>((a.rgba >> shift) & 0xFFu) +
+                    w[1] * static_cast<float>((b.rgba >> shift) & 0xFFu) +
+                    w[2] * static_cast<float>((c.rgba >> shift) & 0xFFu);
+                const float cl = v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v);
+                return static_cast<std::uint32_t>(cl + 0.5f);
+            };
+            std::uint32_t rgba = interp(0) | (interp(8) << 8) |
+                                 (interp(16) << 16) | (interp(24) << 24);
+
+            if (refTex) {
+                // Interpolate the VERTEX UVs (audit M4). The earlier code
+                // sampled by screen position, so the reference device
+                // disagreed with every textured draw.
+                const float u = w[0] * a.u + w[1] * b.u + w[2] * c.u;
+                const float v = w[0] * a.v + w[1] * b.v + w[2] * c.v;
+                int tx = static_cast<int>(u * static_cast<float>(tw));
+                int ty = static_cast<int>(v * static_cast<float>(th));
+                tx = tx < 0 ? 0 : (tx >= tw ? tw - 1 : tx);
+                ty = ty < 0 ? 0 : (ty >= th ? th - 1 : ty);
+                const std::uint8_t cov =
+                    refTex->data()[static_cast<std::size_t>(ty) *
+                                       static_cast<std::size_t>(tw) +
+                                   static_cast<std::size_t>(tx)];
+                const std::uint32_t a8 = (rgba >> 24) & 0xFFu;
+                const std::uint32_t scaledA = a8 * cov / 255u;
+                rgba = ((rgba & 0x00FFFFFFu) * cov / 255u) |
+                       ((scaledA & 0xFFu) << 24);
+            }
+            blendPremultiplied(row, rgba);
+        }
+    }
+}
+
 void CtRenderDeviceRef::draw(const CtRhiDrawCmd* cmds,
-                            std::size_t count) noexcept {
-    if (!cmds || m_target.empty() || !m_streamBase)
+                             std::size_t count) noexcept {
+    if (!m_affinity.assertSameThread())
+        return;
+    // Frame strictness: draw is only valid inside beginFrame/endFrame.
+    if (!cmds || m_target.empty() || m_vertices.empty() || !m_inFrame)
         return;
     const int targetW = m_size.width;
     const int targetH = m_size.height;
 
     for (std::size_t c = 0; c < count; ++c) {
         const CtRhiDrawCmd& cmd = cmds[c];
-        if (!cmd.pipeline)
-            continue;
-        // Checked downcasts: a pipeline/texture created by a different
-        // backend must be refused, not reinterpreted (UB).
-        const auto* pipe = dynamic_cast<const CtRefPipeline*>(cmd.pipeline);
-        if (!pipe)
+        if (!cmd.pipeline || !dynamic_cast<const CtRefPipeline*>(cmd.pipeline))
             continue;
         const auto* tex = cmd.texture
                               ? dynamic_cast<const CtRefTexture*>(cmd.texture)
@@ -327,72 +446,21 @@ void CtRenderDeviceRef::draw(const CtRhiDrawCmd* cmds,
         if (sx1 <= sx0 || sy1 <= sy0)
             continue;
 
-        const std::uint32_t first = cmd.firstVertex;
-        if (first + cmd.vertexCount > m_streamCount)
+        // Overflow-safe range check (firstVertex + count could wrap).
+        if (cmd.firstVertex > m_streamCount ||
+            cmd.vertexCount > m_streamCount - cmd.firstVertex)
             continue;
 
-        // Each quad is 6 vertices = 2 triangles; rasterize per triangle with
-        // an axis-aligned bounding box (all quads are axis-aligned).
-        for (std::uint32_t i = 0; i + 2 < cmd.vertexCount; i += 3) {
-            const CtRhiVertex& a = m_streamBase[first + i];
-            const CtRhiVertex& b = m_streamBase[first + i + 1];
-            const CtRhiVertex& d = m_streamBase[first + i + 2];
-
-            const float minX = std::min(std::min(a.x, b.x), d.x);
-            const float maxX = std::max(std::max(a.x, b.x), d.x);
-            const float minY = std::min(std::min(a.y, b.y), d.y);
-            const float maxY = std::max(std::max(a.y, b.y), d.y);
-
-            const int x0 = std::max(static_cast<int>(minX), sx0);
-            const int x1 =
-                std::min(static_cast<int>(maxX + 0.5f), sx1);
-            const int y0 = std::max(static_cast<int>(minY), sy0);
-            const int y1 =
-                std::min(static_cast<int>(maxY + 0.5f), sy1);
-
-            for (int y = y0; y < y1; ++y) {
-                std::uint8_t* row = m_target.data() +
-                                    (static_cast<std::size_t>(y) *
-                                         static_cast<std::size_t>(targetW) +
-                                     static_cast<std::size_t>(x0)) *
-                                        4u;
-                for (int x = x0; x < x1; ++x, row += 4) {
-                    // EXACT coverage: write only where the triangle really
-                    // contains this pixel's centre.
-                    if (!coversPixel(a.x, a.y, b.x, b.y, d.x, d.y, x, y))
-                        continue;
-                    if (!tex) {
-                        blendPremultiplied(row, a.rgba);
-                        continue;
-                    }
-                    // Glyph path: sample R8 coverage (NEAREST, clamp).
-                    const float u = (static_cast<float>(x) + 0.5f) /
-                                    static_cast<float>(targetW);
-                    const float v = (static_cast<float>(y) + 0.5f) /
-                                    static_cast<float>(targetH);
-                    const int tw = tex->desc().width;
-                    const int th = tex->desc().height;
-                    int tx = static_cast<int>(u * static_cast<float>(tw));
-                    int ty = static_cast<int>(v * static_cast<float>(th));
-                    tx = tx < 0 ? 0 : (tx >= tw ? tw - 1 : tx);
-                    ty = ty < 0 ? 0 : (ty >= th ? th - 1 : ty);
-                    const std::uint8_t cov =
-                        tex->data()[static_cast<std::size_t>(ty) *
-                                        static_cast<std::size_t>(tw) +
-                                    static_cast<std::size_t>(tx)];
-                    const std::uint32_t a8 = (a.rgba >> 24) & 0xFFu;
-                    const std::uint32_t scaledA = a8 * cov / 255u;
-                    const std::uint32_t rgba =
-                        ((a.rgba & 0x00FFFFFFu) * cov / 255u) |
-                        ((scaledA & 0xFFu) << 24);
-                    blendPremultiplied(row, rgba);
-                }
-            }
-        }
+        const CtRhiVertex* base = m_vertices.data() + cmd.firstVertex;
+        for (std::uint32_t i = 0; i + 2 < cmd.vertexCount; i += 3)
+            rasterizeTriangle(base[i], base[i + 1], base[i + 2], tex, sx0, sy0,
+                              sx1, sy1);
     }
 }
 
 CtRhiError CtRenderDeviceRef::endFrame() noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (!m_inFrame)
         return CtRhiError::kNotInitialized;
     m_inFrame = false;
@@ -401,15 +469,21 @@ CtRhiError CtRenderDeviceRef::endFrame() noexcept {
 
 CtRhiError CtRenderDeviceRef::blitColorTargetToBackbuffer(
     const CtRhiRect& /*dirtyHint*/) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     // No swap chain: the target IS the displayed image.
     return CtRhiError::kOk;
 }
 
 CtRhiError CtRenderDeviceRef::present() noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     return CtRhiError::kOk;
 }
 
 CtRhiError CtRenderDeviceRef::readRenderTarget(CtRhiReadback& out) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (m_target.empty())
         return CtRhiError::kReadbackUnsupported;
     out.pixels = m_target.data();

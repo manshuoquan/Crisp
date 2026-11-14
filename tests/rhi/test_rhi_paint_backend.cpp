@@ -285,3 +285,65 @@ TEST_CASE(rhi_backend_resize_before_init_is_deferred)
     EXPECT_EQ(backend.size().height, 30);
     EXPECT_EQ(backend.colorTarget()->desc().width, 40);
 }
+
+TEST_CASE(rhi_backend_flush_is_single_use)
+{
+    // Audit M2: the command array is valid only for the synchronous flush.
+    // A second flush without a fresh submitCommands must draw NOTHING (the
+    // earlier code kept the pointer and replayed it).
+    CtRenderDeviceNull dev(CtRhiSize{64, 64});
+    StubRasterizer raster;
+    CtRhiPaintBackend backend(dev, raster, CtRhiSize{64, 64});
+    EXPECT_EQ(static_cast<int>(backend.init()), static_cast<int>(CtRhiError::kOk));
+
+    CtPaintCmd cmd = fillCmd(0, 0, 8, 8, CtColor{255, 255, 255, 255});
+    backend.submitCommands(&cmd, 1);
+    backend.flush(damage(0, 0, 64, 64));
+    const std::uint32_t afterFirst = backend.stats().drawCalls;
+    EXPECT_EQ(afterFirst, 1u);
+
+    backend.flush(damage(0, 0, 64, 64)); // no submit in between
+    EXPECT_EQ(backend.stats().drawCalls, 0u); // nothing replayed
+}
+
+TEST_CASE(rhi_backend_failed_frame_makes_present_fail)
+{
+    // Audit M3 / J2: if the frame failed, present() must report failure so
+    // CtBackingStore keeps the damage instead of marking it painted.
+    CtRenderDeviceNull dev(CtRhiSize{32, 32});
+    StubRasterizer raster;
+    CtRhiPaintBackend backend(dev, raster, CtRhiSize{32, 32});
+    EXPECT_EQ(static_cast<int>(backend.init()), static_cast<int>(CtRhiError::kOk));
+
+    CtPaintCmd cmd = fillCmd(0, 0, 8, 8, CtColor{1, 1, 1, 255});
+    backend.submitCommands(&cmd, 1);
+    dev.failNextBeginFrame();
+    backend.flush(damage(0, 0, 32, 32));
+    EXPECT_FALSE(backend.present(CtRect{0, 0, 32, 32}));
+
+    // A clean frame restores normal behaviour.
+    backend.submitCommands(&cmd, 1);
+    backend.flush(damage(0, 0, 32, 32));
+    EXPECT_TRUE(backend.present(CtRect{0, 0, 32, 32}));
+}
+
+TEST_CASE(rhi_backend_last_error_persists_across_a_good_frame)
+{
+    // Section 7A: lastError is NOT reset by flush; it reports the most recent
+    // failure until a new failure replaces it.
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    StubRasterizer raster;
+    CtRhiPaintBackend backend(dev, raster, CtRhiSize{16, 16});
+    EXPECT_EQ(static_cast<int>(backend.init()), static_cast<int>(CtRhiError::kOk));
+
+    dev.failNextPresent();
+    EXPECT_FALSE(backend.present(CtRect{0, 0, 16, 16}));
+    const CtRhiError afterFailure = backend.stats().lastError;
+    EXPECT_TRUE(afterFailure != CtRhiError::kOk);
+
+    CtPaintCmd cmd = fillCmd(0, 0, 4, 4, CtColor{0, 0, 0, 255});
+    backend.submitCommands(&cmd, 1);
+    backend.flush(damage(0, 0, 16, 16)); // a good frame
+    EXPECT_EQ(static_cast<int>(backend.stats().lastError),
+              static_cast<int>(afterFailure)); // still the old error
+}

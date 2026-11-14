@@ -33,12 +33,6 @@ struct CtRhiSize {
     int height = 0;
 };
 
-/// Half-open containment: [x, x+width) x [y, y+height).
-inline bool isInside(const CtRhiRect& r, int px, int py) noexcept {
-    return px >= r.x && py >= r.y && px < r.x + r.width &&
-           py < r.y + r.height;
-}
-
 // ---------------------------------------------------------------------------
 // Device identity, capabilities, errors
 // ---------------------------------------------------------------------------

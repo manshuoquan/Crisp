@@ -99,19 +99,30 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceNull::createTexture(
         return nullptr;
     }
     err = CtRhiError::kOk;
-    return std::unique_ptr<CtRhiTexture>(new (std::nothrow) CtNullTexture(d));
+    // nothrow allocation can still fail: report it instead of handing back a
+    // null pointer with kOk (the factory contract is "nullptr + err").
+    auto tex = std::unique_ptr<CtRhiTexture>(new (std::nothrow) CtNullTexture(d));
+    if (!tex)
+        err = CtRhiError::kOutOfDeviceMemory;
+    return tex;
 }
 
 std::unique_ptr<CtRhiBuffer> CtRenderDeviceNull::createBuffer(
     const CtRhiBufferDesc& d, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;
-    return std::unique_ptr<CtRhiBuffer>(new (std::nothrow) CtNullBuffer(d));
+    auto buf = std::unique_ptr<CtRhiBuffer>(new (std::nothrow) CtNullBuffer(d));
+    if (!buf)
+        err = CtRhiError::kOutOfDeviceMemory;
+    return buf;
 }
 
 std::unique_ptr<CtRhiPipeline> CtRenderDeviceNull::createPipeline(
     const CtRhiPipelineDesc& /*d*/, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;
-    return std::unique_ptr<CtRhiPipeline>(new (std::nothrow) CtNullPipeline());
+    auto pipe = std::unique_ptr<CtRhiPipeline>(new (std::nothrow) CtNullPipeline());
+    if (!pipe)
+        err = CtRhiError::kOutOfDeviceMemory;
+    return pipe;
 }
 
 CtRhiError CtRenderDeviceNull::beginFrame(
@@ -139,7 +150,11 @@ CtRhiError CtRenderDeviceNull::uploadVertices(const CtRhiVertex* verts,
         m_failUploadVertices = false;
         return CtRhiError::kResourceLimit;
     }
-    if (!verts && count > 0)
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
+    // The segment cap is the fixed streaming buffer a GPU backend would have;
+    // accepting more here would let the Null device diverge from the others.
+    if (!verts || count == 0 || count > kMaxVertices)
         return CtRhiError::kResourceLimit;
     try {
         m_vertices.insert(m_vertices.end(), verts, verts + count);
@@ -153,11 +168,15 @@ CtRhiError CtRenderDeviceNull::uploadTexture(CtRhiTexture& /*tex*/,
                                              const CtRhiRect& /*region*/,
                                              const void* /*pixels*/,
                                              std::size_t /*bytesPerRow*/) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     return CtRhiError::kOk;
 }
 
 void CtRenderDeviceNull::draw(const CtRhiDrawCmd* cmds,
                               std::size_t count) noexcept {
+    if (!m_affinity.assertSameThread())
+        return;
     if (!cmds)
         return;
     try {
@@ -168,6 +187,8 @@ void CtRenderDeviceNull::draw(const CtRhiDrawCmd* cmds,
 }
 
 CtRhiError CtRenderDeviceNull::endFrame() noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (!m_inFrame)
         return CtRhiError::kNotInitialized;
     m_inFrame = false;
@@ -183,6 +204,8 @@ CtRhiError CtRenderDeviceNull::blitColorTargetToBackbuffer(
 }
 
 CtRhiError CtRenderDeviceNull::present() noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (m_failPresent) {
         m_failPresent = false;
         return CtRhiError::kSwapChainFailure;

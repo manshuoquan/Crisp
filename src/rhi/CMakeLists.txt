@@ -38,7 +38,8 @@ target_link_libraries(crisp_rhi PUBLIC crisp::ui)
 # RHI2 adds the D3D11 backend. Off by default so the layer builds without
 # any GPU API (the core stays platform-free and CI stays green).
 option(CRISP_RHI_D3D11 "Build the D3D11 backend (d3d11/dxgi/d3dcompiler)" OFF)
-if(WIN32 AND CRISP_RHI_D3D11)
+# RHI2 creates the D3D11 source; until then the option is inert.
+if(WIN32 AND CRISP_RHI_D3D11 AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/d3d11/ct_render_device_d3d11.cpp)
     target_sources(crisp_rhi PRIVATE d3d11/ct_render_device_d3d11.cpp)
     # d3dcompiler supplies D3DCompile for the two built-in shaders.
     target_link_libraries(crisp_rhi PRIVATE d3d11 dxgi d3dcompiler)

@@ -18,6 +18,7 @@
 #include <memory>
 
 #include "ct_glyph_atlas.h"
+#include "event/ct_thread_affinity.h"
 #include "ct_render_device.h"
 #include "ui/ct_paint_backend.h"
 #include "ui/ct_paint_cmd.h"
@@ -87,6 +88,8 @@ private:
     /// Append one quad as two triangles; false when the segment is full.
     bool appendQuad(const CtRhiVertex quad[4]) noexcept;
 
+    /// Thread guard (ct_paint_backend.h requires UI-thread affinity).
+    crisp::event::CtThreadAffinity m_affinity;
     CtRenderDevice& m_device;        ///< NOT owned
     CtGlyphRasterizer& m_rasterizer; ///< NOT owned
     CtGlyphAtlas m_atlas;
@@ -106,6 +109,9 @@ private:
     bool m_hasBatch = false;
     CtRhiDrawCmd m_batch{};
     bool m_ready = false;
+    /// True when any stage of the last frame failed. present() then
+    /// returns false so CtBackingStore keeps the damage (J2, section 5.3).
+    bool m_frameFailed = false;
 
     const crisp::ui::CtPaintCmd* m_pendingCmds = nullptr;
     std::size_t m_pendingCount = 0;

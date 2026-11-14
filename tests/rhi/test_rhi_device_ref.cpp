@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include "rhi/ct_render_device.h"
 #include "rhi/ct_render_device_ref.h"
@@ -355,4 +356,115 @@ TEST_CASE(rhi_ref_rejects_a_foreign_texture)
     EXPECT_EQ(static_cast<int>(dev.uploadTexture(
                   *foreignTex, CtRhiRect{0, 0, 1, 1}, px, 1)),
               static_cast<int>(CtRhiError::kUnsupportedFormat));
+}
+
+TEST_CASE(rhi_ref_textured_quad_samples_by_vertex_uv)
+{
+    // Audit M4: the glyph path MUST use the vertex UVs. Place a 2x2 R8
+    // "atlas" whose cells differ, then draw a quad whose UVs map to the whole
+    // texture: only correct UV interpolation reproduces the pattern (the old
+    // screen-position sampling produced a different image).
+    CtRenderDeviceRef dev(CtRhiSize{4, 4});
+    CtRhiError err = CtRhiError::kOk;
+
+    CtRhiTextureDesc td;
+    td.width = 2;
+    td.height = 2;
+    td.format = CtRhiPixelFormat::kR8Unorm;
+    auto tex = dev.createTexture(td, err);
+    EXPECT_TRUE(tex != nullptr);
+
+    // Coverage 0 everywhere except the top-left cell = 255.
+    const std::uint8_t atlas[4] = {255, 0, 0, 0};
+    EXPECT_EQ(static_cast<int>(dev.uploadTexture(
+                  *tex, CtRhiRect{0, 0, 2, 2}, atlas, 2)),
+              static_cast<int>(CtRhiError::kOk));
+
+    CtRhiPipelineDesc pd;
+    pd.sampleTexture = true;
+    auto pipe = dev.createPipeline(pd, err);
+
+    // Opaque white vertices; UV (0,0) top-left .. (1,1) bottom-right.
+    const std::uint32_t white = 0xFFFFFFFFu;
+    CtRhiVertex quad[6] = {
+        CtRhiVertex{0, 0, 0.0f, 0.0f, white},
+        CtRhiVertex{4, 0, 1.0f, 0.0f, white},
+        CtRhiVertex{4, 4, 1.0f, 1.0f, white},
+        CtRhiVertex{0, 0, 0.0f, 0.0f, white},
+        CtRhiVertex{4, 4, 1.0f, 1.0f, white},
+        CtRhiVertex{0, 4, 0.0f, 1.0f, white},
+    };
+
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.texture = tex.get();
+    cmd.scissor = CtRhiRect{0, 0, 4, 4};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    // Top-left quadrant gets coverage 255 (opaque white); the rest gets 0
+    // (fully transparent -> target stays at its zero clear).
+    std::uint8_t tl[4];
+    readPixel(dev, 0, 0, tl);
+    EXPECT_EQ(tl[3], 255);
+    std::uint8_t br[4];
+    readPixel(dev, 3, 3, br);
+    EXPECT_EQ(br[3], 0);
+}
+
+TEST_CASE(rhi_ref_rejects_non_finite_geometry)
+{
+    // float -> int on NaN/Inf is UB; such a triangle must be skipped.
+    CtRenderDeviceRef dev(CtRhiSize{8, 8});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CtRhiVertex quad[6];
+    for (auto& v : quad)
+        v = CtRhiVertex{nan, nan, 0, 0, 0xFFFFFFFFu};
+
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 8, 8};
+    dev.draw(&cmd, 1); // must not crash
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    std::uint8_t px[4];
+    readPixel(dev, 4, 4, px);
+    EXPECT_EQ(px[3], 0); // nothing drawn
+}
+
+TEST_CASE(rhi_ref_draw_outside_a_frame_is_ignored)
+{
+    // Frame strictness: draw is only valid between beginFrame and endFrame.
+    CtRenderDeviceRef dev(CtRhiSize{8, 8});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+
+    CtRhiVertex quad[6];
+    makeQuad(quad, 0, 0, 8, 8, 0xFFFFFFFFu);
+    // No beginFrame: uploadVertices is accepted but draw must do nothing.
+    dev.uploadVertices(quad, 6);
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 8, 8};
+    dev.draw(&cmd, 1);
+
+    std::uint8_t px[4];
+    readPixel(dev, 4, 4, px);
+    EXPECT_EQ(px[3], 0);
 }
