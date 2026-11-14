@@ -75,6 +75,8 @@ CtRhiError CtRenderDeviceNull::attachSurface(
 void CtRenderDeviceNull::detachSurface() noexcept {}
 
 CtRhiError CtRenderDeviceNull::resizeTarget(int w, int h) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (w <= 0 || h <= 0)
         return CtRhiError::kTargetSizeInvalid;
     m_size = CtRhiSize{w, h};
@@ -83,6 +85,10 @@ CtRhiError CtRenderDeviceNull::resizeTarget(int w, int h) noexcept {
 
 std::unique_ptr<CtRhiTexture> CtRenderDeviceNull::createTexture(
     const CtRhiTextureDesc& d, CtRhiError& err) noexcept {
+    if (!m_affinity.assertSameThread()) {
+        err = CtRhiError::kNotInitialized;
+        return nullptr;
+    }
     if (m_failCreateTexture) {
         m_failCreateTexture = false;
         err = CtRhiError::kOutOfDeviceMemory;
@@ -110,6 +116,12 @@ std::unique_ptr<CtRhiPipeline> CtRenderDeviceNull::createPipeline(
 
 CtRhiError CtRenderDeviceNull::beginFrame(
     CtRhiTexture* /*colorTarget*/) noexcept {
+    // Thread guard (AGENTS.md principle 4): the device belongs to the thread
+    // that created it. Release builds degrade to an error, not a crash.
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
+    if (m_inFrame)
+        return CtRhiError::kResourceLimit; // re-entrant frame: contract breach
     if (m_failBeginFrame) {
         m_failBeginFrame = false;
         return CtRhiError::kDeviceCreationFailed;

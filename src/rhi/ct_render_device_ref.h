@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ct_render_device.h"
+#include "event/ct_thread_affinity.h" // crisp::event::CtThreadAffinity
 
 namespace crisp::rhi {
 
@@ -67,6 +68,10 @@ public:
 
 private:
     void clearTarget() noexcept;
+
+    /// Thread guard anchor (AGENTS.md principle 4): bound to the creating
+    /// thread, asserted by every mutating entry point.
+    crisp::event::CtThreadAffinity m_affinity;
 
     CtRhiSize m_size;
     std::vector<std::uint8_t> m_target; ///< persistent RGBA8

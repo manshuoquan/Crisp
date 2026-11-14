@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "ct_render_device.h"
+#include "event/ct_thread_affinity.h" // crisp::event::CtThreadAffinity
 
 namespace crisp::rhi {
 
@@ -73,6 +74,11 @@ public:
     void failNextUploadVertices() noexcept { m_failUploadVertices = true; }
 
 private:
+    /// Thread guard anchor: the device is bound to its creating thread. Every
+    /// mutating entry point asserts this (debug abort / release degrade), the
+    /// same discipline as CtPaintBackendPixelBuffer (AGENTS.md principle 4).
+    crisp::event::CtThreadAffinity m_affinity;
+
     CtRhiSize m_size;
     std::vector<CtRhiVertex> m_vertices; ///< reset per frame
     std::vector<CtRhiDrawCmd> m_draws;   ///< reset per frame

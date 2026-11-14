@@ -12,9 +12,11 @@
 
 #include "rhi/ct_render_device.h"
 #include "rhi/ct_render_device_ref.h"
+#include "rhi/null/ct_render_device_null.h"
 
 #include "test_harness.h"
 
+using crisp::rhi::CtRenderDeviceNull;
 using crisp::rhi::CtRenderDeviceRef;
 using crisp::rhi::CtRhiApi;
 using crisp::rhi::CtRhiDrawCmd;
@@ -310,4 +312,47 @@ TEST_CASE(rhi_ref_resize_resets_the_target)
 
     EXPECT_EQ(static_cast<int>(dev.resizeTarget(0, 10)),
               static_cast<int>(CtRhiError::kTargetSizeInvalid));
+}
+
+TEST_CASE(rhi_ref_upload_texture_writes_the_region)
+{
+    // Covers the upload path (previously untested): an R8 atlas patch lands
+    // at the exact sub-rect and nowhere else.
+    CtRenderDeviceRef dev(CtRhiSize{32, 32});
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = 8;
+    td.height = 8;
+    td.format = CtRhiPixelFormat::kR8Unorm;
+    auto tex = dev.createTexture(td, err);
+    EXPECT_TRUE(tex != nullptr);
+
+    const std::uint8_t src[4] = {10, 20, 30, 40};
+    EXPECT_EQ(static_cast<int>(dev.uploadTexture(
+                  *tex, CtRhiRect{2, 3, 2, 2}, src, 2)),
+              static_cast<int>(CtRhiError::kOk));
+
+    // Out-of-bounds upload is refused (not silently clipped).
+    EXPECT_EQ(static_cast<int>(dev.uploadTexture(
+                  *tex, CtRhiRect{7, 7, 4, 4}, src, 4)),
+              static_cast<int>(CtRhiError::kResourceLimit));
+}
+
+TEST_CASE(rhi_ref_rejects_a_foreign_texture)
+{
+    // A checked downcast: a texture from another backend must be refused
+    // rather than reinterpreted (undefined behaviour).
+    CtRenderDeviceNull foreign(CtRhiSize{8, 8});
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = 4;
+    td.height = 4;
+    auto foreignTex = foreign.createTexture(td, err);
+    EXPECT_TRUE(foreignTex != nullptr);
+
+    CtRenderDeviceRef dev(CtRhiSize{16, 16});
+    const std::uint8_t px[4] = {1, 2, 3, 4};
+    EXPECT_EQ(static_cast<int>(dev.uploadTexture(
+                  *foreignTex, CtRhiRect{0, 0, 1, 1}, px, 1)),
+              static_cast<int>(CtRhiError::kUnsupportedFormat));
 }

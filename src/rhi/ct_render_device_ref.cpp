@@ -162,6 +162,8 @@ void CtRenderDeviceRef::clearTarget() noexcept {
 }
 
 CtRhiError CtRenderDeviceRef::resizeTarget(int w, int h) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (w <= 0 || h <= 0)
         return CtRhiError::kTargetSizeInvalid;
     try {
@@ -179,6 +181,10 @@ CtRhiError CtRenderDeviceRef::resizeTarget(int w, int h) noexcept {
 
 std::unique_ptr<CtRhiTexture> CtRenderDeviceRef::createTexture(
     const CtRhiTextureDesc& d, CtRhiError& err) noexcept {
+    if (!m_affinity.assertSameThread()) {
+        err = CtRhiError::kNotInitialized;
+        return nullptr;
+    }
     if (d.width <= 0 || d.height <= 0) {
         err = CtRhiError::kTargetSizeInvalid;
         return nullptr;
@@ -225,6 +231,11 @@ std::unique_ptr<CtRhiPipeline> CtRenderDeviceRef::createPipeline(
 
 CtRhiError CtRenderDeviceRef::beginFrame(
     CtRhiTexture* /*colorTarget*/) noexcept {
+    // Thread guard: the device belongs to its creating thread.
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
+    if (m_inFrame)
+        return CtRhiError::kResourceLimit; // re-entrant frame
     // The target persists: NO clear here (section 4A.3).
     m_vertices.clear();
     m_streamBase = nullptr;
@@ -235,6 +246,8 @@ CtRhiError CtRenderDeviceRef::beginFrame(
 
 CtRhiError CtRenderDeviceRef::uploadVertices(const CtRhiVertex* verts,
                                              std::uint32_t count) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (!verts && count > 0)
         return CtRhiError::kResourceLimit;
     try {
@@ -251,7 +264,12 @@ CtRhiError CtRenderDeviceRef::uploadTexture(CtRhiTexture& tex,
                                             const CtRhiRect& region,
                                             const void* pixels,
                                             std::size_t bytesPerRow) noexcept {
-    auto* t = static_cast<CtRefTexture*>(&tex);
+    // A texture from ANOTHER backend would make a static_cast down here
+    // undefined behaviour. dynamic_cast is the honest check (RTTI is enabled
+    // in this build) and the cost is irrelevant on the upload path.
+    auto* t = dynamic_cast<CtRefTexture*>(&tex);
+    if (!t)
+        return CtRhiError::kUnsupportedFormat;
     if (!pixels)
         return CtRhiError::kResourceLimit;
     const int bpp = t->bytesPerPixel();
@@ -291,9 +309,16 @@ void CtRenderDeviceRef::draw(const CtRhiDrawCmd* cmds,
         const CtRhiDrawCmd& cmd = cmds[c];
         if (!cmd.pipeline)
             continue;
-        const auto* tex =
-            cmd.texture ? static_cast<const CtRefTexture*>(cmd.texture)
-                        : nullptr;
+        // Checked downcasts: a pipeline/texture created by a different
+        // backend must be refused, not reinterpreted (UB).
+        const auto* pipe = dynamic_cast<const CtRefPipeline*>(cmd.pipeline);
+        if (!pipe)
+            continue;
+        const auto* tex = cmd.texture
+                              ? dynamic_cast<const CtRefTexture*>(cmd.texture)
+                              : nullptr;
+        if (cmd.texture && !tex)
+            continue; // foreign texture
 
         const int sx0 = std::max(cmd.scissor.x, 0);
         const int sy0 = std::max(cmd.scissor.y, 0);

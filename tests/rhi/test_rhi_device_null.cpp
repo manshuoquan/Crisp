@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <thread>
 
 #include "rhi/ct_render_device.h"
 #include "rhi/null/ct_render_device_null.h"
@@ -254,4 +255,35 @@ TEST_CASE(rhi_factory_creates_null_and_ref_and_rejects_others)
     EXPECT_TRUE(badDev == nullptr);
     EXPECT_EQ(static_cast<int>(err),
               static_cast<int>(CtRhiError::kTargetSizeInvalid));
+}
+
+
+TEST_CASE(rhi_null_rejects_a_foreign_thread)
+{
+    // Thread contract (AGENTS.md principle 4): the device belongs to its
+    // creating thread. A foreign thread must be refused, not silently
+    // corrupt the capture.
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    CtRhiError foreignErr = CtRhiError::kOk;
+
+    std::thread worker([&] { foreignErr = dev.beginFrame(nullptr); });
+    worker.join();
+
+    EXPECT_EQ(static_cast<int>(foreignErr),
+              static_cast<int>(CtRhiError::kNotInitialized));
+    // The owner thread still works.
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+}
+
+TEST_CASE(rhi_null_rejects_a_reentrant_frame)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    // A second beginFrame without endFrame is a contract breach.
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kResourceLimit));
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
 }
