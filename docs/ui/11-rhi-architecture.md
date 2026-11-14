@@ -2,7 +2,7 @@
 
 > 权威依据：`docs/ui/03-rewrite-proposal.md` §2.3（平台层例外条款）、`docs/ui/05-ui2-architecture.md` §4.2（`CtPaintBackend` 契约）/ §10（D1 记录式批、D2 脏区、D3 clip 记录期消解）、`docs/ui/06-ui3-architecture.md` §4.1（`CtPlatformWindow` 边界）、`AGENTS.md` 六项设计原则。
 > 前置：UI1-UI6 + O4 全部 DEPLOYED_OK。
-> 版本：**rev.3**（rev.1 与 rev.2 均经架构审查打回；修订逐条记录见 §15/§16）。
+> 版本：**rev.4**（rev.1/2/3 均经架构审查打回；修订逐条记录见 §15/§16/§17）。
 
 ---
 
@@ -338,10 +338,37 @@ public:
     virtual std::unique_ptr<CtRhiPipeline> createPipeline(
         const CtRhiPipelineDesc& d, CtRhiError& err) noexcept = 0;
 
-    /// Frame: uploads -> draws. Does NOT present (§5.1 frame contract).
-    virtual CtRhiError beginFrame(CtRhiResourceUpdateBatch& uploads) noexcept = 0;
+    // --- frame (section 5) ---
+    //
+    // Frame model (rev.4): flush() renders into the PERSISTENT color target,
+    // present() copies the WHOLE target to the backbuffer and presents.
+    //
+    // Why the copy is FULL, not damage-only (rev.3 got this wrong): a flip
+    // model swap chain does NOT preserve backbuffer contents, so after
+    // Present() every backbuffer pixel is undefined. Copying only the damage
+    // rect would leave the rest of the displayed frame garbage. The damage
+    // optimization pays off by reducing RASTERIZATION (draw calls), not by
+    // shipping fewer pixels. `dirtyHint` is only a hint to the desktop
+    // compositor (D3D11 Present1); it never limits the copy.
+    virtual CtRhiError beginFrame(CtRhiTexture* colorTarget) noexcept = 0;
+
+    /// Upload the vertices of ONE segment with DISCARD semantics (the driver
+    /// may rename the buffer). Safe to call many times per frame: the
+    /// backend uploads the next segment only after the previous draw was
+    /// recorded, so there is no GPU hazard.
+    virtual CtRhiError uploadVertices(const CtRhiVertex* verts,
+                                      std::uint32_t count) noexcept = 0;
+    /// Upload a texture sub-rect (atlas patches).
+    virtual CtRhiError uploadTexture(CtRhiTexture& tex, const CtRhiRect& region,
+                                     const void* pixels,
+                                     std::size_t bytesPerRow) noexcept = 0;
+
     virtual void draw(const CtRhiDrawCmd* cmds, std::size_t count) noexcept = 0;
     virtual CtRhiError endFrame() noexcept = 0;
+
+    /// Copy the WHOLE persistent color target to the swap chain backbuffer.
+    virtual CtRhiError blitColorTargetToBackbuffer(
+        const CtRhiRect& dirtyHint) noexcept = 0;
 
     /// THE single present point (called from CtPaintBackend::present).
     virtual CtRhiError present() noexcept = 0;
@@ -358,27 +385,36 @@ public:
 ```cpp
 class CtRhiPaintBackend final : public crisp::ui::CtPaintBackend {
 public:
-    /// TWO-PHASE construction: a ctor cannot report CtRhiError, so it must
-    /// not perform resource creation that can fail.
-    ///   1. construct (stores refs + sizes, allocates the CPU scratch);
-    ///   2. `init()` -> creates m_colorTarget, the vertex buffer, both
-    ///      pipelines and the atlas textures.
+    /// TWO-PHASE construction. NEITHER phase may throw: the ctor only stores
+    /// references and sizes (ZERO allocation, so an OOM cannot terminate -
+    /// rev.3 allocated the 1.25 MB scratch here, which contradicted G6), and
+    /// every allocation and every failable resource creation happens inside
+    /// init(), which reports CtRhiError.
     /// A backend whose init() failed is INERT: size() == {0,0} (the painter
-    /// then refuses the session) and flush/present return false.
+    /// refuses the session) and flush/present return false.
     /// `device` / `rasterizer` are NOT owned (caller keeps them alive for
     /// this backend's whole lifetime - documented, P5).
     CtRhiPaintBackend(CtRenderDevice& device, CtGlyphRasterizer& rasterizer,
                       const CtRhiSize& surfaceSize) noexcept;
     ~CtRhiPaintBackend() override;
 
-    /// Create the GPU resources (once, on the device's thread). On failure
-    /// the backend stays inert and the caller degrades to PixelBuffer (G6).
+    /// Allocate the CPU scratch, create m_colorTarget / the vertex buffer /
+    /// both pipelines, and init the atlas pages. Call once, on the device's
+    /// thread. On failure the backend stays inert (G6).
     CtRhiError init() noexcept;
     bool isReady() const noexcept { return m_ready; }
 
-    /// OWNER-driven surface resize (section 5.4): rebuilds m_colorTarget and
+    /// OWNER-driven surface resize (section 5.5): recreates m_colorTarget and
     /// the device target. On failure the backend becomes inert.
     CtRhiError resizeSurface(int width, int height) noexcept;
+
+    /// The persistent authoritative image (section 5.0). Exposed so tests and
+    /// the GPU pixel-comparison read back the FULL frame instead of the
+    /// backbuffer.
+    CtRhiTexture* colorTarget() noexcept { return m_colorTarget.get(); }
+
+    /// Cross-frame diagnostics (section 7B).
+    const CtRhiTrace& trace() const noexcept { return m_trace; }
 
     // --- CtPaintBackend: signatures unchanged (G4) ---
     crisp::ui::CtSize size() const noexcept override;
@@ -407,7 +443,11 @@ private:
     void translateCommands(const crisp::ui::CtRegion& damage) noexcept;
     bool appendQuad(const CtRhiVertex quad[4]) noexcept;
     void flushBatch() noexcept;
-    void startBatch(bool textured, const CtRhiRect& scissor) noexcept;
+    /// Batch key = (pipeline, texture) pair (RHI-D19). `pageTexture` is
+    /// null for the solid path.
+    void startBatch(CtRhiPipeline& pipeline, CtRhiTexture* pageTexture,
+                    std::uint8_t pageIndex,
+                    const CtRhiRect& scissor) noexcept;
 
     CtRenderDevice& m_device;        ///< NOT owned
     CtGlyphRasterizer& m_rasterizer; ///< NOT owned
@@ -426,6 +466,9 @@ private:
     CtRhiDrawCmd m_batches[kMaxBatchesPerFrame]{};
     std::size_t m_batchCount = 0;
     bool m_ready = false;
+    /// Cross-frame phase ring (section 7B): 256 records, no per-record
+    /// allocation.
+    CtRhiTrace m_trace;
     const crisp::ui::CtPaintCmd* m_pendingCmds = nullptr;
     std::size_t m_pendingCount = 0;
     Stats m_stats;
@@ -554,14 +597,26 @@ public:
 
     // ... CtRenderDevice implementation (same interface) ...
 
-    /// The authoritative image after the last frame (RGBA8, target size).
-    /// Same shape as CtRhiReadback; the storage is owned by this device.
+    /// Same shape as CtRhiReadback; storage owned by this device.
     CtRhiError readRenderTarget(CtRhiReadback& out) noexcept override;
-
-    /// Clamp-to-edge sampling, NEAREST filtering: identical rules to the GPU
-    /// path so the comparison isolates translation bugs (section 5.4).
 };
 ```
+
+**帧语义（rev.4 明确，N11 —— 否则 G1 的比对基准不一致）**
+
+参考设备必须与 GPU 后端**同构**，否则两侧永远对不上：
+
+| 项 | 定案（与 §5.0 一致） |
+|----|----------------------|
+| 持久性 | 颜色目标**跨帧保留**，不清屏（构造时清零一次） |
+| `flush` 的作用域 | 只光栅化 `damage` 矩形内的像素，**矩形外保持原值** |
+| scissor | 同 GPU：`damage` 矩形；越界像素丢弃 |
+| 采样 | NEAREST + clamp-to-edge（与 GPU 同） |
+| 混合 | 预乘 alpha：`dst = src + dst*(1-src.a)` |
+| 清屏 | **无每帧清屏**；只有 `resizeTarget` / `attachSurface` 后清零 |
+| `readRenderTarget` | 返回完整目标（不是 damage 区域） |
+
+这样 `Ref` 与 `D3D11` 都满足"持久目标 + damage 局部更新"，G1 的逐像素比对才成立。
 
 ---
 
@@ -569,37 +624,48 @@ public:
 
 ## 5. 帧契约（修正 rev.1 的 present 矛盾 C1 / M-C1）
 
-### 5.0 定案：持久颜色目标是权威存储（修正 rev.2 的脏区 × 交换链缺陷）
+### 5.0 定案：持久颜色目标 + 整目标 blit（rev.4 修正 rev.3 的设计错误）
 
-**问题**：现代交换链（D3D11 flip model / `DXGI_SWAP_EFFECT_FLIP_*`）的 backbuffer
-**内容不跨帧保留**。若只按 damage 栅格化再 `Present()` 整个交换链，未重绘区域就是
-未初始化内存（闪屏 / 垃圾）。同时 G1 的"逐像素一致"也需要一个**持有完整帧**的权威
-表面才能比对。
+**问题一（rev.2 引入）**：现代交换链（D3D11 flip model / `DXGI_SWAP_EFFECT_FLIP_*`）
+的 backbuffer **内容不跨帧保留**。只按 damage 栅格化再 `Present()` 全链，未重绘区
+就是未初始化内存。
 
-**定案（镜像 UI2 的 `CtBackingStore` 模型）**：
+**问题二（rev.3 的错误）**：rev.3 写"present 时把 damage 区域复制到 backbuffer" ——
+**这解决不了问题一**。flip 之后 backbuffer 全片未定义，只拷 damage 仍然让其余部分
+显示垃圾。**复制必须是整目标**。
 
-> `CtRhiPaintBackend` 拥有一个**持久的离屏颜色目标** `m_colorTarget`
-> （surface 尺寸、`kRgba8Unorm`、`renderTarget = true`）。它才是权威存储，跨帧累积。
+**定案**：
 
-| 阶段 | 绘制到 | 说明 |
-|------|--------|------|
-| `flush(damage)` | **`m_colorTarget`**，scissor = damage | 只重绘脏区（保留 damage 优化的真实价值） |
-| `present(rect)` | 把 `m_colorTarget` 的 **damage 区域**复制到 backbuffer -> `Present()` | 只传脏区，避免整帧搬运 |
+> 1. `CtRhiPaintBackend` 持有**持久离屏颜色目标** `m_colorTarget`（surface 尺寸、
+>    `kRgba8Unorm`、`renderTarget = true`），跨帧累积 —— 它是**权威图像**。
+> 2. `flush(damage)` 把命令**只栅格化进 `m_colorTarget` 的 damage 区域**
+>    （`beginFrame(m_colorTarget)` + `draw`）。damage 优化节省的是**栅格化与 draw
+>    call**，这是它的真实价值。
+> 3. `present(rect)` 先 `blitColorTargetToBackbuffer(dirtyHint = rect)`
+>    **整目标拷贝**，再 `present()`。`rect` 只作为桌面合成器的脏矩形提示
+>    （D3D11 `Present1` / DXGI `DirtyRect`），**绝不限制拷贝范围**。
 
-这与 UI2 `CtBackingStore` 的"一个完整缓冲 + 脏区合批 + 部分 flush"**同构**，因此：
+| 阶段 | 目标 | 拷贝内容 |
+|------|------|----------|
+| `flush(damage)` | `m_colorTarget`（scissor = damage） | — |
+| `present(rect)` | `m_colorTarget` → backbuffer | **整目标**（rect 仅作 dirty hint） |
+| `present()` | 交换链 | — |
 
-- **G1 逐像素对比成立**：读回 `m_colorTarget` 得到完整帧，与 Ref / PixelBuffer 的
-  完整缓冲比对（不是比 backbuffer）；
-- **`damage` 优化真实存在**：未重绘部分由持久目标保留，不需要全帧重绘；
-- **`present(rect)` 的 `rect` 有明确语义**：需要从持久目标复制到 backbuffer 的区域；
-- **J2 成立**：复制或 `Present()` 任一失败 -> 返回 false -> `CtBackingStore` 不写
-  `kPainted`。
+因此：
+
+- **G1 逐像素对比成立**：`colorTarget()` + `readRenderTarget` 读回的是**完整帧**，
+  与 Ref / PixelBuffer 的完整缓冲逐像素比对（不是比 backbuffer）；
+- **damage 优化依然有真实收益**：它减少 GPU 栅格化与 draw call；
+- **J2 成立**：blit 或 present 任一步失败 → 返回 false → `CtBackingStore` 不写
+  `kPainted`；
+- **重试幂等**：`flush` 写入持久目标（同样命令 → 同样结果），`present` 是拷贝 +
+  Present，均可安全重放。
 
 **代价（明确登记）**：多一份 surface 尺寸的 RGBA 纹理（1920x1080 约 8.3 MB）。
-这是 flip 模型的必然成本，且 UI2 的 PixelBuffer 后端本来就有等价的一份完整缓冲。
+这是 flip 模型的必然成本；UI2 的 PixelBuffer 后端本来也有等价的一份完整缓冲。
 
-**"全帧重绘"备选方案被否决**：会让 `markDamage` / 脏区合批在 GPU 路径上退化为
-纯空转，与项目 P4（只绘脏区）的核心卖点冲突。
+**为什么不用"全帧重绘"**：那会浪费掉 `markDamage` 与脏区合批的全部价值（P4 的核心
+卖点）。持久目标 + 整拷是唯一同时保住"脏区优化"与"正确显示"的方案。
 
 ### 5.1 定案：`present()` 是唯一的 Present 点（RHI-D14）
 
@@ -619,26 +685,61 @@ CtBackingStore::flush()   -> backend->present(dirty)   // 依返回值写 kPaint
 
 **J2 契约因此成立**：`present()` 返回 false → `CtBackingStore` 不写 `kPainted`、不清 damage（UI2 §7.1 原语义）。`endFrame()` 只结束命令录制，**不**触碰交换链。
 
-### 5.2 翻译时序（修正 rev.1 的上传时序颠倒 M5）
+### 5.2 翻译与上传时序（rev.4：分段上传，修正 rev.3 的单缓冲矛盾）
+
+**约束**：顶点缓冲是**分段写、分段画**的 —— 容量 65536 顶点不等于"整帧必须一次装下"。
+rev.2/rev.3 的伪代码"一次 `updateBuffer` 全部顶点 + 一次 `draw`"与"容量超限中途切批"
+自相矛盾（W5）。
+
+**定案：边翻译、边上传、边绘制**（单遍，不缓存整帧顶点）：
 
 ```
 flush(damage):
-  1. m_vertexCount = 0; batch 复位
-  2. for cmd in pendingCmds:            // 单遍
-       fillRect -> appendQuad(solid)     // 4 角，颜色预乘
+  1. m_vertexCount = 0; m_batchCount = 0; m_stats 清零; m_trace.clear()
+  2. device.beginFrame(m_colorTarget)        // 渲染目标 = 持久目标
+     device.uploadTexture(atlas 各页, patch...)   // 上一帧末收集的 patch（见 3.）
+  3. for cmd in pendingCmds:                 // 单遍
+       fillRect -> 需要 (solidPipeline, 无纹理) 批：
+                     若当前批键不同 -> flushBatch() 后 startBatch(...)
+                     appendQuad(4 角，颜色预乘)
        drawText -> 逐码点：
-                     atlas.lookup()       // 命中 -> UV
-                     未命中 -> rasterizer.rasterize() -> atlas.alloc()
-                             -> 记录 "本帧 atlas patch 区域"
-                     appendQuad(textured)
-  3. uploads.updateBuffer(顶点缓冲, 0, scratch, usedBytes)   // 只传 used 段
-     uploads.updateTexture(atlas, patchRect, coverage)        // 若有新字形
-  4. device.beginFrame(uploads)         // 上传在此真正提交
-  5. device.draw(batches, batchCount)
+                     atlas.lookup(); 未命中 -> atlas.ensure()
+                         失败 -> glyphsSkipped++ + trace(kGlyphSkipped)
+                     需要 (glyphPipeline, 该页纹理) 批：
+                         若批键不同 -> flushBatch() 后 startBatch(...)
+                     appendQuad(字形)
+       if (m_vertexCount == kMaxVertices)
+           flushBatch()                      // 上传 + draw 当前段，然后从 0 续写
+  4. flushBatch()                            // 最后一段
+  5. atlas 本帧新分配的字形 -> 记入 patch 列表，**下一帧 flush 步骤 2** 上传
+     （见下方"跨帧延迟上传"说明）
   6. device.endFrame()
 ```
 
-**关键**：`beginFrame` 在**翻译完成之后**（rev.1 放在翻译前，本帧新字形永远进不了本帧上传）。
+`flushBatch()`：
+```
+  device.uploadVertices(m_vertexScratch, m_vertexCount)   // DISCARD 语义
+  device.draw(m_batches, m_batchCount)
+  m_vertexCount = 0; m_batchCount = 0; m_stats.batches++
+  trace(kBatchFlush, 原因: 批键切换 / 容量)
+```
+
+**为什么顶点上传可以一帧多次**：`uploadVertices` 用 DISCARD（驱动可重命名缓冲），且
+每次上传都紧接其 draw 已被记录 —— 无 GPU 竞争。代价是段数增加时上传次数增加，但仍是
+**零堆分配**。
+
+**跨帧延迟上传（atlas patch）**：本帧新插入的字形在**本帧**无法被采样（纹理上传发生在
+绘制前）。因此：
+
+| 时机 | 行为 |
+|------|------|
+| 帧 N：`atlas.ensure()` 插入新字形 | 该字形**本帧不绘制**，`glyphsSkipped++`，记入 patch 列表（`kRasterizerThrew`/`kAtlasMiss` trace） |
+| 帧 N+1：`flush` 步骤 2 | 上传上一帧收集的 patch → 该字形从帧 N+1 起正常绘制 |
+
+**为什么接受这个权衡**：备选是"帧内二次上传"（翻译完 → 上传 atlas → 再 draw），
+那需要把整帧顶点缓存起来（与"分段上传"冲突）或翻译两遍（CPU 翻倍）。字形插入是
+**一次性事件**（每个 (font, cp) 一次），延迟一帧在 UI 上不可见（首次显示某字符时该
+字形下一帧才出现，总量远小于一次重绘）。这是**显式登记的语义**，有测试锁定。
 
 ### 5.3 合批规则（修正 rev.1 的 scissor 误用 C2）
 
@@ -666,32 +767,46 @@ flush(damage):
 | 纹理坐标 | `u = 0..1`，**NEAREST** 采样，`uv = (px + 0.5) / size` |
 | Y 方向 | 统一 **Y 向下**（与 UI2 一致）；D3D11 视口直接匹配，OpenGL 在投影里翻转 |
 | 视口 | `(0,0,surfaceW,surfaceH)`；scissor = damage rect |
-| DPI | 首版 1:1；`resizeTarget` 由 owner 按 `surfaceSize()` 调用 |
+| DPI | 首版 1:1；尺寸变化走 §5.5 的单一入口 `resizeSurface`（**不**直接调设备 `resizeTarget`） |
 
-### 5.5 resize 触发者与 attach 时序（rev.2 复审 MUST-5）
+### 5.5 resize 触发者与 attach 时序（rev.4：单一入口 + 不引用不存在的 API）
 
-**问题**：`CtBackingStore` 不感知 RHI（§13#6），`CtPaintBackend` 接口不新增虚方法（G4），那谁在窗口尺寸变化时通知 RHI？
+**问题**：`CtBackingStore` 不感知 RHI（§13#6），`CtPaintBackend` 接口不新增虚方法（G4），
+谁在窗口尺寸变化时通知 RHI？
 
-**定案：由应用的窗口驱动层（而非 `CtBackingStore`）负责**，符合"显式优于隐式"：
+**定案：唯一入口是 `CtRhiPaintBackend::resizeSurface(w, h)`，由应用的窗口驱动层显式调用。**
 
 ```
 窗口尺寸变化（Win32 WM_SIZE / Qt resizeEvent）
-  -> owner（应用的窗口装配代码，UI3 的 CtPlatformWindow 使用者）
-       1. window->surfaceSize()                 // UI3 提供
-       2. rhiBackend->resizeSurface(w, h)       // RHI 公开方法（§4.7）
-       3. device.attachSurface(hwnd)            // 首次，或 recreate 后
-       4. store.onSurfaceResized(CtSize{w,h})   // 既有 CtBackingStore（若已有此能力）
+  -> owner（应用窗口装配代码，CtPlatformWindow 的使用者）
+       1. const CtSize s = window->surfaceSize();      // UI3 提供
+       2. rhiBackend->resizeSurface(s.width, s.height); // 唯一入口（§4.7）
+       3. if (!rhiBackend->isReady()) -> 降级到 PixelBuffer（G6）
+```
+
+**`resizeSurface` 内部**（封装设备调用，对调用者只有一个入口）：
+
+```
+resizeSurface(w, h):
+  1. device.resizeTarget(w, h)                 // 重建离屏目标 / 交换链
+  2. 重建 m_colorTarget（新尺寸，内容未定义 -> 必须整帧重绘一次）
+  3. 首次 resize 后要求 owner 触发一次全窗口 damage（见下）
 ```
 
 **契约**：
-- `resizeSurface` **必须**在 `present` 之外调用（不得在 `flush`/`present` 内隐式触发），且必须在同一 UI 线程；
-- 失败 → `kDegraded` trace + `isReady() == false` → owner 降级 PixelBuffer；
-- 首帧前必须完成 `attachSurface + resizeSurface + init()` 三步（否则 `size()` 返回 `{0,0}`，painter 拒绝会话 —— 与 UI2 的零尺寸拒绝语义一致）；
-- **RHI 不订阅窗口事件**（不引入平台事件耦合），resize 是显式调用。
+- **不得**在 `flush`/`present` 内部隐式触发 resize；
+- 必须与 `flush`/`present` 同线程（UI 线程）；
+- 失败 → `kDegraded` trace + `isReady() == false` → owner 降级；
+- 首帧前必须依次完成 `attachSurface` → `resizeSurface` → `init()`，否则 `size()` 为
+  `{0,0}`，painter 拒绝会话（与 UI2 零尺寸拒绝语义一致）；
+- **resize 后必须整帧重绘一次**：新 `m_colorTarget` 内容未定义，此时若只刷 damage，
+  持久目标里其余区域是垃圾（与 §5.0 的 flip 问题同源）。owner 应把整个窗口标记为
+  damage（`markDamage(fullRect)`）；
+- RHI **不订阅窗口事件**（不引入平台事件耦合）。
 
-**为什么不在 `CtBackingStore` 里做**：会让 store 感知 RHI 类型，破坏 §13#6 的分层；且 store 的 `CtPaintBackend&` 是基类引用，加 resize 虚方法等于改 `CtPaintBackend` 契约（违反 G4）。
-
----
+**已删除**：rev.3 的步骤 4 `store.onSurfaceResized(...)` —— `CtBackingStore` 中
+**不存在**该成员（已核实 `src/ui/ct_backing_store.h`）。若将来需要让 store 跟随尺寸，
+那是 UI2/UI3 的独立变更，不属于 RHI。
 
 ## 6. 线程与所有权
 
@@ -747,7 +862,7 @@ GPU 后端没有 CPU 表面，**无法"回退到 CPU 文本"**（rev.1 错误）
 
 | 优先级 | 策略 |
 |--------|------|
-| 1 | **第二页 atlas**（`kMaxAtlasPages = 2`），绘制时按页切批 |
+| 1 | **第二页 atlas**（`kMaxPages = 2`），绘制时按页切批 |
 | 2 | 两页都满 → **跳过该字形**：不绘制、`stats().glyphsSkipped++`、trace 记 `kAtlasFull` |
 | 3 | 绝不为 atlas 满而丢帧或崩溃 |
 
@@ -765,6 +880,19 @@ GPU 后端没有 CPU 表面，**无法"回退到 CPU 文本"**（rev.1 错误）
 | `atlasHits` / `atlasMisses` | 字形缓存统计 | 同一文本两次 → 第二次 hits 全增、misses 为 0 |
 | `glyphsSkipped` | atlas 满跳过 | 注入小 atlas → 计数增加、无崩溃 |
 | `lastError` | 本帧最后错误 | 注入 present 失败 → `kSwapChainFailure` |
+
+**Stats 生命周期（rev.4 明确，W4/W9）**
+
+| 字段组 | 何时重置 | 说明 |
+|--------|----------|------|
+| `frameSeq` | 永不（只增） | 单调递增，跨帧标识 |
+| `drawCalls`/`vertices`/`batches` | `flush()` 开始处 | **本帧**计数 |
+| `atlasHits`/`atlasMisses`/`glyphsSkipped` | `flush()` 开始处 | 本帧统计 |
+| `lastError` | **不**在 flush 重置 | 保留最近一次错误，直到被新错误覆盖；`present()` 失败后仍可读 |
+
+`trace()` 的环**不**随帧重置（它是跨帧时间线）；测试需要干净基线时显式
+`trace().clear()`（`flush` 内部会 clear —— 见 §5.2 步骤 1；若需要保留历史，
+用 `copyOut` 先取走）。
 
 **失败注入（G6 可测性，NullDevice 提供）**：
 
@@ -864,8 +992,10 @@ public:
 |  |  | 持久目标内容不变（§5.1 幂等契约） |
 | **Null** | 脏区重绘保留未触及像素 | 先画满帧，再只 flush 一个小 damage -> 读回的目标里
 |  |  | damage 外像素与上一帧相同（§5.0） |
-| **Null** | 文本帧容量可达性 | 8192 条 drawText（真实命令上限）-> 不溢出、途中自动切批、分配为 0
-|  |  | （补 §7.2 的 C8 可达性缺口） |
+| **Null** | 文本帧容量可达性 | 8192 条多字符 drawText -> **无顶点丢失**（分段上传，
+|  |  | 每段 <= kMaxVertices）、`batches` 增多、分配为 0（§5.2） |
+| **Null** | 整目标 blit | flush 一小块 damage 后 present -> 设备收到**整目标** copy
+|  |  | 调用（`blitColorTargetToBackbuffer`），dirtyHint == damage（§5.0） |
 | **Null** | batch 上限 | 强制超过 kMaxBatchesPerFrame 的交替 -> 安全降级、不越界 |
 | **Null** | init 失败 -> inert | 注入 createTexture 失败 -> isReady() 为 false、size() 为 {0,0}、
 |  |  | flush/present 返回 false、有 kDegraded trace |
@@ -873,6 +1003,9 @@ public:
 | **Null** | trace 通道 | solid/glyph 交替 -> kBatchFlush 记录数 == Stats::batches |
 | **atlas** | 跨页 patch | 一帧新字形落在两页 -> patchCount()==2、两个 Patch 都上传 |
 | **Ref** | readRenderTarget 错误通道 | Ref 只支持 RGBA8 -> 请求 R8 得 kUnsupportedFormat |
+| **Ref** | 持久性 / damage 语义 | 画满帧 -> 只 flush 小块 damage -> damage 外像素不变；
+|  |  | 与 D3D11 的持久目标同构（§4A.3 帧语义表） |
+| **Null** | atlas 跨帧延迟上传 | 帧 N 新字形当帧不绘制（glyphsSkipped++）、帧 N+1 正常绘制（§5.2） |
 | **CI 无 GPU** | SKIP | 见 §8.1 |
 
 ### 8.1 无 GPU 环境的 SKIP 机制（rev.1 只有文字 M10）
@@ -912,7 +1045,15 @@ add_library(crisp_rhi STATIC
 target_link_libraries(crisp_rhi PUBLIC crisp::ui) # also brings crisp::event
                                                   # (CtRhiTrace reuses its
                                                   #  lock-free ring design)
-target_compile_definitions(crisp_rhi PRIVATE CRISP_RHI_NO_PLATFORM)
+# Core TUs must stay platform-free (section 9): assert it at compile time
+# with a deliberate #error in those headers when the macro is set.
+# NOTE: the definition is applied ONLY to the core sources below - never
+# to the d3d11/gl sources, which legitimately include platform headers
+# (rev.3 applied it to the whole target and contradicted itself).
+set_source_files_properties(
+    ct_glyph_atlas.cpp ct_rhi_paint_backend.cpp
+    ct_render_device_ref.cpp null/ct_render_device_null.cpp
+    PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_NO_PLATFORM)
 
 if(WIN32)
     target_sources(crisp_rhi PRIVATE d3d11/ct_render_device_d3d11.cpp)
@@ -993,7 +1134,7 @@ endif()
 | MinGW 8.1 下 D3D11 | 编译/链接失败 | COM 自研 RAII 包装；`__uuidof` 在 MinGW 需 `-fms-extensions`——**RHI2 第一步先写 20 行 spike 验证**，失败则用显式 `IID_*` GUID 常量 |
 | GL loader 自研有遗漏 | 运行期空指针 | 只取 25 个入口，启动期逐个校验并 trace |
 | 顶点缓冲 1.25 MB × 窗口数 | 32 位内存 | 登记上限（4 窗口 = 5 MB）；演进按 surface 分级 |
-| 32 位地址空间 | atlas + 多窗口 | atlas 两页 512²×2 = 512 KB；总预算 < 8 MB |
+| 32 位地址空间 | atlas + 多窗口 | atlas 两页 512x512 x2 = 512 KB；总预算 < 8 MB |
 | 无 GPU CI | 测试红 | `CRISP_GPU_TESTS=OFF` 不注册 + 77 skip（§8.1） |
 
 ---
@@ -1003,7 +1144,7 @@ endif()
 | # | 问题 | 倾向方案 | 裁决点 |
 |---|------|----------|--------|
 | 1 | atlas R8 的采样过滤 | 首版 **NEAREST** + 1px padding；LINEAR 留 RHI5 | RHI1b 编码前 |
-| 2 | atlas 页数 | `kMaxAtlasPages = 2`（512² × 2） | RHI1b |
+| 2 | atlas 页数 | `kMaxPages = 2`（512² × 2） | RHI1b |
 | 3 | `fontMetrics` 实现来源 | **`CtGlyphRasterizer::metrics`**（真实度量） | RHI1b |
 | 4 | MSAA | 首版**否** | RHI5 |
 | 5 | D3D11 立即 vs 延迟上下文 | **立即上下文** | RHI2 |
@@ -1069,6 +1210,38 @@ rev.2 复审结论：18 项中 15 项已解决，3 项部分解决，另发现 1
 | W5 | 文本帧可达性无测试 | §8 新增 8192 条 drawText 用例 | §8 |
 | S1 | 跨页 patch 需多矩形 | Patch 列表（kMaxPatchesPerFrame = 8） | §4A.1 |
 | S2 | Ref 输出契约未声明 | 仅 RGBA8 + NEAREST + clamp-to-edge | §4A.3 |
+
+---
+
+## 17. 修订记录（rev.3 -> rev.4）
+
+rev.3 复审结论：N3/W1/W2/W3 已解决；N1/N4/N5/N6/N2/W4/W5/S1/S2 仅部分解决；
+**N8 指出 rev.3 的修复方案本身有设计错误**；另新增 N7/N9/N10/N11/N12 五项。
+
+| # | rev.3 缺陷 | rev.4 修订 | 位置 |
+|---|-----------|-----------|------|
+| N8 | **damage-only 复制到 backbuffer 解决不了 flip 语义**（修复方案本身错误） | **复制改为整目标**：`blitColorTargetToBackbuffer(dirtyHint)` 整拷，rect 仅作 `Present1` dirty hint。damage 优化的收益改由"减少栅格化/draw"体现 | §5.0 |
+| N7 | 设备接口无目标切换、无 blit | 新增 `beginFrame(CtRhiTexture* colorTarget)`、`blitColorTargetToBackbuffer(CtRhiRect dirtyHint)`、`uploadVertices`、`uploadTexture`；后端暴露 `colorTarget()` | §4.6, §4.7 |
+| N12 | trace 无宿主 | `CtRhiPaintBackend` 增 `CtRhiTrace m_trace` + `trace()` 访问器 | §4.7 |
+| N9 | ctor `noexcept` 内做大块分配（OOM terminate） | **ctor 零分配**（只存引用/尺寸），scratch 与资源全部移入 `init()` | §4.7 |
+| N10 | `startBatch(bool, CtRhiRect)` 无法表达纹理 | 改为 `startBatch(CtRhiPipeline&, CtRhiTexture* pageTexture, uint8 pageIndex, CtRhiRect)` | §4.7 |
+| N1 | 持久目标方向对但接口缺失 | 见 N7/N8：接口齐备 + 整目标 blit | §5.0 |
+| N4 | 两阶段成立但 ctor 仍可能 terminate | 见 N9 | §4.7 |
+| N5 | resize 触发者定案但引用不存在的 API | **删除** `store.onSurfaceResized`（已核实不存在）；`resizeSurface` 定为唯一入口，内部封装 `device.resizeTarget` | §5.5 |
+| N6 | 切批键定案但与私有方法不一致 | 见 N10；§5.3 不变量同步为 (管线, 纹理) | §5.3 |
+| N11 | Ref 帧语义未定 -> G1 基准不一致 | 新增 Ref 帧语义表：持久、不清屏、damage 局部、NEAREST、预乘、resize 后清零 | §4A.3 |
+| W4/W9 | Stats 清零时机与 lastError 生命周期未定 | 新增 Stats 生命周期表 | §7A |
+| W5 | 8192 文本命令与单缓冲矛盾 | **§5.2 改为分段上传/分段绘制**（`uploadVertices` 每段一次，DISCARD 语义） | §5.2 |
+| W6 | `CRISP_RHI_NO_PLATFORM` 覆盖整个 target（含 d3d11） | 改为 `set_source_files_properties`，只作用于 4 个核心源 | §9 |
+| W7 | §5.2 单 patchRect | 改为 atlas patch 列表 + 跨帧延迟上传 | §5.2 |
+| W8 | 引用不存在的 `onSurfaceResized` | 已删除 | §5.5 |
+| S1 | 跨页 patch 多矩形 | `kMaxPatchesPerFrame = 8`，与 §5.2 一致 | §4A.1, §5.2 |
+| S2 | Ref 输出契约 | 见 N11（完整帧语义表） | §4A.3 |
+| S4 | atlas 页常量命名不一 | 统一为 `kMaxPages` | §4A.1, §7.4, §13 |
+
+**新增的关键权衡（显式登记）**：atlas 新字形**当帧不绘制**、下一帧起生效（§5.2"跨帧
+延迟上传"）。备选（帧内二次上传）会要求缓存整帧顶点或翻译两遍，与此处的分段上传
+冲突。这是可观测且可测试的语义，不是隐性缺陷。
 
 ---
 
