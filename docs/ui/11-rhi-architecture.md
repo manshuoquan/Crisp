@@ -355,7 +355,7 @@ public:
     /// is no GPU hazard.
     ///
     /// OWNERSHIP (rev.6, resolves the two-identities defect): the buffer is
-    /// created BY THE DEVICE during beginFrame()/init() with
+    /// created BY THE DEVICE ONCE during init() (beginFrame never recreates it) with
     /// `{ sizeBytes = kMaxVertexBufferBytes, dynamic = true }`; it is never
     /// exposed to the caller and never appears in a draw command.
     virtual CtRhiError uploadVertices(const CtRhiVertex* verts,
