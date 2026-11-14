@@ -18,6 +18,7 @@
 #include <memory>
 
 #include "ct_glyph_atlas.h"
+#include "ct_rhi_trace.h"
 #include "event/ct_thread_affinity.h"
 #include "ct_render_device.h"
 #include "ui/ct_paint_backend.h"
@@ -77,6 +78,10 @@ public:
 
     const Stats& stats() const noexcept { return m_stats; }
 
+    /// Cross-frame diagnostics (section 7B). NEVER cleared by flush: the ring
+    /// is a timeline, so a regression stays diagnosable after the fact.
+    const CtRhiTrace& trace() const noexcept { return m_trace; }
+
 private:
     /// Translate the pending batch and submit segment by segment.
     void translateAndDraw(const CtRhiRect& scissor) noexcept;
@@ -113,6 +118,9 @@ private:
     /// returns false so CtBackingStore keeps the damage (J2, section 5.3).
     bool m_frameFailed = false;
 
+    /// Cross-frame phase ring (section 7B): 256 records, no per-record
+    /// allocation.
+    CtRhiTrace m_trace;
     const crisp::ui::CtPaintCmd* m_pendingCmds = nullptr;
     std::size_t m_pendingCount = 0;
     Stats m_stats;

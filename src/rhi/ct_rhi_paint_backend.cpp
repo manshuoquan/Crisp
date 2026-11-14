@@ -60,8 +60,11 @@ CtRhiError CtRhiPaintBackend::init() noexcept {
     const CtRhiSize size = (m_pendingSize.width > 0 && m_pendingSize.height > 0)
                                ? m_pendingSize
                                : m_surfaceSize;
-    if (size.width <= 0 || size.height <= 0)
+    if (size.width <= 0 || size.height <= 0) {
+        m_trace.record(CtRhiPhase::kDegraded, 0, 
+                       static_cast<std::uint32_t>(CtRhiError::kTargetSizeInvalid));
         return CtRhiError::kTargetSizeInvalid;
+    }
 
     try {
         m_vertexScratch.reset(new CtRhiVertex[kMaxVertices]);
@@ -191,6 +194,8 @@ void CtRhiPaintBackend::flushBatch() noexcept {
     m_stats.batches++;
     m_stats.drawCalls++;
     m_stats.vertices += m_vertexCount;
+    m_trace.record(CtRhiPhase::kBatchFlush, m_stats.frameSeq,
+                   static_cast<std::uint32_t>(m_stats.batches));
     m_vertexCount = 0;
 }
 
@@ -262,6 +267,7 @@ void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
     m_stats.glyphsSkipped = 0;
     m_vertexCount = 0;
     m_hasBatch = false;
+    m_trace.record(CtRhiPhase::kFrameBegin, m_stats.frameSeq);
 
     const crisp::ui::CtRect& b = damage.bounds;
     const CtRhiRect scissor{b.x, b.y, b.width, b.height};
@@ -271,6 +277,8 @@ void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
         // Do NOT call endFrame afterwards: that breaks the frame contract.
         m_stats.lastError = beginErr;
         m_frameFailed = true;
+        m_trace.record(CtRhiPhase::kDegraded, m_stats.frameSeq,
+                       static_cast<std::uint32_t>(beginErr));
         return;
     }
 
@@ -289,7 +297,10 @@ void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
     if (endErr != CtRhiError::kOk) {
         m_stats.lastError = endErr;
         m_frameFailed = true;
+        m_trace.record(CtRhiPhase::kDegraded, m_stats.frameSeq,
+                       static_cast<std::uint32_t>(endErr));
     }
+    m_trace.record(CtRhiPhase::kFrameEnd, m_stats.frameSeq);
 }
 
 bool CtRhiPaintBackend::present(const crisp::ui::CtRect& rect) noexcept {
@@ -316,8 +327,11 @@ bool CtRhiPaintBackend::present(const crisp::ui::CtRect& rect) noexcept {
     const CtRhiError presentErr = m_device.present();
     if (presentErr != CtRhiError::kOk) {
         m_stats.lastError = presentErr;
+        m_trace.record(CtRhiPhase::kPresentFailed, m_stats.frameSeq,
+                       static_cast<std::uint32_t>(presentErr));
         return false;
     }
+    m_trace.record(CtRhiPhase::kPresent, m_stats.frameSeq);
     return true;
 }
 

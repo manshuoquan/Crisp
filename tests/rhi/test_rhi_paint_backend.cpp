@@ -347,3 +347,65 @@ TEST_CASE(rhi_backend_last_error_persists_across_a_good_frame)
     EXPECT_EQ(static_cast<int>(backend.stats().lastError),
               static_cast<int>(afterFailure)); // still the old error
 }
+
+TEST_CASE(rhi_backend_trace_records_the_frame_timeline)
+{
+    // Section 7B: the ring is a cross-frame timeline. It must record the
+    // frame phases and must NOT be cleared by a later flush.
+    CtRenderDeviceNull dev(CtRhiSize{32, 32});
+    StubRasterizer raster;
+    CtRhiPaintBackend backend(dev, raster, CtRhiSize{32, 32});
+    EXPECT_EQ(static_cast<int>(backend.init()), static_cast<int>(CtRhiError::kOk));
+
+    CtPaintCmd cmd = fillCmd(0, 0, 4, 4, CtColor{255, 255, 255, 255});
+    backend.submitCommands(&cmd, 1);
+    backend.flush(damage(0, 0, 32, 32));
+    backend.present(CtRect{0, 0, 32, 32});
+
+    const std::size_t afterFirst = backend.trace().size();
+    EXPECT_TRUE(afterFirst >= 3u); // FrameBegin + BatchFlush + FrameEnd(+Present)
+
+    // A second frame APPENDS; the timeline is not reset.
+    backend.submitCommands(&cmd, 1);
+    backend.flush(damage(0, 0, 32, 32));
+    EXPECT_TRUE(backend.trace().size() > afterFirst);
+
+    // The recorded phases include the frame boundaries and a batch flush.
+    std::vector<crisp::rhi::CtRhiTraceRecord> recs(64);
+    const std::size_t n = backend.trace().copyOut(recs.data(), recs.size());
+    bool sawBegin = false, sawEnd = false, sawBatch = false, sawPresent = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        switch (recs[i].phase) {
+        case crisp::rhi::CtRhiPhase::kFrameBegin: sawBegin = true; break;
+        case crisp::rhi::CtRhiPhase::kFrameEnd: sawEnd = true; break;
+        case crisp::rhi::CtRhiPhase::kBatchFlush: sawBatch = true; break;
+        case crisp::rhi::CtRhiPhase::kPresent: sawPresent = true; break;
+        default: break;
+        }
+    }
+    EXPECT_TRUE(sawBegin);
+    EXPECT_TRUE(sawEnd);
+    EXPECT_TRUE(sawBatch);
+    EXPECT_TRUE(sawPresent);
+}
+
+TEST_CASE(rhi_backend_trace_records_a_degraded_frame)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    StubRasterizer raster;
+    CtRhiPaintBackend backend(dev, raster, CtRhiSize{16, 16});
+    EXPECT_EQ(static_cast<int>(backend.init()), static_cast<int>(CtRhiError::kOk));
+
+    CtPaintCmd cmd = fillCmd(0, 0, 4, 4, CtColor{1, 1, 1, 255});
+    backend.submitCommands(&cmd, 1);
+    dev.failNextBeginFrame();
+    backend.flush(damage(0, 0, 16, 16));
+
+    std::vector<crisp::rhi::CtRhiTraceRecord> recs(32);
+    const std::size_t n = backend.trace().copyOut(recs.data(), recs.size());
+    bool sawDegraded = false;
+    for (std::size_t i = 0; i < n; ++i)
+        if (recs[i].phase == crisp::rhi::CtRhiPhase::kDegraded)
+            sawDegraded = true;
+    EXPECT_TRUE(sawDegraded);
+}
