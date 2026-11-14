@@ -54,6 +54,8 @@ CtRhiPaintBackend::CtRhiPaintBackend(CtRenderDevice& device,
 CtRhiPaintBackend::~CtRhiPaintBackend() = default;
 
 CtRhiError CtRhiPaintBackend::init() noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (m_ready)
         return CtRhiError::kOk;
 
@@ -79,8 +81,13 @@ CtRhiError CtRhiPaintBackend::init() noexcept {
     targetDesc.format = CtRhiPixelFormat::kRgba8Unorm;
     targetDesc.renderTarget = true;
     m_colorTarget = m_device.createTexture(targetDesc, err);
-    if (!m_colorTarget)
-        return err == CtRhiError::kOk ? CtRhiError::kDeviceCreationFailed : err;
+    if (!m_colorTarget) {
+        const CtRhiError e =
+            err == CtRhiError::kOk ? CtRhiError::kDeviceCreationFailed : err;
+        m_trace.record(CtRhiPhase::kDegraded, 0,
+                       static_cast<std::uint32_t>(e));
+        return e;
+    }
 
     CtRhiPipelineDesc solidDesc;
     solidDesc.sampleTexture = false;
@@ -102,7 +109,20 @@ CtRhiError CtRhiPaintBackend::init() noexcept {
     return CtRhiError::kOk;
 }
 
+void CtRhiPaintBackend::setSegmentCapacityForTest(
+    std::uint32_t vertices) noexcept {
+    if (vertices == 0) {
+        m_segmentCapacity = kMaxVertices;
+        return;
+    }
+    m_segmentCapacity = vertices < 6u ? 6u : (vertices > kMaxVertices ? kMaxVertices : vertices);
+}
+
 CtRhiError CtRhiPaintBackend::resizeSurface(int width, int height) noexcept {
+    // Section 5.5: resizeSurface must run on the device thread; a concurrent
+    // call would swap m_colorTarget under a live flush.
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (width <= 0 || height <= 0)
         return CtRhiError::kTargetSizeInvalid;
     m_pendingSize = CtRhiSize{width, height};
@@ -129,8 +149,10 @@ CtRhiError CtRhiPaintBackend::resizeSurface(int width, int height) noexcept {
 }
 
 crisp::ui::CtSize CtRhiPaintBackend::size() const noexcept {
-    // An INERT backend reports an empty size so the painter refuses the
-    // session (UI2 zero-size contract).
+    // ct_paint_backend.h requires the thread guard here too; degrading to an
+    // empty size makes the painter refuse the session (same as PixelBuffer).
+    if (!m_affinity.assertSameThread())
+        return crisp::ui::CtSize{};
     if (!m_ready)
         return crisp::ui::CtSize{};
     const CtRhiSize size = (m_pendingSize.width > 0 && m_pendingSize.height > 0)
@@ -149,9 +171,9 @@ void CtRhiPaintBackend::submitCommands(const crisp::ui::CtPaintCmd* cmds,
 }
 
 bool CtRhiPaintBackend::appendQuad(const CtRhiVertex quad[4]) noexcept {
-    if (m_vertexCount + 6 > kMaxVertices)
+    if (m_vertexCount + 6 > m_segmentCapacity)
         flushBatch(); // segment full: submit it, keep zero allocation
-    if (m_vertexCount + 6 > kMaxVertices)
+    if (m_vertexCount + 6 > m_segmentCapacity)
         return false; // cannot happen (one quad is far below the cap)
 
     m_vertexScratch[m_vertexCount++] = quad[0];
@@ -181,8 +203,14 @@ void CtRhiPaintBackend::flushBatch() noexcept {
     const CtRhiError upErr =
         m_device.uploadVertices(m_vertexScratch.get(), m_vertexCount);
     if (upErr != CtRhiError::kOk) {
-        // Skip this segment, keep going (section 5.3 error table).
+        // Section 5.3: keep drawing the remaining segments, but the frame is
+        // BAD - present() must report failure so the caller keeps its damage
+        // and retries. Without this the persistent target keeps a hole that
+        // no later frame would ever repaint.
         m_stats.lastError = upErr;
+        m_frameFailed = true;
+        m_trace.record(CtRhiPhase::kDegraded, m_stats.frameSeq,
+                       static_cast<std::uint32_t>(upErr));
         m_vertexCount = 0;
         return;
     }
@@ -199,15 +227,27 @@ void CtRhiPaintBackend::flushBatch() noexcept {
     m_vertexCount = 0;
 }
 
-void CtRhiPaintBackend::translateAndDraw(const CtRhiRect& scissor) noexcept {
-    // The batch is single-use (ct_paint_backend.h): a stale pointer must
-    // never be replayed.
-    if (!m_pendingCmds || m_pendingCount == 0)
+void CtRhiPaintBackend::translateAndDraw(const crisp::ui::CtPaintCmd* cmds,
+                                         std::size_t count,
+                                         const CtRhiRect& scissor) noexcept {
+    // The batch is single-use (ct_paint_backend.h): the pointer is a
+    // parameter, never stored, so a stale one cannot be replayed.
+    if (!cmds || count == 0)
         return;
-    for (std::size_t i = 0; i < m_pendingCount; ++i) {
-        const crisp::ui::CtPaintCmd& cmd = m_pendingCmds[i];
-        if (cmd.type != crisp::ui::CtPaintCmdType::kFillRect)
-            continue; // RHI1b: the glyph path
+    for (std::size_t i = 0; i < count; ++i) {
+        const crisp::ui::CtPaintCmd& cmd = cmds[i];
+        if (cmd.type != crisp::ui::CtPaintCmdType::kFillRect) {
+            // RHI1b adds the glyph path. Counting the skip (instead of
+            // dropping it silently) keeps the RHI1b counters honest from day
+            // one and makes a text frame diagnosable now. Counted PER GLYPH:
+            // that is the unit the atlas works in.
+            const std::uint32_t glyphs =
+                static_cast<std::uint32_t>(cmd.text.size());
+            m_stats.glyphsSkipped += glyphs;
+            m_trace.record(CtRhiPhase::kGlyphSkipped, m_stats.frameSeq,
+                           glyphs, /*aux1=*/1u /* RHI1b not implemented */);
+            continue;
+        }
 
         if (!m_solidPipeline)
             continue;
@@ -232,32 +272,9 @@ void CtRhiPaintBackend::translateAndDraw(const CtRhiRect& scissor) noexcept {
     flushBatch();
 }
 
-void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
-    // ct_paint_backend.h: flush/present must be UI-thread affined.
-    if (!m_affinity.assertSameThread()) {
-        m_stats.lastError = CtRhiError::kNotInitialized;
-        return;
-    }
-    // The command array is valid only for THIS synchronous flush
-    // (ct_paint_backend.h: "...and clear it after flush"). Clearing on every
-    // exit path - including the early returns below - prevents a later flush
-    // from replaying a dangling pointer.
-    const crisp::ui::CtPaintCmd* const cmds = m_pendingCmds;
-    const std::size_t count = m_pendingCount;
-    m_pendingCmds = nullptr;
-    m_pendingCount = 0;
-
-    // J2 (audit M3): if any stage of the frame failed, present() must report
-    // failure so CtBackingStore keeps the damage instead of clearing it.
-    m_frameFailed = false;
-
-    if (!m_ready) {
-        m_stats.lastError = CtRhiError::kNotInitialized;
-        m_frameFailed = true;
-        return;
-    }
-
-    // Per-frame counters reset; frameSeq only grows (section 7A).
+void CtRhiPaintBackend::beginFrameFor(const crisp::ui::CtRegion& damage) noexcept {
+    // Per-frame counters reset; frameSeq only grows (section 7A). The trace
+    // ring is NEVER cleared - it is a cross-frame timeline (section 7B).
     m_stats.frameSeq++;
     m_stats.drawCalls = 0;
     m_stats.vertices = 0;
@@ -269,9 +286,10 @@ void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
     m_hasBatch = false;
     m_trace.record(CtRhiPhase::kFrameBegin, m_stats.frameSeq);
 
-    const crisp::ui::CtRect& b = damage.bounds;
-    const CtRhiRect scissor{b.x, b.y, b.width, b.height};
+    (void)damage; // the scissor is derived by the caller
+}
 
+bool CtRhiPaintBackend::startDeviceFrame() noexcept {
     const CtRhiError beginErr = m_device.beginFrame(m_colorTarget.get());
     if (beginErr != CtRhiError::kOk) {
         // Do NOT call endFrame afterwards: that breaks the frame contract.
@@ -279,20 +297,19 @@ void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
         m_frameFailed = true;
         m_trace.record(CtRhiPhase::kDegraded, m_stats.frameSeq,
                        static_cast<std::uint32_t>(beginErr));
-        return;
+        return false;
     }
 
     // Deferred atlas patches from the previous frame (section 5.2).
     const CtRhiError patchErr = m_atlas.uploadPatches(m_device);
-    if (patchErr != CtRhiError::kOk)
+    if (patchErr != CtRhiError::kOk) {
         m_stats.lastError = patchErr;
+        m_frameFailed = true;
+    }
+    return true;
+}
 
-    m_pendingCmds = cmds;
-    m_pendingCount = count;
-    translateAndDraw(scissor);
-    m_pendingCmds = nullptr;
-    m_pendingCount = 0;
-
+void CtRhiPaintBackend::endDeviceFrame() noexcept {
     const CtRhiError endErr = m_device.endFrame();
     if (endErr != CtRhiError::kOk) {
         m_stats.lastError = endErr;
@@ -301,6 +318,44 @@ void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
                        static_cast<std::uint32_t>(endErr));
     }
     m_trace.record(CtRhiPhase::kFrameEnd, m_stats.frameSeq);
+}
+
+void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
+    // ct_paint_backend.h: flush/present must be UI-thread affined.
+    if (!m_affinity.assertSameThread()) {
+        m_stats.lastError = CtRhiError::kNotInitialized;
+        return;
+    }
+
+    // The command array is valid only for THIS synchronous flush
+    // (ct_paint_backend.h: "...and clear it after flush"). Clearing here -
+    // and using a LOCAL - prevents a later flush from replaying a dangling
+    // pointer.
+    const crisp::ui::CtPaintCmd* const cmds = m_pendingCmds;
+    const std::size_t count = m_pendingCount;
+    m_pendingCmds = nullptr;
+    m_pendingCount = 0;
+
+    // J2: if any stage of the frame fails, present() must report failure so
+    // CtBackingStore keeps the damage instead of clearing it.
+    m_frameFailed = false;
+
+    if (!m_ready) {
+        m_stats.lastError = CtRhiError::kNotInitialized;
+        m_frameFailed = true;
+        return;
+    }
+
+    beginFrameFor(damage);
+
+    const crisp::ui::CtRect& b = damage.bounds;
+    const CtRhiRect scissor{b.x, b.y, b.width, b.height};
+
+    if (!startDeviceFrame())
+        return; // the frame contract forbids a compensating endFrame
+
+    translateAndDraw(cmds, count, scissor);
+    endDeviceFrame();
 }
 
 bool CtRhiPaintBackend::present(const crisp::ui::CtRect& rect) noexcept {

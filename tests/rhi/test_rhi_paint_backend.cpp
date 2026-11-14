@@ -83,7 +83,7 @@ CtRegion damage(int x, int y, int w, int h) {
 
 } // namespace
 
-TEST_CASE(rhi_backend_ctor_allocates_nothing_and_starts_inert)
+TEST_CASE(rhi_backend_constructs_by_default_and_starts_inert)
 {
     CtRenderDeviceNull dev(CtRhiSize{64, 64});
     StubRasterizer raster;

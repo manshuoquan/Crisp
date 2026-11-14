@@ -306,39 +306,55 @@ CtRhiError CtRenderDeviceRef::uploadTexture(CtRhiTexture& tex,
     return CtRhiError::kOk;
 }
 
-namespace {
+void CtRenderDeviceRef::shadePixel(std::uint8_t* px, const CtRhiVertex& a,
+                                   const CtRhiVertex& b, const CtRhiVertex& c,
+                                   const CtRefBary& bary, int x, int y,
+                                   const CtRefTexture* tex) noexcept {
+    float w[3];
+    bary.weights(x, y, w);
 
-/// Attribute interpolation setup for one triangle.
-struct CtRefBary {
-    float invArea = 0.0f;
-    float x0 = 0, y0 = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    // Per-vertex colour interpolation, matching the GPU pipeline.
+    const auto interp = [&](int shift) {
+        const float v = w[0] * static_cast<float>((a.rgba >> shift) & 0xFFu) +
+                        w[1] * static_cast<float>((b.rgba >> shift) & 0xFFu) +
+                        w[2] * static_cast<float>((c.rgba >> shift) & 0xFFu);
+        const float cl = v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v);
+        return static_cast<std::uint32_t>(cl + 0.5f);
+    };
+    std::uint32_t rgba =
+        interp(0) | (interp(8) << 8) | (interp(16) << 16) | (interp(24) << 24);
 
-    /// Weights of the three vertices at a pixel centre.
-    ///
-    /// The standard sub-triangle form, with w[0] belonging to vertex 0:
-    ///   w0 = area(P, B, C) / area(A, B, C), etc.
-    /// An earlier version swapped the terms and produced weights outside
-    /// [0,1] (caught by rhi_ref_textured_quad_samples_by_vertex_uv).
-    void weights(int px, int py, float w[3]) const noexcept {
-        const float sx = static_cast<float>(px) + 0.5f;
-        const float sy = static_cast<float>(py) + 0.5f;
-        w[0] = ((x1 - sx) * (y2 - sy) - (x2 - sx) * (y1 - sy)) * invArea;
-        w[1] = ((x2 - sx) * (y0 - sy) - (x0 - sx) * (y2 - sy)) * invArea;
-        w[2] = 1.0f - w[0] - w[1];
+    if (tex) {
+        // Interpolate the VERTEX UVs (audit M4). Sampling by screen position
+        // made the reference device disagree with every textured draw.
+        const int tw = tex->desc().width;
+        const int th = tex->desc().height;
+        const float u = w[0] * a.u + w[1] * b.u + w[2] * c.u;
+        const float v = w[0] * a.v + w[1] * b.v + w[2] * c.v;
+        int tx = static_cast<int>(u * static_cast<float>(tw));
+        int ty = static_cast<int>(v * static_cast<float>(th));
+        tx = tx < 0 ? 0 : (tx >= tw ? tw - 1 : tx);
+        ty = ty < 0 ? 0 : (ty >= th ? th - 1 : ty);
+        const std::uint8_t cov =
+            tex->data()[static_cast<std::size_t>(ty) *
+                            static_cast<std::size_t>(tw) +
+                        static_cast<std::size_t>(tx)];
+        const std::uint32_t a8 = (rgba >> 24) & 0xFFu;
+        const std::uint32_t scaledA = a8 * cov / 255u;
+        rgba = ((rgba & 0x00FFFFFFu) * cov / 255u) | ((scaledA & 0xFFu) << 24);
     }
-};
+    blendPremultiplied(px, rgba);
+}
 
-} // namespace
-
-void CtRenderDeviceRef::rasterizeTriangle(const CtRhiVertex& a,
-                                          const CtRhiVertex& b,
-                                          const CtRhiVertex& c,
-                                          const CtRhiTexture* tex, int sx0,
-                                          int sy0, int sx1, int sy1) noexcept {
+bool CtRenderDeviceRef::setupTriangle(const CtRhiVertex& a,
+                                      const CtRhiVertex& b,
+                                      const CtRhiVertex& c, int sx0, int sy0,
+                                      int sx1, int sy1, CtRefBary& bary,
+                                      int box[4]) noexcept {
     // Non-finite geometry: float -> int would be undefined behaviour.
     if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) ||
         !std::isfinite(b.y) || !std::isfinite(c.x) || !std::isfinite(c.y))
-        return;
+        return false;
 
     const float minX = std::min(std::min(a.x, b.x), c.x);
     const float maxX = std::max(std::max(a.x, b.x), c.x);
@@ -346,17 +362,16 @@ void CtRenderDeviceRef::rasterizeTriangle(const CtRhiVertex& a,
     const float maxY = std::max(std::max(a.y, b.y), c.y);
 
     // floor/ceil (not truncation) so negative coordinates stay correct.
-    const int x0 = std::max(static_cast<int>(std::floor(minX)), sx0);
-    const int x1 = std::min(static_cast<int>(std::ceil(maxX)), sx1);
-    const int y0 = std::max(static_cast<int>(std::floor(minY)), sy0);
-    const int y1 = std::min(static_cast<int>(std::ceil(maxY)), sy1);
-    if (x1 <= x0 || y1 <= y0)
-        return;
+    box[0] = std::max(static_cast<int>(std::floor(minX)), sx0);
+    box[1] = std::min(static_cast<int>(std::ceil(maxX)), sx1);
+    box[2] = std::max(static_cast<int>(std::floor(minY)), sy0);
+    box[3] = std::min(static_cast<int>(std::ceil(maxY)), sy1);
+    if (box[1] <= box[0] || box[3] <= box[2])
+        return false;
 
-    CtRefBary bary;
     const float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
     if (area == 0.0f)
-        return; // degenerate triangle
+        return false; // degenerate triangle
     bary.invArea = 1.0f / area;
     bary.x0 = a.x;
     bary.y0 = a.y;
@@ -364,57 +379,32 @@ void CtRenderDeviceRef::rasterizeTriangle(const CtRhiVertex& a,
     bary.y1 = b.y;
     bary.x2 = c.x;
     bary.y2 = c.y;
+    return true;
+}
+
+void CtRenderDeviceRef::rasterizeTriangle(const CtRhiVertex& a,
+                                          const CtRhiVertex& b,
+                                          const CtRhiVertex& c,
+                                          const CtRhiTexture* tex, int sx0,
+                                          int sy0, int sx1, int sy1) noexcept {
+    CtRefBary bary;
+    int box[4];
+    if (!setupTriangle(a, b, c, sx0, sy0, sx1, sy1, bary, box))
+        return;
 
     const auto* refTex = dynamic_cast<const CtRefTexture*>(tex);
-    const int tw = refTex ? refTex->desc().width : 0;
-    const int th = refTex ? refTex->desc().height : 0;
     const int targetW = m_size.width;
 
-    for (int y = y0; y < y1; ++y) {
+    for (int y = box[2]; y < box[3]; ++y) {
         std::uint8_t* row = m_target.data() +
                             (static_cast<std::size_t>(y) *
                                  static_cast<std::size_t>(targetW) +
-                             static_cast<std::size_t>(x0)) *
+                             static_cast<std::size_t>(box[0])) *
                                 4u;
-        for (int x = x0; x < x1; ++x, row += 4) {
+        for (int x = box[0]; x < box[1]; ++x, row += 4) {
             if (!coversPixel(a.x, a.y, b.x, b.y, c.x, c.y, x, y))
                 continue;
-
-            float w[3];
-            bary.weights(x, y, w);
-
-            // Per-vertex colour interpolation, matching the GPU pipeline.
-            const auto interp = [&](int shift) {
-                const float v =
-                    w[0] * static_cast<float>((a.rgba >> shift) & 0xFFu) +
-                    w[1] * static_cast<float>((b.rgba >> shift) & 0xFFu) +
-                    w[2] * static_cast<float>((c.rgba >> shift) & 0xFFu);
-                const float cl = v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v);
-                return static_cast<std::uint32_t>(cl + 0.5f);
-            };
-            std::uint32_t rgba = interp(0) | (interp(8) << 8) |
-                                 (interp(16) << 16) | (interp(24) << 24);
-
-            if (refTex) {
-                // Interpolate the VERTEX UVs (audit M4). The earlier code
-                // sampled by screen position, so the reference device
-                // disagreed with every textured draw.
-                const float u = w[0] * a.u + w[1] * b.u + w[2] * c.u;
-                const float v = w[0] * a.v + w[1] * b.v + w[2] * c.v;
-                int tx = static_cast<int>(u * static_cast<float>(tw));
-                int ty = static_cast<int>(v * static_cast<float>(th));
-                tx = tx < 0 ? 0 : (tx >= tw ? tw - 1 : tx);
-                ty = ty < 0 ? 0 : (ty >= th ? th - 1 : ty);
-                const std::uint8_t cov =
-                    refTex->data()[static_cast<std::size_t>(ty) *
-                                       static_cast<std::size_t>(tw) +
-                                   static_cast<std::size_t>(tx)];
-                const std::uint32_t a8 = (rgba >> 24) & 0xFFu;
-                const std::uint32_t scaledA = a8 * cov / 255u;
-                rgba = ((rgba & 0x00FFFFFFu) * cov / 255u) |
-                       ((scaledA & 0xFFu) << 24);
-            }
-            blendPremultiplied(row, rgba);
+            shadePixel(row, a, b, c, bary, x, y, refTex);
         }
     }
 }

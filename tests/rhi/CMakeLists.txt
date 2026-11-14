@@ -11,6 +11,9 @@ add_executable(rhi_tests
     test_rhi_device_null.cpp
     test_rhi_device_ref.cpp
     test_rhi_paint_backend.cpp
+    test_rhi_pixel_compare.cpp
+    rhi_alloc_tracking.cpp   # operator new/delete anchor for the
+                             # zero-allocation assertions
 )
 
 # Reuse the hand-written harness (project rule: no mock framework).

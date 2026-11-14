@@ -23,6 +23,23 @@
 
 namespace crisp::rhi {
 
+/// Barycentric interpolation setup for one triangle (shared by the rasterizer
+/// helpers).
+struct CtRefBary {
+    float invArea = 0.0f;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+
+    /// Weights of the three vertices at a pixel centre. The standard
+    /// sub-triangle form, with w[0] belonging to vertex 0.
+    void weights(int px, int py, float w[3]) const noexcept {
+        const float sx = static_cast<float>(px) + 0.5f;
+        const float sy = static_cast<float>(py) + 0.5f;
+        w[0] = ((x1 - sx) * (y2 - sy) - (x2 - sx) * (y1 - sy)) * invArea;
+        w[1] = ((x2 - sx) * (y0 - sy) - (x0 - sx) * (y2 - sy)) * invArea;
+        w[2] = 1.0f - w[0] - w[1];
+    }
+};
+
 /// The CPU texture implementation (defined in the .cpp). Forwarddeclared so the private rasterizer helper can name it without
 /// exposing the type in the public surface.
 class CtRefTexture;
@@ -77,6 +94,15 @@ private:
     void rasterizeTriangle(const CtRhiVertex& a, const CtRhiVertex& b,
                            const CtRhiVertex& c, const CtRhiTexture* tex,
                            int sx0, int sy0, int sx1, int sy1) noexcept;
+    /// Triangle setup: finite check, clip box, barycentric weights.
+    bool setupTriangle(const CtRhiVertex& a, const CtRhiVertex& b,
+                       const CtRhiVertex& c, int sx0, int sy0, int sx1,
+                       int sy1, CtRefBary& bary, int box[4]) noexcept;
+    /// Shade one covered pixel (colour/UV interpolation + blend).
+    void shadePixel(std::uint8_t* px, const CtRhiVertex& a,
+                    const CtRhiVertex& b, const CtRhiVertex& c,
+                    const CtRefBary& bary, int x, int y,
+                    const CtRefTexture* tex) noexcept;
     void clearTarget() noexcept;
 
     /// Thread guard anchor (AGENTS.md principle 4): bound to the creating

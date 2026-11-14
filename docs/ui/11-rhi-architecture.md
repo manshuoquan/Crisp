@@ -2,7 +2,7 @@
 
 > 权威依据：`docs/ui/03-rewrite-proposal.md` §2.3（平台层例外条款）、`docs/ui/05-ui2-architecture.md` §4.2（`CtPaintBackend` 契约）/ §10（D1 记录式批、D2 脏区、D3 clip 记录期消解）、`docs/ui/06-ui3-architecture.md` §4.1（`CtPlatformWindow` 边界）、`AGENTS.md` 六项设计原则。
 > 前置：UI1-UI6 + O4 全部 DEPLOYED_OK。
-> 版本：**rev.6**（rev.1-5 均经架构审查打回；修订逐条记录见 §15-§19）。
+> 版本：**rev.7**（rev.1-5 经架构审查打回；rev.7 为 RHI1a 实现回写。修订见 §15-§20）。
 
 ---
 
@@ -1013,7 +1013,9 @@ void failNextCreateTexture() noexcept;
 | `CtRhiPaintBackend::Stats` | 单帧计数，测试直接断言 | 每帧清零（`frameSeq` 递增） |
 | `CtRhiTrace` | 跨帧事件环，诊断/回归定位 | RAII，容量 `kRhiTraceCapacity = 256` |
 
-**依赖**：复用 `crisp::event::CtTrace` 的无锁环设计（`src/event/ct_trace.h`），但**不复用其记录类型**（那是事件相位）。`crisp_rhi` 因此需要链接 `crisp::event`（已通过 `crisp::ui` PUBLIC 传递）。
+**依赖**：`crisp_rhi` 链接 `crisp::event`（已通过 `crisp::ui` PUBLIC 传递）。记录类型独立（事件相位不适用）。
+
+> rev.7 修正：本环**不是 lock-free**，而是 **UI 线程专用**（与 §6 一致：绘制固定在 UI 线程）。无锁是因为单线程访问，不是因为做了并发保护——措辞按实现纠正。
 
 ```cpp
 namespace crisp::rhi {
@@ -1101,12 +1103,11 @@ public:
 | **Null** | trace 通道 | solid/glyph 交替 -> kBatchFlush 记录数 == Stats::batches |
 | **Null** | beginFrame 失败 | 注入失败 -> 不调 endFrame、不 draw；`lastError` 置位、
 |  |  | trace 有 `kDegraded`；`present()` 返回 false（§5.3 错误表 + J2） |
-| **Null** | 段上传失败 | 注入 uploadVertices 失败 -> 跳过该段、其余段仍绘制、
-|  |  | `lastError` 置位（不中断整帧） |
-| **Null** | 顶点缓冲归属 | 后端不持有顶点缓冲（成员表无该字段）；整帧 draw 的
-|  |  | 顶点全部来自 device 的流式缓冲（§4.6 所有权契约） |
+| **Null** | 段上传失败 | 注入 uploadVertices 失败 -> 其余段仍绘制、`lastError` 置位，
+|  |  | **且 `present()` 返回 false**（§5.3 末行：任意失败 -> present 失败 -> J2 保留 damage） |
+| **Null** | 顶点缓冲归属 | 后端成员表无顶点缓冲字段；整帧 draw 的顶点全部来自 device 的流式缓冲（§4.6 所有权契约） |
 | **atlas** | 跨页 patch | 一帧新字形落在两页 -> patchCount()==2、两个 Patch 都上传 |
-| **Ref** | readRenderTarget 错误通道 | Ref 只支持 RGBA8 -> 请求 R8 得 kUnsupportedFormat |
+| **Ref** | createTexture 格式校验 | 请求非法格式 -> `kUnsupportedFormat`（`readRenderTarget` 无格式入参，rev.7 修正原用例） |
 | **Ref** | 持久性 / damage 语义 | 画满帧 -> 只 flush 小块 damage -> damage 外像素不变；
 |  |  | 与 D3D11 的持久目标同构（§4A.3 帧语义表） |
 | **Null** | atlas 跨帧延迟上传 | 帧 N 新字形当帧不绘制（glyphsSkipped++）、帧 N+1 正常绘制（§5.2） |
@@ -1215,7 +1216,7 @@ endif()
 | 里程碑 | 内容 | 验收（每步自证） |
 |--------|------|------------------|
 | **RHI0** | 本方案 + 架构审查 | `READY_FOR_CODING` |
-| **RHI1a** | `ct_rhi_types.h` + `CtRenderDevice` 接口 + **NullDevice（顶点快照）** + **Ref 设备** + `CtRhiPaintBackend` 的**实心路径** | 几何级断言：顶点坐标/预乘色/UV；1000 矩形 1 draw；切批；容量中途切批；零分配；失败注入；Ref vs PixelBuffer 实心树逐像素一致 |
+| **RHI1a** | `ct_rhi_types.h` + `CtRenderDevice` 接口 + **NullDevice（顶点快照）** + **Ref 设备** + `CtRhiPaintBackend` 的**实心路径** + `CtRhiTrace` | 几何级断言（坐标/预乘色/UV）；1000 矩形 1 draw；**容量中途切批**（注入段容量）；**零分配**（operator new 计数）；失败注入（beginFrame/present/createTexture/uploadVertices）；**Ref vs PixelBuffer 实心树逐像素一致** |
 | **RHI1b** | `CtGlyphRasterizer` 接口 + stub + `CtGlyphAtlas`（两页）+ 文本批 | atlas 缓存/页满/预乘采样；文本批 UV 落在 cell 内；`glyphsSkipped` 可观测 |
 | **RHI2** | D3D11 设备（离屏 → 读回） | `rhi_pixel_compare`：D3D11 vs Ref 逐像素一致（仅不透明实心） |
 | **RHI3** | D3D11 窗口 present + `resizeTarget` | 真实窗口冒烟；present 失败 → J2（逻辑已由 Null 注入用例覆盖） |
@@ -1383,6 +1384,34 @@ rev.5 复审结论：**只剩 1 项阻断（M1）**，其余为同批文档修�
 | W5 | `flush()` 内各调用失败的处置未定义 | 新增错误处置表：`beginFrame` 失败**不补调 endFrame**、不 draw；段上传失败只跳过该段；累计失败使 `present` 失败（J2 → 下帧重绘，幂等） | §5.3 |
 | W6 | §2.1 对照表把 QRhi 批量上传记为"✅ 采用" | 该行在 rev.5 已随类型删除；现记为"**部分采用**：只取语义，不建 batch 对象" | §2.1 |
 | S1b | `CtRhiDrawCmd::vertexBuffer` 保留但恒被忽略 | 已随 M1 **删除字段**（类型即契约） | §4.4 |
+
+---
+
+## 20. 修订记录（rev.6 -> rev.7，RHI1a 实现回写）
+
+RHI1a 的代码审查发现 12 处"代码对、文档该改"的偏差，本节按实际情况回写，
+避免文档继续充当错误来源。
+
+| # | rev.6 说法 | rev.7 修正 | 原因 |
+|---|-----------|-----------|------|
+| D1 | §11 RHI1a 验收含"切批（solid ↔ textured 交替）" | **移到 RHI1b** | RHI1a 无文本路径（`kDrawText` 只计数跳过），该分支端到端不可触发；1a 的批键由单元级用例覆盖 |
+| D2 | §9 用 `#error` 做编译期分层断言 | **改为 CI grep 白名单** | `ct_rhi_paint_backend.cpp` 合法 include `ui/*` 且共享同一宏，`#error` 会误伤它 —— 方案本身自相矛盾 |
+| D3 | §4.1 `CtRhiDeviceDesc` 无 `surfaceSize` | **已补**（实现需要） | 设备创建必须有初始尺寸 |
+| D4 | §4.1 `CtRhiReadback` 无 `bytesPerRow` | **已补** | 逐行读取需要步长 |
+| D5 | `CtRhiError` 无 `kNotInitialized` | **已补**；并明确它**兼表线程违约** | 枚举缺一个常用失败态；新增独立 `kThreadViolation` 留待后续（避免破坏已提交的测试断言） |
+| D6 | §7B ring 称"lock-free" | **改为 UI 线程专用** | 实现是单线程无锁访问，不是并发保护；措辞须与实现一致 |
+| D7 | §7B/§5.5 init/resize 失败记 `kDegraded` | **已落地**（实现补齐） | 可观测性不能只写在文档里 |
+| D8 | §8 "Ref 请求 R8 得 `kUnsupportedFormat`" | **改为 `createTexture` 格式校验** | `readRenderTarget` 无格式入参，原用例不可实现 |
+| D9 | §9 文件清单缺 `ct_rhi_trace.h` / `ct_rhi_types.cpp` / `ct_render_device_factory.cpp`；§4.7 方法名 `translateCommands` | **已补**；方法名以实现为准（`translateAndDraw` / `beginFrameFor` / `startDeviceFrame` / `endDeviceFrame`），成员补 `m_hasBatch` / `m_frameFailed` / `m_affinity` / `m_segmentCapacity` | 文档与代码同步 |
+| D10 | §4A.1 `kAtlasPageSize` / `kMaxGlyphPixels` | **代码名 `kPageSize` / `kMaxGlyphExtent` 为准** | 实现即事实；§15 S4 的"统一命名"以代码为准 |
+| D11 | §9 `CRISP_GPU_TESTS` 选项 | **实际为 `CRISP_RHI_D3D11`（默认 OFF）** | RHI2 前不存在 GPU 测试目标 |
+| D12 | §4.7/§19 "trivially constructible" | **改为 "noexcept + 零分配"** | C++ trait 层不成立（NSDMI + 用户声明 ctor 即非 trivial）；真正的不变量是"ctor 不分配、不抛" |
+
+**RHI1a 实际验收状态**（对应 §11）：几何级顶点断言 ✅、1000 矩形 1 draw ✅、
+容量中途切批 ✅（注入段容量）、零分配 ✅（`operator new` 计数）、
+失败注入 ✅（beginFrame / present / createTexture / uploadVertices）、
+**Ref vs PixelBuffer 实心树逐像素一致 ✅**、trace 相位记录 ✅。
+文本路径与 solid↔textured 端到端切批 → **RHI1b**。
 
 ---
 

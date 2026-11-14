@@ -63,6 +63,12 @@ public:
     /// pending size.
     CtRhiError resizeSurface(int width, int height) noexcept;
 
+    /// TEST HOOK: shrink the per-segment vertex capacity so the mid-frame
+    /// flush path (section 5.3 invariant 5) is reachable in a unit test -
+    /// the production cap is 65536 vertices, i.e. ~10922 quads per segment.
+    /// `vertices` is clamped to [6, kMaxVertices]; 0 restores the default.
+    void setSegmentCapacityForTest(std::uint32_t vertices) noexcept;
+
     /// The persistent authoritative image (section 5.0).
     CtRhiTexture* colorTarget() noexcept { return m_colorTarget.get(); }
 
@@ -84,10 +90,16 @@ public:
 
 private:
     /// Translate the pending batch and submit segment by segment.
-    void translateAndDraw(const CtRhiRect& scissor) noexcept;
+    void translateAndDraw(const crisp::ui::CtPaintCmd* cmds,
+                         std::size_t count,
+                         const CtRhiRect& scissor) noexcept;
     /// Start a new batch for (pipeline, texture); flushes the previous one.
     void startBatch(CtRhiPipeline& pipeline, CtRhiTexture* pageTexture,
                     const CtRhiRect& scissor) noexcept;
+    /// Frame helpers (split out of flush() for the 60-line rule).
+    void beginFrameFor(const crisp::ui::CtRegion& damage) noexcept;
+    bool startDeviceFrame() noexcept;
+    void endDeviceFrame() noexcept;
     /// Submit the in-flight batch and reset the segment.
     void flushBatch() noexcept;
     /// Append one quad as two triangles; false when the segment is full.
@@ -111,6 +123,8 @@ private:
     std::unique_ptr<CtRhiVertex[]> m_vertexScratch;
 
     std::uint32_t m_vertexCount = 0;
+    /// Effective per-segment capacity (kMaxVertices unless a test shrank it).
+    std::uint32_t m_segmentCapacity = kMaxVertices;
     bool m_hasBatch = false;
     CtRhiDrawCmd m_batch{};
     bool m_ready = false;

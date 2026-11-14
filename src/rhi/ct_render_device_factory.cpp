@@ -20,21 +20,38 @@ std::unique_ptr<CtRenderDevice> createRenderDevice(
         return nullptr;
     }
 
-    switch (desc.api) {
-    case CtRhiApi::kNull:
-        return std::unique_ptr<CtRenderDevice>(
+    if (desc.api == CtRhiApi::kNull) {
+        // nothrow can still yield nullptr: report it, otherwise the caller
+        // receives "success with an empty pointer" (section 4.1 contract).
+        std::unique_ptr<CtRenderDevice> dev(
             new (std::nothrow) CtRenderDeviceNull(desc.surfaceSize));
-    case CtRhiApi::kRef:
-        return std::unique_ptr<CtRenderDevice>(
-            new (std::nothrow) CtRenderDeviceRef(desc.surfaceSize));
-    case CtRhiApi::kD3D11:
-    case CtRhiApi::kOpenGL:
-    default:
-        // RHI2/RHI4 add these backends; until then the request is refused
-        // so the caller degrades to PixelBuffer instead of crashing.
-        err = CtRhiError::kDeviceCreationFailed;
-        return nullptr;
+        if (!dev)
+            err = CtRhiError::kOutOfDeviceMemory;
+        return dev;
     }
+
+    if (desc.api == CtRhiApi::kRef) {
+        auto dev = std::unique_ptr<CtRenderDevice>(
+            new (std::nothrow) CtRenderDeviceRef(desc.surfaceSize));
+        if (!dev) {
+            err = CtRhiError::kOutOfDeviceMemory;
+            return nullptr;
+        }
+        // The reference device collapses to a zero-sized (unusable) target
+        // when its backing store could not be allocated. That is a CREATION
+        // failure, not a working device that draws nothing.
+        auto* ref = static_cast<CtRenderDeviceRef*>(dev.get());
+        if (ref->width() <= 0 || ref->height() <= 0) {
+            err = CtRhiError::kOutOfDeviceMemory;
+            return nullptr;
+        }
+        return dev;
+    }
+
+    // RHI2/RHI4 add these backends; until then the request is refused so the
+    // caller degrades to PixelBuffer instead of crashing.
+    err = CtRhiError::kDeviceCreationFailed;
+    return nullptr;
 }
 
 } // namespace crisp::rhi
