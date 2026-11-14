@@ -1,0 +1,313 @@
+// test_rhi_device_ref.cpp - CPU reference device tests (crisp::rhi, RHI1a).
+//
+// Verifies the reference rasterizer SEMANTICS, which is the baseline the GPU
+// backends are compared against (docs/ui/11-rhi-architecture.md section 4A.3):
+// the color target persists, a frame only writes its damage rect, blending is
+// premultiplied, and readback returns the full target.
+//
+// Hand-written test doubles, no mock framework (project rule).
+
+#include <cstddef>
+#include <cstdint>
+
+#include "rhi/ct_render_device.h"
+#include "rhi/ct_render_device_ref.h"
+
+#include "test_harness.h"
+
+using crisp::rhi::CtRenderDeviceRef;
+using crisp::rhi::CtRhiApi;
+using crisp::rhi::CtRhiDrawCmd;
+using crisp::rhi::CtRhiError;
+using crisp::rhi::CtRhiFeature;
+using crisp::rhi::CtRhiPipelineDesc;
+using crisp::rhi::CtRhiPixelFormat;
+using crisp::rhi::CtRhiRect;
+using crisp::rhi::CtRhiReadback;
+using crisp::rhi::CtRhiSize;
+using crisp::rhi::CtRhiTextureDesc;
+using crisp::rhi::CtRhiVertex;
+
+namespace {
+
+constexpr std::uint32_t packRgba(std::uint8_t r, std::uint8_t g, std::uint8_t b,
+                                 std::uint8_t a) {
+    return static_cast<std::uint32_t>(r) |
+           (static_cast<std::uint32_t>(g) << 8) |
+           (static_cast<std::uint32_t>(b) << 16) |
+           (static_cast<std::uint32_t>(a) << 24);
+}
+
+/// The 6 vertices of an axis-aligned quad (two triangles).
+void makeQuad(CtRhiVertex out[6], int x, int y, int w, int h,
+              std::uint32_t rgba) {
+    const float fx = static_cast<float>(x);
+    const float fy = static_cast<float>(y);
+    const float fx1 = static_cast<float>(x + w);
+    const float fy1 = static_cast<float>(y + h);
+    const CtRhiVertex tl{fx, fy, 0, 0, rgba};
+    const CtRhiVertex tr{fx1, fy, 0, 0, rgba};
+    const CtRhiVertex br{fx1, fy1, 0, 0, rgba};
+    const CtRhiVertex bl{fx, fy1, 0, 0, rgba};
+    out[0] = tl;
+    out[1] = tr;
+    out[2] = br;
+    out[3] = tl;
+    out[4] = br;
+    out[5] = bl;
+}
+
+void readPixel(const CtRenderDeviceRef& dev, int x, int y,
+               std::uint8_t out[4]) {
+    const std::uint8_t* p = dev.pixels();
+    const std::size_t idx =
+        (static_cast<std::size_t>(y) * static_cast<std::size_t>(dev.width()) +
+         static_cast<std::size_t>(x)) * 4u;
+    out[0] = p[idx];
+    out[1] = p[idx + 1];
+    out[2] = p[idx + 2];
+    out[3] = p[idx + 3];
+}
+
+} // namespace
+
+TEST_CASE(rhi_ref_device_identity_and_capabilities)
+{
+    CtRenderDeviceRef dev(CtRhiSize{64, 32});
+    EXPECT_EQ(static_cast<int>(dev.api()), static_cast<int>(CtRhiApi::kRef));
+    EXPECT_TRUE(dev.supports(CtRhiFeature::kTextureReadback));
+    EXPECT_FALSE(dev.supports(CtRhiFeature::kMsaa));
+    EXPECT_EQ(dev.width(), 64);
+    EXPECT_EQ(dev.height(), 32);
+}
+
+TEST_CASE(rhi_ref_solid_quad_fills_exact_pixel_rect)
+{
+    // A 4x3 quad at (10, 5) fills exactly [10,14) x [5,8): half-open bounds,
+    // no half-pixel shift (section 5.4).
+    CtRenderDeviceRef dev(CtRhiSize{64, 32});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+    EXPECT_TRUE(pipe != nullptr);
+    EXPECT_EQ(static_cast<int>(err), static_cast<int>(CtRhiError::kOk));
+
+    CtRhiVertex quad[6];
+    makeQuad(quad, 10, 5, 4, 3, packRgba(200, 100, 50, 255));
+
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.firstVertex = 0;
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 64, 32};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    std::uint8_t px[4];
+    readPixel(dev, 10, 5, px);
+    EXPECT_EQ(px[0], 200);
+    EXPECT_EQ(px[1], 100);
+    EXPECT_EQ(px[2], 50);
+    EXPECT_EQ(px[3], 255);
+
+    readPixel(dev, 13, 7, px); // last covered pixel
+    EXPECT_EQ(px[0], 200);
+    readPixel(dev, 14, 7, px); // one past the right edge
+    EXPECT_EQ(px[0], 0);
+    EXPECT_EQ(px[3], 0);
+    readPixel(dev, 13, 8, px); // one past the bottom edge
+    EXPECT_EQ(px[0], 0);
+}
+
+TEST_CASE(rhi_ref_scissor_limits_the_written_region)
+{
+    CtRenderDeviceRef dev(CtRhiSize{32, 32});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+
+    CtRhiVertex quad[6];
+    makeQuad(quad, 0, 0, 32, 32, packRgba(0, 255, 0, 255));
+
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{4, 4, 8, 8};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    std::uint8_t px[4];
+    readPixel(dev, 5, 5, px);
+    EXPECT_EQ(px[1], 255);
+    readPixel(dev, 2, 2, px);
+    EXPECT_EQ(px[3], 0);
+}
+
+TEST_CASE(rhi_ref_target_persists_across_frames)
+{
+    // The property the GPU comparison relies on: a later frame that only
+    // repaints a small damage rect leaves the rest intact (no clear).
+    CtRenderDeviceRef dev(CtRhiSize{32, 32});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+
+    CtRhiVertex first[6];
+    makeQuad(first, 0, 0, 32, 32, packRgba(10, 20, 30, 255));
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(first, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 32, 32};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    CtRhiVertex second[6];
+    makeQuad(second, 20, 20, 2, 2, packRgba(200, 0, 0, 255));
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(second, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    cmd.scissor = CtRhiRect{20, 20, 2, 2};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    std::uint8_t px[4];
+    readPixel(dev, 21, 21, px); // repainted
+    EXPECT_EQ(px[0], 200);
+    readPixel(dev, 2, 2, px); // untouched: first frame still visible
+    EXPECT_EQ(px[0], 10);
+    EXPECT_EQ(px[3], 255);
+}
+
+TEST_CASE(rhi_ref_premultiplied_alpha_blends)
+{
+    CtRenderDeviceRef dev(CtRhiSize{16, 16});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+
+    CtRhiVertex white[6];
+    makeQuad(white, 0, 0, 16, 16, packRgba(255, 255, 255, 255));
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(white, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 16, 16};
+    dev.draw(&cmd, 1);
+
+    // Premultiplied 50% red over white. uploadVertices REPLACES the stream
+    // (one segment at a time), so cmd still addresses vertex 0..5 - but the
+    // stream now holds ONLY the half-transparent quad, not white + red.
+    CtRhiVertex half[6];
+    makeQuad(half, 0, 0, 16, 16, packRgba(128, 0, 0, 128));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(half, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    std::uint8_t px[4];
+    readPixel(dev, 8, 8, px);
+    EXPECT_GE(px[0], 240u);
+    EXPECT_GE(px[1], 115u);
+    EXPECT_LE(px[1], 140u);
+}
+
+TEST_CASE(rhi_ref_readback_returns_the_full_target)
+{
+    CtRenderDeviceRef dev(CtRhiSize{24, 12});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+    CtRhiVertex quad[6];
+    makeQuad(quad, 0, 0, 24, 12, packRgba(1, 2, 3, 255));
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 24, 12};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    CtRhiReadback rb;
+    EXPECT_EQ(static_cast<int>(dev.readRenderTarget(rb)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_TRUE(rb.pixels != nullptr);
+    EXPECT_EQ(rb.width, 24);
+    EXPECT_EQ(rb.height, 12);
+    EXPECT_EQ(rb.bytesPerRow, static_cast<std::size_t>(24 * 4));
+    EXPECT_EQ(static_cast<int>(rb.format),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+}
+
+TEST_CASE(rhi_ref_texture_format_checks)
+{
+    CtRenderDeviceRef dev(CtRhiSize{16, 16});
+    CtRhiError err = CtRhiError::kOk;
+
+    CtRhiTextureDesc bad;
+    bad.width = 8;
+    bad.height = 8;
+    bad.format = static_cast<CtRhiPixelFormat>(99);
+    auto tex = dev.createTexture(bad, err);
+    EXPECT_TRUE(tex == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kUnsupportedFormat));
+
+    CtRhiTextureDesc ok;
+    ok.width = 8;
+    ok.height = 8;
+    ok.format = CtRhiPixelFormat::kR8Unorm;
+    auto okTex = dev.createTexture(ok, err);
+    EXPECT_TRUE(okTex != nullptr);
+    EXPECT_EQ(static_cast<int>(err), static_cast<int>(CtRhiError::kOk));
+}
+
+TEST_CASE(rhi_ref_resize_resets_the_target)
+{
+    CtRenderDeviceRef dev(CtRhiSize{16, 16});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+    CtRhiVertex quad[6];
+    makeQuad(quad, 0, 0, 16, 16, packRgba(9, 9, 9, 255));
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 16, 16};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    EXPECT_EQ(static_cast<int>(dev.resizeTarget(32, 24)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(dev.width(), 32);
+    EXPECT_EQ(dev.height(), 24);
+    std::uint8_t px[4];
+    readPixel(dev, 2, 2, px);
+    EXPECT_EQ(px[3], 0); // resized target starts empty
+
+    EXPECT_EQ(static_cast<int>(dev.resizeTarget(0, 10)),
+              static_cast<int>(CtRhiError::kTargetSizeInvalid));
+}

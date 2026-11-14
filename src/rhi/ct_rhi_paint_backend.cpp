@@ -1,0 +1,305 @@
+// ct_rhi_paint_backend.cpp - CtPaintBackend on the RHI (crisp::rhi).
+//
+// The ONLY place where crisp::ui types meet the device API. RHI1a implements
+// the SOLID path (fillRect -> premultiplied quad -> batch -> draw); the glyph
+// path lands in RHI1b.
+//
+// Batch key = (pipeline, texture); scissor = the flush damage rect. Uploads
+// are per segment, so kMaxVertices bounds a segment, not a frame
+// (docs/ui/11-rhi-architecture.md sections 5.2 / 5.3).
+//
+// Part of the CRISP project. Pure C++17. Includes no platform header.
+
+#include "ct_rhi_paint_backend.h"
+
+#include <new>
+
+#include "ct_glyph_rasterizer.h"
+
+namespace crisp::rhi {
+
+namespace {
+
+/// Premultiply a UI colour into the packed vertex word. Premultiplied alpha
+/// is an invariant of the GPU path: without it, edges fringe black.
+std::uint32_t premultiply(const crisp::ui::CtColor& c) noexcept {
+    const std::uint32_t a = c.a;
+    const std::uint32_t r = static_cast<std::uint32_t>(c.r) * a / 255u;
+    const std::uint32_t g = static_cast<std::uint32_t>(c.g) * a / 255u;
+    const std::uint32_t b = static_cast<std::uint32_t>(c.b) * a / 255u;
+    return r | (g << 8) | (b << 16) | (a << 24);
+}
+
+/// The 4 corners of an axis-aligned rect (TL, TR, BR, BL).
+void quadCorners(const crisp::ui::CtRect& r, float x[4], float y[4]) noexcept {
+    x[0] = static_cast<float>(r.x);
+    y[0] = static_cast<float>(r.y);
+    x[1] = static_cast<float>(r.x + r.width);
+    y[1] = static_cast<float>(r.y);
+    x[2] = static_cast<float>(r.x + r.width);
+    y[2] = static_cast<float>(r.y + r.height);
+    x[3] = static_cast<float>(r.x);
+    y[3] = static_cast<float>(r.y + r.height);
+}
+
+} // namespace
+
+CtRhiPaintBackend::CtRhiPaintBackend(CtRenderDevice& device,
+                                     CtGlyphRasterizer& rasterizer,
+                                     const CtRhiSize& surfaceSize) noexcept
+    : m_device(device), m_rasterizer(rasterizer), m_surfaceSize(surfaceSize) {
+    // ZERO allocation: an OOM in a ctor cannot be reported (section 4.7).
+}
+
+CtRhiPaintBackend::~CtRhiPaintBackend() = default;
+
+CtRhiError CtRhiPaintBackend::init() noexcept {
+    if (m_ready)
+        return CtRhiError::kOk;
+
+    const CtRhiSize size = (m_pendingSize.width > 0 && m_pendingSize.height > 0)
+                               ? m_pendingSize
+                               : m_surfaceSize;
+    if (size.width <= 0 || size.height <= 0)
+        return CtRhiError::kTargetSizeInvalid;
+
+    try {
+        m_vertexScratch.reset(new CtRhiVertex[kMaxVertices]);
+    } catch (...) {
+        return CtRhiError::kOutOfDeviceMemory;
+    }
+
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc targetDesc;
+    targetDesc.width = size.width;
+    targetDesc.height = size.height;
+    targetDesc.format = CtRhiPixelFormat::kRgba8Unorm;
+    targetDesc.renderTarget = true;
+    m_colorTarget = m_device.createTexture(targetDesc, err);
+    if (!m_colorTarget)
+        return err == CtRhiError::kOk ? CtRhiError::kDeviceCreationFailed : err;
+
+    CtRhiPipelineDesc solidDesc;
+    solidDesc.sampleTexture = false;
+    m_solidPipeline = m_device.createPipeline(solidDesc, err);
+    if (!m_solidPipeline)
+        return err == CtRhiError::kOk ? CtRhiError::kDeviceCreationFailed : err;
+
+    CtRhiPipelineDesc glyphDesc;
+    glyphDesc.sampleTexture = true;
+    m_glyphPipeline = m_device.createPipeline(glyphDesc, err);
+    if (!m_glyphPipeline)
+        return err == CtRhiError::kOk ? CtRhiError::kDeviceCreationFailed : err;
+
+    const CtRhiError atlasErr = m_atlas.initPages(m_device);
+    if (atlasErr != CtRhiError::kOk)
+        return atlasErr;
+
+    m_ready = true;
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRhiPaintBackend::resizeSurface(int width, int height) noexcept {
+    if (width <= 0 || height <= 0)
+        return CtRhiError::kTargetSizeInvalid;
+    m_pendingSize = CtRhiSize{width, height};
+    if (!m_ready)
+        return CtRhiError::kOk; // recorded; init() will pick it up
+
+    const CtRhiError devErr = m_device.resizeTarget(width, height);
+    if (devErr != CtRhiError::kOk) {
+        m_ready = false;
+        return devErr;
+    }
+
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc targetDesc;
+    targetDesc.width = width;
+    targetDesc.height = height;
+    targetDesc.renderTarget = true;
+    m_colorTarget = m_device.createTexture(targetDesc, err);
+    if (!m_colorTarget) {
+        m_ready = false;
+        return err == CtRhiError::kOk ? CtRhiError::kDeviceCreationFailed : err;
+    }
+    return CtRhiError::kOk;
+}
+
+crisp::ui::CtSize CtRhiPaintBackend::size() const noexcept {
+    // An INERT backend reports an empty size so the painter refuses the
+    // session (UI2 zero-size contract).
+    if (!m_ready)
+        return crisp::ui::CtSize{};
+    const CtRhiSize size = (m_pendingSize.width > 0 && m_pendingSize.height > 0)
+                               ? m_pendingSize
+                               : m_surfaceSize;
+    return crisp::ui::CtSize{size.width, size.height};
+}
+
+void CtRhiPaintBackend::submitCommands(const crisp::ui::CtPaintCmd* cmds,
+                                       std::size_t count) noexcept {
+    // The batch stays valid until the synchronous flush (interface contract).
+    m_pendingCmds = cmds;
+    m_pendingCount = count;
+}
+
+bool CtRhiPaintBackend::appendQuad(const CtRhiVertex quad[4]) noexcept {
+    if (m_vertexCount + 6 > kMaxVertices)
+        flushBatch(); // segment full: submit it, keep zero allocation
+    if (m_vertexCount + 6 > kMaxVertices)
+        return false; // cannot happen (one quad is far below the cap)
+
+    m_vertexScratch[m_vertexCount++] = quad[0];
+    m_vertexScratch[m_vertexCount++] = quad[1];
+    m_vertexScratch[m_vertexCount++] = quad[2];
+    m_vertexScratch[m_vertexCount++] = quad[0];
+    m_vertexScratch[m_vertexCount++] = quad[2];
+    m_vertexScratch[m_vertexCount++] = quad[3];
+    return true;
+}
+
+void CtRhiPaintBackend::startBatch(CtRhiPipeline& pipeline,
+                                   CtRhiTexture* pageTexture,
+                                   const CtRhiRect& scissor) noexcept {
+    m_batch.pipeline = &pipeline;
+    m_batch.texture = pageTexture;
+    m_batch.scissor = scissor;
+    m_batch.firstVertex = 0;
+    m_batch.vertexCount = 0;
+    m_hasBatch = true;
+}
+
+void CtRhiPaintBackend::flushBatch() noexcept {
+    if (!m_hasBatch || m_vertexCount == 0)
+        return;
+
+    const CtRhiError upErr =
+        m_device.uploadVertices(m_vertexScratch.get(), m_vertexCount);
+    if (upErr != CtRhiError::kOk) {
+        // Skip this segment, keep going (section 5.3 error table).
+        m_stats.lastError = upErr;
+        m_vertexCount = 0;
+        return;
+    }
+
+    m_batch.firstVertex = 0; // segment-relative (section 5.2)
+    m_batch.vertexCount = m_vertexCount;
+    m_device.draw(&m_batch, 1);
+
+    m_stats.batches++;
+    m_stats.drawCalls++;
+    m_stats.vertices += m_vertexCount;
+    m_vertexCount = 0;
+}
+
+void CtRhiPaintBackend::translateAndDraw(const CtRhiRect& scissor) noexcept {
+    for (std::size_t i = 0; i < m_pendingCount; ++i) {
+        const crisp::ui::CtPaintCmd& cmd = m_pendingCmds[i];
+        if (cmd.type != crisp::ui::CtPaintCmdType::kFillRect)
+            continue; // RHI1b: the glyph path
+
+        if (!m_solidPipeline)
+            continue;
+        if (!m_hasBatch || m_batch.pipeline != m_solidPipeline.get() ||
+            m_batch.texture != nullptr) {
+            flushBatch();
+            startBatch(*m_solidPipeline, nullptr, scissor);
+        }
+
+        float cx[4];
+        float cy[4];
+        quadCorners(cmd.rect, cx, cy);
+        const std::uint32_t rgba = premultiply(cmd.color);
+        const CtRhiVertex quad[4] = {
+            CtRhiVertex{cx[0], cy[0], 0, 0, rgba},
+            CtRhiVertex{cx[1], cy[1], 0, 0, rgba},
+            CtRhiVertex{cx[2], cy[2], 0, 0, rgba},
+            CtRhiVertex{cx[3], cy[3], 0, 0, rgba},
+        };
+        appendQuad(quad);
+    }
+    flushBatch();
+}
+
+void CtRhiPaintBackend::flush(const crisp::ui::CtRegion& damage) noexcept {
+    if (!m_ready) {
+        m_stats.lastError = CtRhiError::kNotInitialized;
+        return;
+    }
+
+    // Per-frame counters reset; frameSeq only grows (section 7A).
+    m_stats.frameSeq++;
+    m_stats.drawCalls = 0;
+    m_stats.vertices = 0;
+    m_stats.batches = 0;
+    m_stats.atlasHits = 0;
+    m_stats.atlasMisses = 0;
+    m_stats.glyphsSkipped = 0;
+    m_vertexCount = 0;
+    m_hasBatch = false;
+
+    const crisp::ui::CtRect& b = damage.bounds;
+    const CtRhiRect scissor{b.x, b.y, b.width, b.height};
+
+    const CtRhiError beginErr = m_device.beginFrame(m_colorTarget.get());
+    if (beginErr != CtRhiError::kOk) {
+        // Do NOT call endFrame afterwards: that breaks the frame contract.
+        m_stats.lastError = beginErr;
+        return;
+    }
+
+    // Deferred atlas patches from the previous frame (section 5.2).
+    const CtRhiError patchErr = m_atlas.uploadPatches(m_device);
+    if (patchErr != CtRhiError::kOk)
+        m_stats.lastError = patchErr;
+
+    translateAndDraw(scissor);
+
+    const CtRhiError endErr = m_device.endFrame();
+    if (endErr != CtRhiError::kOk)
+        m_stats.lastError = endErr;
+}
+
+bool CtRhiPaintBackend::present(const crisp::ui::CtRect& rect) noexcept {
+    if (!m_ready) {
+        m_stats.lastError = CtRhiError::kNotInitialized;
+        return false;
+    }
+    // Blit the WHOLE target (rect is only a compositor hint), then present:
+    // one place, one Present() call (sections 5.0 / RHI-D14).
+    const CtRhiRect hint{rect.x, rect.y, rect.width, rect.height};
+    const CtRhiError blitErr = m_device.blitColorTargetToBackbuffer(hint);
+    if (blitErr != CtRhiError::kOk) {
+        m_stats.lastError = blitErr;
+        return false;
+    }
+    const CtRhiError presentErr = m_device.present();
+    if (presentErr != CtRhiError::kOk) {
+        m_stats.lastError = presentErr;
+        return false;
+    }
+    return true;
+}
+
+bool CtRhiPaintBackend::fontMetrics(
+    const crisp::ui::CtFont& font, const std::u16string_view& text,
+    crisp::ui::CtPaintMetrics& out) const noexcept {
+    CtFontKey key;
+    key.pixelSize = font.pixelSize;
+    key.family = font.family;
+
+    CtRhiTextMetrics m;
+    // The rasterizer is platform code and may throw; this method is noexcept,
+    // so the exception MUST be contained here (section 4.5).
+    try {
+        if (!m_rasterizer.metrics(key, text, m))
+            return false;
+    } catch (...) {
+        return false;
+    }
+    out.width = m.width;
+    out.height = m.height;
+    return true;
+}
+
+} // namespace crisp::rhi

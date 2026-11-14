@@ -1,0 +1,79 @@
+#pragma once
+
+// ct_render_device_ref.h - CPU reference device (crisp::rhi).
+//
+// Software-rasterizes the SAME vertex stream the GPU backend receives. This
+// is what makes pixels verifiable without a GPU (RHI1a) and what the D3D11 /
+// OpenGL backends are compared against (RHI2/RHI4).
+//
+// FRAME SEMANTICS (docs/ui/11-rhi-architecture.md section 4A.3): the color
+// target PERSISTS across frames (no per-frame clear), a flush only touches
+// the damage rect, sampling is NEAREST with clamp-to-edge, blending is
+// premultiplied alpha. Without this the pixel comparison has no common
+// baseline.
+//
+// Part of the CRISP project. Pure C++17, zero Qt/Win32 dependency.
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "ct_render_device.h"
+
+namespace crisp::rhi {
+
+/// CPU rasterizer for the RHI vertex stream (RGBA8 only).
+class CtRenderDeviceRef final : public CtRenderDevice {
+public:
+    explicit CtRenderDeviceRef(const CtRhiSize& surfaceSize) noexcept;
+    ~CtRenderDeviceRef() override;
+
+    // --- CtRenderDevice ---
+    CtRhiApi api() const noexcept override { return CtRhiApi::kRef; }
+    bool supports(CtRhiFeature f) const noexcept override;
+
+    CtRhiError attachSurface(const CtRhiSurfaceHandle& h) noexcept override;
+    void detachSurface() noexcept override;
+    CtRhiError resizeTarget(int w, int h) noexcept override;
+
+    std::unique_ptr<CtRhiTexture> createTexture(const CtRhiTextureDesc& d,
+                                                CtRhiError& err) noexcept override;
+    std::unique_ptr<CtRhiBuffer> createBuffer(const CtRhiBufferDesc& d,
+                                              CtRhiError& err) noexcept override;
+    std::unique_ptr<CtRhiPipeline> createPipeline(
+        const CtRhiPipelineDesc& d, CtRhiError& err) noexcept override;
+
+    CtRhiError beginFrame(CtRhiTexture* colorTarget) noexcept override;
+    CtRhiError uploadVertices(const CtRhiVertex* verts,
+                              std::uint32_t count) noexcept override;
+    CtRhiError uploadTexture(CtRhiTexture& tex, const CtRhiRect& region,
+                             const void* pixels,
+                             std::size_t bytesPerRow) noexcept override;
+    void draw(const CtRhiDrawCmd* cmds, std::size_t count) noexcept override;
+    CtRhiError endFrame() noexcept override;
+    CtRhiError blitColorTargetToBackbuffer(
+        const CtRhiRect& dirtyHint) noexcept override;
+    CtRhiError present() noexcept override;
+    CtRhiError readRenderTarget(CtRhiReadback& out) noexcept override;
+
+    /// The persistent color target (RGBA8, surface-sized). Tests and the
+    /// pixel comparison read the FULL frame from here.
+    const std::uint8_t* pixels() const noexcept;
+    int width() const noexcept { return m_size.width; }
+    int height() const noexcept { return m_size.height; }
+    std::size_t bytesPerRow() const noexcept {
+        return static_cast<std::size_t>(m_size.width) * 4u;
+    }
+
+private:
+    void clearTarget() noexcept;
+
+    CtRhiSize m_size;
+    std::vector<std::uint8_t> m_target; ///< persistent RGBA8
+    std::vector<CtRhiVertex> m_vertices;
+    CtRhiVertex* m_streamBase = nullptr; ///< device-owned stream, set per segment
+    std::uint32_t m_streamCount = 0;
+    bool m_inFrame = false;
+};
+
+} // namespace crisp::rhi

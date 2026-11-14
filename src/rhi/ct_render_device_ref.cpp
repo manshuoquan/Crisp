@@ -1,0 +1,402 @@
+// ct_render_device_ref.cpp - CPU reference rasterizer (crisp::rhi).
+//
+// Software-rasterizes the SAME vertex stream the GPU backend receives, using
+// the SAME frame semantics (docs/ui/11-rhi-architecture.md section 4A.3):
+//   - the color target PERSISTS across frames (no per-frame clear);
+//   - a frame only writes the damage/scissor rect;
+//   - premultiplied-alpha blending;
+//   - NEAREST sampling with clamp-to-edge.
+//
+// Part of the CRISP project. Pure C++17, zero Qt/Win32 dependency.
+
+#include "ct_render_device_ref.h"
+
+#include <algorithm>
+#include <new>
+
+namespace crisp::rhi {
+
+namespace {
+
+/// A CPU texture (RGBA8 or R8) owned by the caller.
+class CtRefTexture final : public CtRhiTexture {
+public:
+    CtRefTexture(const CtRhiTextureDesc& d, std::size_t bytes)
+        : m_desc(d), m_pixels(bytes, 0) {}
+
+    const CtRhiTextureDesc& desc() const noexcept override { return m_desc; }
+
+    std::uint8_t* data() noexcept { return m_pixels.data(); }
+    const std::uint8_t* data() const noexcept { return m_pixels.data(); }
+    int bytesPerPixel() const noexcept {
+        return m_desc.format == CtRhiPixelFormat::kR8Unorm ? 1 : 4;
+    }
+
+private:
+    CtRhiTextureDesc m_desc;
+    std::vector<std::uint8_t> m_pixels;
+};
+
+class CtRefBuffer final : public CtRhiBuffer {
+public:
+    explicit CtRefBuffer(const CtRhiBufferDesc& d) : m_desc(d) {}
+    const CtRhiBufferDesc& desc() const noexcept override { return m_desc; }
+
+private:
+    CtRhiBufferDesc m_desc;
+};
+
+class CtRefPipeline final : public CtRhiPipeline {
+public:
+    explicit CtRefPipeline(const CtRhiPipelineDesc& d) : m_desc(d) {}
+    const CtRhiPipelineDesc& desc() const noexcept { return m_desc; }
+
+private:
+    CtRhiPipelineDesc m_desc;
+};
+
+/// Premultiplied "src over dst" on an RGBA8 destination.
+inline void blendPremultiplied(std::uint8_t* dst, std::uint32_t rgba) noexcept {
+    const std::uint32_t sa = (rgba >> 24) & 0xFFu;
+    if (sa == 0)
+        return;
+    if (sa == 255) {
+        dst[0] = static_cast<std::uint8_t>(rgba & 0xFFu);
+        dst[1] = static_cast<std::uint8_t>((rgba >> 8) & 0xFFu);
+        dst[2] = static_cast<std::uint8_t>((rgba >> 16) & 0xFFu);
+        dst[3] = 255;
+        return;
+    }
+    const std::uint32_t inv = 255u - sa;
+    const auto mix = [inv](std::uint8_t d, std::uint32_t s) noexcept {
+        const std::uint32_t v =
+            s + (static_cast<std::uint32_t>(d) * inv) / 255u;
+        return static_cast<std::uint8_t>(v > 255u ? 255u : v);
+    };
+    dst[0] = mix(dst[0], rgba & 0xFFu);
+    dst[1] = mix(dst[1], (rgba >> 8) & 0xFFu);
+    dst[2] = mix(dst[2], (rgba >> 16) & 0xFFu);
+    dst[3] = mix(dst[3], sa);
+}
+
+
+/// Coverage test with a TOP-LEFT rule.
+///
+/// A naive "all edge functions share a sign" test lets both triangles of a
+/// quad claim the shared diagonal pixels, so a semi-transparent quad gets
+/// blended TWICE along the seam (caught by
+/// rhi_ref_premultiplied_alpha_blends). The top-left rule assigns each
+/// boundary pixel to exactly one triangle:
+///   - an edge whose normal points right/down counts a zero as INSIDE;
+///   - an edge pointing left/up counts a zero as OUTSIDE.
+/// That is the standard D3D/OpenGL fill convention.
+inline bool coversPixel(float ax, float ay, float bx, float by, float cx,
+                        float cy, int px, int py) noexcept {
+    const float sx = static_cast<float>(px) + 0.5f;
+    const float sy = static_cast<float>(py) + 0.5f;
+
+    // Edge i is (start -> end); the normal used for the tie-break is the
+    // edge direction (dy, -dx): right/down means isTopLeft.
+    const auto edgeValue = [](float x0, float y0, float x1, float y1,
+                              float px2, float py2) noexcept {
+        return (px2 - x0) * (y1 - y0) - (py2 - y0) * (x1 - x0);
+    };
+    const auto isTopLeft = [](float x0, float y0, float x1, float y1) noexcept {
+        const float dx = x1 - x0;
+        const float dy = y1 - y0;
+        // Top edge: horizontal going right. Left edge: vertical going down.
+        return dy > 0.0f || (dy == 0.0f && dx < 0.0f);
+    };
+
+    // Winding determines the sign convention; normalize to positive area.
+    const float area = edgeValue(ax, ay, bx, by, cx, cy);
+    if (area == 0.0f)
+        return false; // degenerate triangle: no coverage
+    const float sign = area > 0.0f ? 1.0f : -1.0f;
+
+    const float e0 = sign * edgeValue(ax, ay, bx, by, sx, sy);
+    const float e1 = sign * edgeValue(bx, by, cx, cy, sx, sy);
+    const float e2 = sign * edgeValue(cx, cy, ax, ay, sx, sy);
+
+    const auto accept = [](float e, bool topLeft) noexcept {
+        return topLeft ? (e > 0.0f || e == 0.0f) : (e > 0.0f);
+    };
+
+    return accept(e0, isTopLeft(ax, ay, bx, by)) &&
+           accept(e1, isTopLeft(bx, by, cx, cy)) &&
+           accept(e2, isTopLeft(cx, cy, ax, ay));
+}
+
+} // namespace
+
+CtRenderDeviceRef::CtRenderDeviceRef(const CtRhiSize& surfaceSize) noexcept
+    : m_size(surfaceSize) {
+    try {
+        m_target.assign(static_cast<std::size_t>(surfaceSize.width) *
+                            static_cast<std::size_t>(surfaceSize.height) * 4u,
+                        0);
+        m_vertices.reserve(kMaxVertices);
+    } catch (...) {
+        m_target.clear();
+        m_size = CtRhiSize{0, 0};
+    }
+}
+
+CtRenderDeviceRef::~CtRenderDeviceRef() = default;
+
+bool CtRenderDeviceRef::supports(CtRhiFeature f) const noexcept {
+    if (f == CtRhiFeature::kNone)
+        return true;
+    return hasFeature(f, CtRhiFeature::kTextureReadback);
+}
+
+CtRhiError CtRenderDeviceRef::attachSurface(
+    const CtRhiSurfaceHandle& /*h*/) noexcept {
+    return CtRhiError::kOk;
+}
+
+void CtRenderDeviceRef::detachSurface() noexcept {}
+
+void CtRenderDeviceRef::clearTarget() noexcept {
+    std::fill(m_target.begin(), m_target.end(), static_cast<std::uint8_t>(0));
+}
+
+CtRhiError CtRenderDeviceRef::resizeTarget(int w, int h) noexcept {
+    if (w <= 0 || h <= 0)
+        return CtRhiError::kTargetSizeInvalid;
+    try {
+        m_size = CtRhiSize{w, h};
+        m_target.assign(static_cast<std::size_t>(w) *
+                            static_cast<std::size_t>(h) * 4u,
+                        0);
+    } catch (...) {
+        m_target.clear();
+        m_size = CtRhiSize{0, 0};
+        return CtRhiError::kOutOfDeviceMemory;
+    }
+    return CtRhiError::kOk;
+}
+
+std::unique_ptr<CtRhiTexture> CtRenderDeviceRef::createTexture(
+    const CtRhiTextureDesc& d, CtRhiError& err) noexcept {
+    if (d.width <= 0 || d.height <= 0) {
+        err = CtRhiError::kTargetSizeInvalid;
+        return nullptr;
+    }
+    if (d.format != CtRhiPixelFormat::kRgba8Unorm &&
+        d.format != CtRhiPixelFormat::kR8Unorm) {
+        err = CtRhiError::kUnsupportedFormat;
+        return nullptr;
+    }
+    try {
+        const std::size_t bpp =
+            d.format == CtRhiPixelFormat::kR8Unorm ? 1u : 4u;
+        err = CtRhiError::kOk;
+        return std::unique_ptr<CtRhiTexture>(
+            new CtRefTexture(d, static_cast<std::size_t>(d.width) *
+                                    static_cast<std::size_t>(d.height) * bpp));
+    } catch (...) {
+        err = CtRhiError::kOutOfDeviceMemory;
+        return nullptr;
+    }
+}
+
+std::unique_ptr<CtRhiBuffer> CtRenderDeviceRef::createBuffer(
+    const CtRhiBufferDesc& d, CtRhiError& err) noexcept {
+    try {
+        err = CtRhiError::kOk;
+        return std::unique_ptr<CtRhiBuffer>(new CtRefBuffer(d));
+    } catch (...) {
+        err = CtRhiError::kOutOfDeviceMemory;
+        return nullptr;
+    }
+}
+
+std::unique_ptr<CtRhiPipeline> CtRenderDeviceRef::createPipeline(
+    const CtRhiPipelineDesc& d, CtRhiError& err) noexcept {
+    try {
+        err = CtRhiError::kOk;
+        return std::unique_ptr<CtRhiPipeline>(new CtRefPipeline(d));
+    } catch (...) {
+        err = CtRhiError::kOutOfDeviceMemory;
+        return nullptr;
+    }
+}
+
+CtRhiError CtRenderDeviceRef::beginFrame(
+    CtRhiTexture* /*colorTarget*/) noexcept {
+    // The target persists: NO clear here (section 4A.3).
+    m_vertices.clear();
+    m_streamBase = nullptr;
+    m_streamCount = 0;
+    m_inFrame = true;
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDeviceRef::uploadVertices(const CtRhiVertex* verts,
+                                             std::uint32_t count) noexcept {
+    if (!verts && count > 0)
+        return CtRhiError::kResourceLimit;
+    try {
+        m_vertices.assign(verts, verts + count); // one segment at a time
+        m_streamBase = m_vertices.data();
+        m_streamCount = count;
+    } catch (...) {
+        return CtRhiError::kOutOfDeviceMemory;
+    }
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDeviceRef::uploadTexture(CtRhiTexture& tex,
+                                            const CtRhiRect& region,
+                                            const void* pixels,
+                                            std::size_t bytesPerRow) noexcept {
+    auto* t = static_cast<CtRefTexture*>(&tex);
+    if (!pixels)
+        return CtRhiError::kResourceLimit;
+    const int bpp = t->bytesPerPixel();
+    const int texW = t->desc().width;
+    const int texH = t->desc().height;
+    if (region.x < 0 || region.y < 0 || region.width <= 0 ||
+        region.height <= 0 || region.x + region.width > texW ||
+        region.y + region.height > texH)
+        return CtRhiError::kResourceLimit;
+
+    auto* dstBase = t->data();
+    const auto* src = static_cast<const std::uint8_t*>(pixels);
+    for (int row = 0; row < region.height; ++row) {
+        std::uint8_t* dst =
+            dstBase + (static_cast<std::size_t>(region.y + row) *
+                           static_cast<std::size_t>(texW) +
+                       static_cast<std::size_t>(region.x)) *
+                          static_cast<std::size_t>(bpp);
+        const std::uint8_t* srcRow =
+            src + static_cast<std::size_t>(row) * bytesPerRow;
+        std::copy(srcRow,
+                  srcRow + static_cast<std::size_t>(region.width) *
+                               static_cast<std::size_t>(bpp),
+                  dst);
+    }
+    return CtRhiError::kOk;
+}
+
+void CtRenderDeviceRef::draw(const CtRhiDrawCmd* cmds,
+                            std::size_t count) noexcept {
+    if (!cmds || m_target.empty() || !m_streamBase)
+        return;
+    const int targetW = m_size.width;
+    const int targetH = m_size.height;
+
+    for (std::size_t c = 0; c < count; ++c) {
+        const CtRhiDrawCmd& cmd = cmds[c];
+        if (!cmd.pipeline)
+            continue;
+        const auto* tex =
+            cmd.texture ? static_cast<const CtRefTexture*>(cmd.texture)
+                        : nullptr;
+
+        const int sx0 = std::max(cmd.scissor.x, 0);
+        const int sy0 = std::max(cmd.scissor.y, 0);
+        const int sx1 = std::min(cmd.scissor.x + cmd.scissor.width, targetW);
+        const int sy1 = std::min(cmd.scissor.y + cmd.scissor.height, targetH);
+        if (sx1 <= sx0 || sy1 <= sy0)
+            continue;
+
+        const std::uint32_t first = cmd.firstVertex;
+        if (first + cmd.vertexCount > m_streamCount)
+            continue;
+
+        // Each quad is 6 vertices = 2 triangles; rasterize per triangle with
+        // an axis-aligned bounding box (all quads are axis-aligned).
+        for (std::uint32_t i = 0; i + 2 < cmd.vertexCount; i += 3) {
+            const CtRhiVertex& a = m_streamBase[first + i];
+            const CtRhiVertex& b = m_streamBase[first + i + 1];
+            const CtRhiVertex& d = m_streamBase[first + i + 2];
+
+            const float minX = std::min(std::min(a.x, b.x), d.x);
+            const float maxX = std::max(std::max(a.x, b.x), d.x);
+            const float minY = std::min(std::min(a.y, b.y), d.y);
+            const float maxY = std::max(std::max(a.y, b.y), d.y);
+
+            const int x0 = std::max(static_cast<int>(minX), sx0);
+            const int x1 =
+                std::min(static_cast<int>(maxX + 0.5f), sx1);
+            const int y0 = std::max(static_cast<int>(minY), sy0);
+            const int y1 =
+                std::min(static_cast<int>(maxY + 0.5f), sy1);
+
+            for (int y = y0; y < y1; ++y) {
+                std::uint8_t* row = m_target.data() +
+                                    (static_cast<std::size_t>(y) *
+                                         static_cast<std::size_t>(targetW) +
+                                     static_cast<std::size_t>(x0)) *
+                                        4u;
+                for (int x = x0; x < x1; ++x, row += 4) {
+                    // EXACT coverage: write only where the triangle really
+                    // contains this pixel's centre.
+                    if (!coversPixel(a.x, a.y, b.x, b.y, d.x, d.y, x, y))
+                        continue;
+                    if (!tex) {
+                        blendPremultiplied(row, a.rgba);
+                        continue;
+                    }
+                    // Glyph path: sample R8 coverage (NEAREST, clamp).
+                    const float u = (static_cast<float>(x) + 0.5f) /
+                                    static_cast<float>(targetW);
+                    const float v = (static_cast<float>(y) + 0.5f) /
+                                    static_cast<float>(targetH);
+                    const int tw = tex->desc().width;
+                    const int th = tex->desc().height;
+                    int tx = static_cast<int>(u * static_cast<float>(tw));
+                    int ty = static_cast<int>(v * static_cast<float>(th));
+                    tx = tx < 0 ? 0 : (tx >= tw ? tw - 1 : tx);
+                    ty = ty < 0 ? 0 : (ty >= th ? th - 1 : ty);
+                    const std::uint8_t cov =
+                        tex->data()[static_cast<std::size_t>(ty) *
+                                        static_cast<std::size_t>(tw) +
+                                    static_cast<std::size_t>(tx)];
+                    const std::uint32_t a8 = (a.rgba >> 24) & 0xFFu;
+                    const std::uint32_t scaledA = a8 * cov / 255u;
+                    const std::uint32_t rgba =
+                        ((a.rgba & 0x00FFFFFFu) * cov / 255u) |
+                        ((scaledA & 0xFFu) << 24);
+                    blendPremultiplied(row, rgba);
+                }
+            }
+        }
+    }
+}
+
+CtRhiError CtRenderDeviceRef::endFrame() noexcept {
+    if (!m_inFrame)
+        return CtRhiError::kNotInitialized;
+    m_inFrame = false;
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDeviceRef::blitColorTargetToBackbuffer(
+    const CtRhiRect& /*dirtyHint*/) noexcept {
+    // No swap chain: the target IS the displayed image.
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDeviceRef::present() noexcept {
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDeviceRef::readRenderTarget(CtRhiReadback& out) noexcept {
+    if (m_target.empty())
+        return CtRhiError::kReadbackUnsupported;
+    out.pixels = m_target.data();
+    out.width = m_size.width;
+    out.height = m_size.height;
+    out.format = CtRhiPixelFormat::kRgba8Unorm;
+    out.bytesPerRow = bytesPerRow();
+    return CtRhiError::kOk;
+}
+
+const std::uint8_t* CtRenderDeviceRef::pixels() const noexcept {
+    return m_target.empty() ? nullptr : m_target.data();
+}
+
+} // namespace crisp::rhi

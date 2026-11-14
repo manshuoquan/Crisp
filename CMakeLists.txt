@@ -25,6 +25,7 @@ add_compile_options(-Wall -Wextra)
 add_subdirectory(src/event)
 add_subdirectory(src/thread)
 add_subdirectory(src/ui)
+add_subdirectory(src/rhi)
 
 # Qt bridge (M3/M4): built only when Qt6 is found. The bridge directory runs its
 # own find_package(Qt6 COMPONENTS Core Gui QUIET); the top-level guard keeps the
@@ -42,6 +43,7 @@ enable_testing()
 add_subdirectory(tests/event)
 add_subdirectory(tests/thread)
 add_subdirectory(tests/ui)
+add_subdirectory(tests/rhi)
 if(Qt6_FOUND)
     add_subdirectory(tests/bridge)
 endif()

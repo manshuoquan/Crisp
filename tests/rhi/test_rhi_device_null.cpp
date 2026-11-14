@@ -1,0 +1,257 @@
+// test_rhi_device_null.cpp - headless capture device tests (crisp::rhi,
+// RHI1a).
+//
+// The Null device is the reason translation bugs fail in RHI1a instead of
+// RHI2: it captures the vertex stream so coordinates, premultiplied colours
+// and UVs can be asserted WITHOUT a GPU
+// (docs/ui/11-rhi-architecture.md section 4A.2 / section 8).
+//
+// Hand-written test doubles, no mock framework (project rule).
+
+#include <cstddef>
+#include <cstdint>
+
+#include "rhi/ct_render_device.h"
+#include "rhi/null/ct_render_device_null.h"
+
+#include "test_harness.h"
+
+using crisp::rhi::CtRenderDeviceNull;
+using crisp::rhi::CtRhiApi;
+using crisp::rhi::CtRhiDeviceDesc;
+using crisp::rhi::CtRhiDrawCmd;
+using crisp::rhi::CtRhiError;
+using crisp::rhi::CtRhiFeature;
+using crisp::rhi::CtRhiPipelineDesc;
+using crisp::rhi::CtRhiRect;
+using crisp::rhi::CtRhiSize;
+using crisp::rhi::CtRhiTextureDesc;
+using crisp::rhi::CtRhiVertex;
+using crisp::rhi::createRenderDevice;
+
+namespace {
+
+void makeQuad(CtRhiVertex out[6], int x, int y, int w, int h,
+              std::uint32_t rgba) {
+    const float fx = static_cast<float>(x);
+    const float fy = static_cast<float>(y);
+    const float fx1 = static_cast<float>(x + w);
+    const float fy1 = static_cast<float>(y + h);
+    const CtRhiVertex tl{fx, fy, 0, 0, rgba};
+    const CtRhiVertex tr{fx1, fy, 0, 0, rgba};
+    const CtRhiVertex br{fx1, fy1, 0, 0, rgba};
+    const CtRhiVertex bl{fx, fy1, 0, 0, rgba};
+    out[0] = tl;
+    out[1] = tr;
+    out[2] = br;
+    out[3] = tl;
+    out[4] = br;
+    out[5] = bl;
+}
+
+} // namespace
+
+TEST_CASE(rhi_null_captures_the_vertex_stream)
+{
+    CtRenderDeviceNull dev(CtRhiSize{64, 64});
+    CtRhiError err = CtRhiError::kOk;
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+    EXPECT_TRUE(pipe != nullptr);
+
+    CtRhiVertex quad[6];
+    makeQuad(quad, 10, 5, 4, 3, 0xFF0000FFu); // R=255, A=255
+
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 64, 64};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    std::uint32_t n = 0;
+    const CtRhiVertex* verts = dev.capturedVertices(n);
+    EXPECT_EQ(n, 6u);
+    EXPECT_TRUE(verts != nullptr);
+    // Geometry assertion: the corners are exactly the requested pixels.
+    EXPECT_EQ(verts[0].x, 10.0f);
+    EXPECT_EQ(verts[0].y, 5.0f);
+    EXPECT_EQ(verts[1].x, 14.0f); // x + w
+    EXPECT_EQ(verts[2].y, 8.0f);  // y + h
+    // Colour is captured verbatim (the translation layer premultiplies).
+    EXPECT_EQ(verts[0].rgba, 0xFF0000FFu);
+    // Solid path: UVs stay zero.
+    EXPECT_EQ(verts[0].u, 0.0f);
+    EXPECT_EQ(verts[0].v, 0.0f);
+
+    std::size_t nd = 0;
+    const CtRhiDrawCmd* draws = dev.capturedDraws(nd);
+    EXPECT_EQ(nd, 1u);
+    EXPECT_TRUE(draws != nullptr);
+    EXPECT_EQ(draws[0].vertexCount, 6u);
+}
+
+TEST_CASE(rhi_null_crc_is_deterministic_and_sensitive)
+{
+    auto run = [](std::uint32_t rgba) {
+        CtRenderDeviceNull dev(CtRhiSize{32, 32});
+        CtRhiError err = CtRhiError::kOk;
+        auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+        CtRhiVertex quad[6];
+        makeQuad(quad, 1, 2, 3, 4, rgba);
+        dev.beginFrame(nullptr);
+        dev.uploadVertices(quad, 6);
+        CtRhiDrawCmd cmd;
+        cmd.pipeline = pipe.get();
+        cmd.vertexCount = 6;
+        cmd.scissor = CtRhiRect{0, 0, 32, 32};
+        dev.draw(&cmd, 1);
+        dev.endFrame();
+        return dev.capturedVertexCrc();
+    };
+
+    const std::uint32_t a = run(0xFF00FF00u);
+    const std::uint32_t b = run(0xFF00FF00u);
+    const std::uint32_t c = run(0xFFFF0000u); // one byte differs
+    EXPECT_EQ(a, b);       // deterministic
+    EXPECT_TRUE(a != c);   // sensitive to a single channel change
+}
+
+TEST_CASE(rhi_null_frame_contract_counts)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    EXPECT_EQ(dev.beginFrameCount(), 0u);
+    EXPECT_EQ(dev.endFrameCount(), 0u);
+    EXPECT_EQ(dev.presentCount(), 0u);
+    EXPECT_EQ(dev.blitCount(), 0u);
+
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.blitColorTargetToBackbuffer(
+                  CtRhiRect{0, 0, 4, 4})),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.present()),
+              static_cast<int>(CtRhiError::kOk));
+
+    EXPECT_EQ(dev.beginFrameCount(), 1u);
+    EXPECT_EQ(dev.endFrameCount(), 1u);
+    EXPECT_EQ(dev.blitCount(), 1u);
+    EXPECT_EQ(dev.presentCount(), 1u);
+    EXPECT_EQ(dev.lastBlitDirtyHint().width, 4);
+}
+
+TEST_CASE(rhi_null_end_frame_without_begin_is_rejected)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kNotInitialized));
+}
+
+TEST_CASE(rhi_null_failure_injection_present)
+{
+    // Drives the J2 rule without a real window: a failed present must be
+    // observable so CtBackingStore keeps the damage and retries.
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    dev.failNextPresent();
+    EXPECT_EQ(static_cast<int>(dev.present()),
+              static_cast<int>(CtRhiError::kSwapChainFailure));
+    EXPECT_EQ(dev.presentCount(), 0u); // the failure did not count
+    EXPECT_EQ(static_cast<int>(dev.present()),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(dev.presentCount(), 1u);
+}
+
+TEST_CASE(rhi_null_failure_injection_begin_frame)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    dev.failNextBeginFrame();
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kDeviceCreationFailed));
+    EXPECT_EQ(dev.beginFrameCount(), 0u);
+    // The next frame is unaffected.
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(dev.beginFrameCount(), 1u);
+}
+
+TEST_CASE(rhi_null_failure_injection_create_texture)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    CtRhiError err = CtRhiError::kOk;
+    dev.failNextCreateTexture();
+    CtRhiTextureDesc d;
+    d.width = 4;
+    d.height = 4;
+    auto tex = dev.createTexture(d, err);
+    EXPECT_TRUE(tex == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kOutOfDeviceMemory));
+}
+
+TEST_CASE(rhi_null_readback_is_unsupported_but_reachable)
+{
+    // kReadbackUnsupported must be a REACHABLE value, not a dead branch.
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    crisp::rhi::CtRhiReadback rb;
+    EXPECT_EQ(static_cast<int>(dev.readRenderTarget(rb)),
+              static_cast<int>(CtRhiError::kReadbackUnsupported));
+    EXPECT_TRUE(rb.pixels == nullptr);
+}
+
+TEST_CASE(rhi_null_resize_and_identity)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    EXPECT_EQ(static_cast<int>(dev.api()), static_cast<int>(CtRhiApi::kNull));
+    EXPECT_FALSE(dev.supports(CtRhiFeature::kTextureReadback));
+    EXPECT_EQ(static_cast<int>(dev.resizeTarget(8, 8)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.resizeTarget(-1, 8)),
+              static_cast<int>(CtRhiError::kTargetSizeInvalid));
+}
+
+TEST_CASE(rhi_factory_creates_null_and_ref_and_rejects_others)
+{
+    CtRhiError err = CtRhiError::kOk;
+
+    CtRhiDeviceDesc nullDesc;
+    nullDesc.api = CtRhiApi::kNull;
+    nullDesc.surfaceSize = CtRhiSize{32, 32};
+    auto nullDev = createRenderDevice(nullDesc, err);
+    EXPECT_TRUE(nullDev != nullptr);
+    EXPECT_EQ(static_cast<int>(err), static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(nullDev->api()),
+              static_cast<int>(CtRhiApi::kNull));
+
+    CtRhiDeviceDesc refDesc;
+    refDesc.api = CtRhiApi::kRef;
+    refDesc.surfaceSize = CtRhiSize{32, 32};
+    auto refDev = createRenderDevice(refDesc, err);
+    EXPECT_TRUE(refDev != nullptr);
+    EXPECT_EQ(static_cast<int>(refDev->api()),
+              static_cast<int>(CtRhiApi::kRef));
+
+    // Not built yet: the request is refused so the app can degrade.
+    CtRhiDeviceDesc d3dDesc;
+    d3dDesc.api = CtRhiApi::kD3D11;
+    d3dDesc.surfaceSize = CtRhiSize{32, 32};
+    auto d3dDev = createRenderDevice(d3dDesc, err);
+    EXPECT_TRUE(d3dDev == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kDeviceCreationFailed));
+
+    // A zero-sized target is refused up front.
+    CtRhiDeviceDesc badDesc;
+    badDesc.api = CtRhiApi::kNull;
+    badDesc.surfaceSize = CtRhiSize{0, 32};
+    auto badDev = createRenderDevice(badDesc, err);
+    EXPECT_TRUE(badDev == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kTargetSizeInvalid));
+}
