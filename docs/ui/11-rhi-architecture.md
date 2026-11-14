@@ -2,7 +2,7 @@
 
 > 权威依据：`docs/ui/03-rewrite-proposal.md` §2.3（平台层例外条款）、`docs/ui/05-ui2-architecture.md` §4.2（`CtPaintBackend` 契约）/ §10（D1 记录式批、D2 脏区、D3 clip 记录期消解）、`docs/ui/06-ui3-architecture.md` §4.1（`CtPlatformWindow` 边界）、`AGENTS.md` 六项设计原则。
 > 前置：UI1-UI6 + O4 全部 DEPLOYED_OK。
-> 版本：**rev.2**（rev.1 经架构审查打回，18 项 [MUST] 全部修订；逐条修订见 §15）。
+> 版本：**rev.3**（rev.1 与 rev.2 均经架构审查打回；修订逐条记录见 §15/§16）。
 
 ---
 
@@ -14,7 +14,7 @@
 |---|------|------------------------|
 | G1 | **几何级像素一致**：RHI 后端与 CPU 参考设备输出一致 | 对**仅含不透明实心填充**（`alpha == 255`）的控件树，参考设备与 GPU 后端**逐像素相同**。含文本 / `alpha < 255` / 抗锯齿的树**不在 G1 范围**（见 §1.3） |
 | G2 | **设备抽象**：API 无关的 `CtRenderDevice` | NullDevice 覆盖全部翻译逻辑；D3D11 与 GL 共用同一份 `CtRhiPaintBackend` |
-| G3 | **合批**：减少 draw call | `draws == 同管线连续段数`；**纯实心填充帧 `draws == 1`**（1000 矩形用例）；不承诺"任意帧 O(1)"（solid/glyph 交替最坏 = 段数） |
+| G3 | **合批**：减少 draw call | `draws == 同 (管线, 纹理) 连续段数`；**纯实心填充帧 `draws == 1`**（1000 矩形用例）；不承诺"任意帧 O(1)"（solid/glyph 交替最坏 = 段数） |
 | G4 | **契约不变**：`CtPaintBackend` / `CtPainter` / 控件层零改动 | `src/ui/` 的 5 个虚方法签名不改；既有 `tests/ui` 用例（**133** 个 `TEST_CASE`，非平台层）零修改仍全绿 |
 | G5 | **热路径零堆分配** | 一帧 N 条命令 → 顶点/上传路径 `malloc` 计数为 0（首次出现新字形除外，§7.3） |
 | G6 | **失败可降级** | 设备创建失败返回 `CtRhiError`，应用可回退 PixelBuffer；**NullDevice 永远可用** |
@@ -282,9 +282,7 @@ class CtGlyphRasterizer {
 public:
     virtual ~CtGlyphRasterizer() = default;
     /// Rasterize (font, codepoint) into R8 coverage; false = unsupported
-    /// (the caller skips the glyph and counts it). NOT noexcept: a platform
-    /// rasterizer may fail internally, and the atlas converts failure into
-    /// a skip — no exception crosses the RHI boundary.
+    /// (the caller skips the glyph and counts it).
     virtual bool rasterize(const CtFontKey& font, char16_t codepoint,
                            CtGlyphBitmap& out) = 0;
     /// Real text metrics; also satisfies CtPaintBackend::fontMetrics.
@@ -292,6 +290,13 @@ public:
                          CtRhiTextMetrics& out) = 0;
 };
 ```
+
+**异常边界（rev.2 自查补充）**：`rasterize()` / `metrics()` **不声明 `noexcept`**（平台实现可能内部失败），但它们的调用点全部位于 `noexcept` 函数内（`flush` 是基类 `noexcept`，`fontMetrics` 也是）。因此：
+
+> `CtRhiPaintBackend` 必须在这两个调用点各自 `try { ... } catch (...) { ... }`，把异常转成"跳过该字形 + `stats().glyphsSkipped++` + trace"或"返回 false"。**异常绝不允许逃出 `flush` / `fontMetrics`**（否则 `noexcept` 直接 `std::terminate`）。
+
+这一条是 §10 RHI-D9（异常不跨边界）在**调用点**的落地方式，编码时必须在 RHI1b 的首个提交中体现，并有对应测试（注入一个会抛的 stub rasterizer → 进程不终止 + 计数增加）。
+
 
 ### 4.6 设备接口（完整）
 
@@ -341,8 +346,10 @@ public:
     /// THE single present point (called from CtPaintBackend::present).
     virtual CtRhiError present() noexcept = 0;
 
-    /// Off-screen backends: copy the color target.
-    virtual bool readRenderTarget(CtRhiReadback& out) noexcept = 0;
+    /// Off-screen backends: copy the color target. Returns CtRhiError so
+    /// kReadbackUnsupported is a REACHABLE value (rev.2 复审 WARN: a bool
+    /// return made that enum a dead branch).
+    virtual CtRhiError readRenderTarget(CtRhiReadback& out) noexcept = 0;
 };
 ```
 
@@ -351,11 +358,27 @@ public:
 ```cpp
 class CtRhiPaintBackend final : public crisp::ui::CtPaintBackend {
 public:
+    /// TWO-PHASE construction: a ctor cannot report CtRhiError, so it must
+    /// not perform resource creation that can fail.
+    ///   1. construct (stores refs + sizes, allocates the CPU scratch);
+    ///   2. `init()` -> creates m_colorTarget, the vertex buffer, both
+    ///      pipelines and the atlas textures.
+    /// A backend whose init() failed is INERT: size() == {0,0} (the painter
+    /// then refuses the session) and flush/present return false.
     /// `device` / `rasterizer` are NOT owned (caller keeps them alive for
-    /// this backend's whole lifetime — documented, P5).
+    /// this backend's whole lifetime - documented, P5).
     CtRhiPaintBackend(CtRenderDevice& device, CtGlyphRasterizer& rasterizer,
-                      const CtRhiSize& surfaceSize);
+                      const CtRhiSize& surfaceSize) noexcept;
     ~CtRhiPaintBackend() override;
+
+    /// Create the GPU resources (once, on the device's thread). On failure
+    /// the backend stays inert and the caller degrades to PixelBuffer (G6).
+    CtRhiError init() noexcept;
+    bool isReady() const noexcept { return m_ready; }
+
+    /// OWNER-driven surface resize (section 5.4): rebuilds m_colorTarget and
+    /// the device target. On failure the backend becomes inert.
+    CtRhiError resizeSurface(int width, int height) noexcept;
 
     // --- CtPaintBackend: signatures unchanged (G4) ---
     crisp::ui::CtSize size() const noexcept override;
@@ -386,9 +409,23 @@ private:
     void flushBatch() noexcept;
     void startBatch(bool textured, const CtRhiRect& scissor) noexcept;
 
-    CtRenderDevice& m_device;       ///< NOT owned
+    CtRenderDevice& m_device;        ///< NOT owned
     CtGlyphRasterizer& m_rasterizer; ///< NOT owned
     CtGlyphAtlas m_atlas;            ///< value member
+    /// The AUTHORITATIVE image (section 5.0): persists across frames, so a
+    /// damage-only repaint keeps the untouched pixels.
+    std::unique_ptr<CtRhiTexture> m_colorTarget;
+    std::unique_ptr<CtRhiBuffer> m_vertexBuffer;
+    std::unique_ptr<CtRhiPipeline> m_solidPipeline;
+    std::unique_ptr<CtRhiPipeline> m_glyphPipeline;
+    /// Pre-allocated CPU scratch (kMaxVertices) - the zero-alloc path.
+    std::unique_ptr<CtRhiVertex[]> m_vertexScratch;
+    std::uint32_t m_vertexCount = 0;
+    /// Batches recorded this frame (fixed capacity, no heap growth).
+    static constexpr std::size_t kMaxBatchesPerFrame = 64;
+    CtRhiDrawCmd m_batches[kMaxBatchesPerFrame]{};
+    std::size_t m_batchCount = 0;
+    bool m_ready = false;
     const crisp::ui::CtPaintCmd* m_pendingCmds = nullptr;
     std::size_t m_pendingCount = 0;
     Stats m_stats;
@@ -397,7 +434,172 @@ private:
 
 ---
 
+## 4A. atlas / NullDevice / Ref 设备的完整声明（rev.2 复审 M4 闭合）
+
+### 4A.1 `CtGlyphAtlas`
+
+```cpp
+/// Multi-page glyph cache. Pages are R8 textures of kAtlasPageSize^2 with a
+/// 1 px gutter around every cell (section 9A). NOT thread-safe; owned by
+/// CtRhiPaintBackend and used only on the UI thread.
+class CtGlyphAtlas {
+public:
+    static constexpr int kAtlasPageSize = 512;
+    static constexpr int kMaxPages = 2;
+    static constexpr int kCellGutterPx = 1;
+
+    /// One cached glyph: its page, texture coords, size and bearing.
+    struct Cell {
+        std::uint8_t page = 0;
+        float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
+        int width = 0, height = 0;
+        int bearingX = 0, bearingY = 0;
+        int advance = 0;
+    };
+
+    /// Look up only (pure read, zero allocation).
+    bool lookup(const CtFontKey& font, char16_t cp, Cell& out) const noexcept;
+
+    /// Insert: rasterize through the injected rasterizer and allocate a
+    /// cell. Returns false when the glyph is unsupported or all pages are
+    /// full (the caller skips the glyph and counts it).
+    /// NOT on the per-frame hot path: one call per new (font, cp).
+    /// Any exception from the rasterizer is caught HERE and reported as
+    /// false (section 4.5 exception boundary).
+    bool ensure(const CtFontKey& font, char16_t cp, Cell& out) noexcept;
+
+    /// The pages touched (allocated) since the last clearPatches() call -
+    /// drives the per-frame texture uploads.
+    struct Patch {
+        std::uint8_t page = 0;
+        int x = 0, y = 0, width = 0, height = 0;
+    };
+    static constexpr int kMaxPatchesPerFrame = 8;
+    const Patch* patches() const noexcept;
+    int patchCount() const noexcept;
+    void clearPatches() noexcept;
+
+    /// Page textures for the pipeline bindings (nullptr until allocated).
+    CtRhiTexture* pageTexture(std::uint8_t page) const noexcept;
+
+    /// Allocate the page textures through the device (init() phase).
+    CtRhiError initPages(CtRenderDevice& device) noexcept;
+    /// Upload the pending patches (called from the frame's upload batch).
+    void recordUploads(CtRhiResourceUpdateBatch& uploads) noexcept;
+
+private:
+    struct Slot; ///< implementation detail (hash -> cell, page allocator)
+};
+```
+
+**跨页 patch**：`Patch` 是**多矩形列表**（`kMaxPatchesPerFrame`），不是单矩形 —— 一帧内新字形可能落在不同页（rev.2 复审 SUGGEST）。
+
+### 4A.2 `CtRenderDeviceNull`
+
+```cpp
+/// Headless device: records the submitted vertex stream and draw commands so
+/// geometry can be asserted WITHOUT a GPU (rev.2 复审 M2: counting alone
+/// would let coordinate/colour bugs slip to RHI2).
+class CtRenderDeviceNull final : public CtRenderDevice {
+public:
+    explicit CtRenderDeviceNull(const CtRhiSize& surfaceSize) noexcept;
+
+    // --- CtRenderDevice ---
+    CtRhiApi api() const noexcept override { return CtRhiApi::kNull; }
+    bool supports(CtRhiFeature f) const noexcept override;
+    CtRhiError attachSurface(const CtRhiSurfaceHandle& h) noexcept override;
+    void detachSurface() noexcept override;
+    CtRhiError resizeTarget(int w, int h) noexcept override;
+    std::unique_ptr<CtRhiTexture> createTexture(
+        const CtRhiTextureDesc& d, CtRhiError& err) noexcept override;
+    std::unique_ptr<CtRhiBuffer> createBuffer(
+        const CtRhiBufferDesc& d, CtRhiError& err) noexcept override;
+    std::unique_ptr<CtRhiPipeline> createPipeline(
+        const CtRhiPipelineDesc& d, CtRhiError& err) noexcept override;
+    CtRhiError beginFrame(CtRhiResourceUpdateBatch& uploads) noexcept override;
+    void draw(const CtRhiDrawCmd* cmds, std::size_t count) noexcept override;
+    CtRhiError endFrame() noexcept override;
+    CtRhiError present() noexcept override;
+    CtRhiError readRenderTarget(CtRhiReadback& out) noexcept override;
+
+    // --- capture (test surface) ---
+    /// The vertices uploaded this frame (in submission order).
+    const CtRhiVertex* capturedVertices(std::uint32_t& count) const noexcept;
+    /// The draw commands of the last frame.
+    const CtRhiDrawCmd* capturedDraws(std::size_t& count) const noexcept;
+    /// CRC32 of the whole captured vertex stream (golden assertions).
+    std::uint32_t capturedVertexCrc() const noexcept;
+    /// Frame bookkeeping: how many begin/draw/end/present calls were made
+    /// (drives the frame-contract and J2 tests).
+    std::uint32_t beginFrameCount() const noexcept;
+    std::uint32_t presentCount() const noexcept;
+
+    // --- failure injection (section 7A) ---
+    void failNextBeginFrame() noexcept;
+    void failNextPresent() noexcept;
+    void failNextCreateTexture() noexcept;
+};
+```
+
+### 4A.3 `CtRenderDeviceRef`（CPU 参考设备）
+
+```cpp
+/// Reference device: software-rasterizes the SAME vertex stream the GPU
+/// backend receives. This is what makes RHI1a's pixels verifiable without a
+/// GPU (rev.2 复审 M9) and what RHI2 compares against.
+class CtRenderDeviceRef final : public CtRenderDevice {
+public:
+    /// `target` is RGBA8 only (kRgba8Unorm); other formats -> kUnsupportedFormat.
+    explicit CtRenderDeviceRef(const CtRhiSize& surfaceSize) noexcept;
+
+    // ... CtRenderDevice implementation (same interface) ...
+
+    /// The authoritative image after the last frame (RGBA8, target size).
+    /// Same shape as CtRhiReadback; the storage is owned by this device.
+    CtRhiError readRenderTarget(CtRhiReadback& out) noexcept override;
+
+    /// Clamp-to-edge sampling, NEAREST filtering: identical rules to the GPU
+    /// path so the comparison isolates translation bugs (section 5.4).
+};
+```
+
+---
+
+---
+
 ## 5. 帧契约（修正 rev.1 的 present 矛盾 C1 / M-C1）
+
+### 5.0 定案：持久颜色目标是权威存储（修正 rev.2 的脏区 × 交换链缺陷）
+
+**问题**：现代交换链（D3D11 flip model / `DXGI_SWAP_EFFECT_FLIP_*`）的 backbuffer
+**内容不跨帧保留**。若只按 damage 栅格化再 `Present()` 整个交换链，未重绘区域就是
+未初始化内存（闪屏 / 垃圾）。同时 G1 的"逐像素一致"也需要一个**持有完整帧**的权威
+表面才能比对。
+
+**定案（镜像 UI2 的 `CtBackingStore` 模型）**：
+
+> `CtRhiPaintBackend` 拥有一个**持久的离屏颜色目标** `m_colorTarget`
+> （surface 尺寸、`kRgba8Unorm`、`renderTarget = true`）。它才是权威存储，跨帧累积。
+
+| 阶段 | 绘制到 | 说明 |
+|------|--------|------|
+| `flush(damage)` | **`m_colorTarget`**，scissor = damage | 只重绘脏区（保留 damage 优化的真实价值） |
+| `present(rect)` | 把 `m_colorTarget` 的 **damage 区域**复制到 backbuffer -> `Present()` | 只传脏区，避免整帧搬运 |
+
+这与 UI2 `CtBackingStore` 的"一个完整缓冲 + 脏区合批 + 部分 flush"**同构**，因此：
+
+- **G1 逐像素对比成立**：读回 `m_colorTarget` 得到完整帧，与 Ref / PixelBuffer 的
+  完整缓冲比对（不是比 backbuffer）；
+- **`damage` 优化真实存在**：未重绘部分由持久目标保留，不需要全帧重绘；
+- **`present(rect)` 的 `rect` 有明确语义**：需要从持久目标复制到 backbuffer 的区域；
+- **J2 成立**：复制或 `Present()` 任一失败 -> 返回 false -> `CtBackingStore` 不写
+  `kPainted`。
+
+**代价（明确登记）**：多一份 surface 尺寸的 RGBA 纹理（1920x1080 约 8.3 MB）。
+这是 flip 模型的必然成本，且 UI2 的 PixelBuffer 后端本来就有等价的一份完整缓冲。
+
+**"全帧重绘"备选方案被否决**：会让 `markDamage` / 脏区合批在 GPU 路径上退化为
+纯空转，与项目 P4（只绘脏区）的核心卖点冲突。
 
 ### 5.1 定案：`present()` 是唯一的 Present 点（RHI-D14）
 
@@ -446,12 +648,12 @@ flush(damage):
 |---|---|
 | "clip 作为 scissor 分组边界" | **scissor = `flush(damage)` 的单一矩形，整帧常量**（UI2 D2 单矩形脏区） |
 | "scissor 交替 → draw 次数 = 段数" | 不适用（无 per-command scissor） |
-| 切批键 = scissor | **切批键 = 管线状态（solid ↔ textured）** |
+| 切批键 = scissor | **切批键 = (管线, 纹理) 对**：solid 用 `m_solidPipeline` + 无纹理；glyph 用 `m_glyphPipeline` + **具体 atlas 页纹理**。两页 atlas 时同页连续段才能合并（rev.2 复审 MUST-6） |
 
 **合批不变量（RHI1a 测试断言）**：
-1. 同管线连续段合成 **1 次** draw；
+1. **同 (管线, 纹理) 连续段**合成 **1 次** draw；
 2. 顶点数 = 6 × quad 数（矩形 1 quad；字形 1 quad/码点）；
-3. solid ↔ textured 交替处必须切批；
+3. solid ↔ textured 交替、**以及 atlas 页切换**处必须切批；
 4. 顺序 = 记录顺序（不重排，UI 依赖 z 序）；
 5. 顶点容量耗尽必须**中途切批**：不丢顶点、不分配。
 
@@ -465,6 +667,29 @@ flush(damage):
 | Y 方向 | 统一 **Y 向下**（与 UI2 一致）；D3D11 视口直接匹配，OpenGL 在投影里翻转 |
 | 视口 | `(0,0,surfaceW,surfaceH)`；scissor = damage rect |
 | DPI | 首版 1:1；`resizeTarget` 由 owner 按 `surfaceSize()` 调用 |
+
+### 5.5 resize 触发者与 attach 时序（rev.2 复审 MUST-5）
+
+**问题**：`CtBackingStore` 不感知 RHI（§13#6），`CtPaintBackend` 接口不新增虚方法（G4），那谁在窗口尺寸变化时通知 RHI？
+
+**定案：由应用的窗口驱动层（而非 `CtBackingStore`）负责**，符合"显式优于隐式"：
+
+```
+窗口尺寸变化（Win32 WM_SIZE / Qt resizeEvent）
+  -> owner（应用的窗口装配代码，UI3 的 CtPlatformWindow 使用者）
+       1. window->surfaceSize()                 // UI3 提供
+       2. rhiBackend->resizeSurface(w, h)       // RHI 公开方法（§4.7）
+       3. device.attachSurface(hwnd)            // 首次，或 recreate 后
+       4. store.onSurfaceResized(CtSize{w,h})   // 既有 CtBackingStore（若已有此能力）
+```
+
+**契约**：
+- `resizeSurface` **必须**在 `present` 之外调用（不得在 `flush`/`present` 内隐式触发），且必须在同一 UI 线程；
+- 失败 → `kDegraded` trace + `isReady() == false` → owner 降级 PixelBuffer；
+- 首帧前必须完成 `attachSurface + resizeSurface + init()` 三步（否则 `size()` 返回 `{0,0}`，painter 拒绝会话 —— 与 UI2 的零尺寸拒绝语义一致）；
+- **RHI 不订阅窗口事件**（不引入平台事件耦合），resize 是显式调用。
+
+**为什么不在 `CtBackingStore` 里做**：会让 store 感知 RHI 类型，破坏 §13#6 的分层；且 store 的 `CtPaintBackend&` 是基类引用，加 resize 虚方法等于改 `CtPaintBackend` 契约（违反 G4）。
 
 ---
 
@@ -553,6 +778,68 @@ void failNextCreateTexture() noexcept;
 
 ---
 
+## 7B. Trace 契约（rev.2 复审 M8：计数器不等于 trace）
+
+`Stats` 是**本帧快照**；`CtTrace` 是**跨帧时间线**。两者都要，职责不同：
+
+| 通道 | 用途 | 生命周期 |
+|------|------|----------|
+| `CtRhiPaintBackend::Stats` | 单帧计数，测试直接断言 | 每帧清零（`frameSeq` 递增） |
+| `CtRhiTrace` | 跨帧事件环，诊断/回归定位 | RAII，容量 `kRhiTraceCapacity = 256` |
+
+**依赖**：复用 `crisp::event::CtTrace` 的无锁环设计（`src/event/ct_trace.h`），但**不复用其记录类型**（那是事件相位）。`crisp_rhi` 因此需要链接 `crisp::event`（已通过 `crisp::ui` PUBLIC 传递）。
+
+```cpp
+namespace crisp::rhi {
+
+/// RHI phases, one per observable transition (mirrors the event system's
+/// phase-enum discipline: a closed enum, no int magic).
+enum class CtRhiPhase : std::uint8_t {
+    kFrameBegin = 0,
+    kFrameEnd,
+    kBatchFlush,        ///< why: pipeline/texture switch or capacity
+    kAtlasMiss,         ///< a glyph was rasterized this frame
+    kAtlasFull,         ///< all pages full -> glyph skipped
+    kGlyphSkipped,      ///< rasterizer returned false (unsupported)
+    kRasterizerThrew,   ///< the exception boundary caught something
+    kPresent,           ///< present succeeded
+    kPresentFailed,
+    kDegraded,          ///< init/resize failed -> backend inert
+    kSurfaceResized,
+    kResourceCreated,
+};
+
+struct CtRhiTraceRecord {
+    CtRhiPhase phase = CtRhiPhase::kFrameBegin;
+    std::uint64_t frameSeq = 0;
+    std::uint32_t aux0 = 0; ///< phase-specific (batch index / glyph count)
+    std::uint32_t aux1 = 0; ///< phase-specific (error code / page index)
+};
+
+/// Bounded lock-free ring (same discipline as CtTrace): records are
+/// dropped-oldest on overflow, never allocated per record.
+class CtRhiTrace {
+public:
+    static constexpr std::size_t kCapacity = 256;
+    void record(CtRhiPhase phase, std::uint64_t frameSeq,
+                std::uint32_t aux0 = 0, std::uint32_t aux1 = 0) noexcept;
+    std::size_t copyOut(CtRhiTraceRecord* out, std::size_t capacity) const noexcept;
+    std::size_t size() const noexcept;
+    void clear() noexcept;
+};
+
+} // namespace crisp::rhi
+```
+
+**验收用例（RHI1a/1b）**：
+- solid/glyph 交替一帧 → trace 中 `kBatchFlush` 记录数 == `Stats::batches`；
+- 注入抛异常的 rasterizer → 有 `kRasterizerThrew` + `kGlyphSkipped`，进程不终止；
+- 注入 `failNextPresent` → 有 `kPresentFailed`，且 `Stats::lastError == kSwapChainFailure`；
+- atlas 满 → 有 `kAtlasFull`，`Stats::glyphsSkipped` 同步增加；
+- `init()` 失败 → 有 `kDegraded`，之后 `size() == {0,0}`。
+
+---
+
 ## 8. 测试计划
 
 | 层 | 测试 | 判据 |
@@ -567,11 +854,25 @@ void failNextCreateTexture() noexcept;
 | **Null** | **失败注入** | `failNextPresent` → `present()` false、`lastError == kSwapChainFailure`、J2 成立 |
 | **atlas（stub）** | 缓存 | 同一字形两次 → 第二次 `rasterize` 调用 0 次 |
 | **atlas（stub）** | 页满 | 小容量 → 第 3 页字形 `glyphsSkipped++`，无崩溃 |
+| **atlas（stub）** | **抛出型 stub** | 注入 `rasterize()` 抛异常的 stub → 进程不终止、`glyphsSkipped++`、`flush` 正常返回（§4.5 异常边界） |
 | **atlas** | 预乘/采样 | stub 覆盖率 0..255 → 顶点色 `textColor × coverage` 预乘；混合 `ONE / ONE_MINUS_SRC_ALPHA` |
 | **Ref 设备** | 参考光栅 | 顶点流软件光栅化 → 与 PixelBuffer 对**实心矩形**树逐像素一致 |
 | **D3D11 离屏** | 像素一致 | 仅不透明实心填充的控件树 → 与 Ref 逐像素相同（RHI2） |
 | **D3D11 窗口** | 冒烟 + resize | present 成功；`resizeTarget` 后重绘正确 |
 | **OpenGL 离屏** | 像素一致 | 同 D3D11（RHI4） |
+| **Null** | present 失败后重试幂等 | failNextPresent -> damage 保留 -> 下次 flush+present 成功；
+|  |  | 持久目标内容不变（§5.1 幂等契约） |
+| **Null** | 脏区重绘保留未触及像素 | 先画满帧，再只 flush 一个小 damage -> 读回的目标里
+|  |  | damage 外像素与上一帧相同（§5.0） |
+| **Null** | 文本帧容量可达性 | 8192 条 drawText（真实命令上限）-> 不溢出、途中自动切批、分配为 0
+|  |  | （补 §7.2 的 C8 可达性缺口） |
+| **Null** | batch 上限 | 强制超过 kMaxBatchesPerFrame 的交替 -> 安全降级、不越界 |
+| **Null** | init 失败 -> inert | 注入 createTexture 失败 -> isReady() 为 false、size() 为 {0,0}、
+|  |  | flush/present 返回 false、有 kDegraded trace |
+| **Null** | resizeSurface | 调用后目标尺寸变化；失败 -> inert + 不产生 kSurfaceResized |
+| **Null** | trace 通道 | solid/glyph 交替 -> kBatchFlush 记录数 == Stats::batches |
+| **atlas** | 跨页 patch | 一帧新字形落在两页 -> patchCount()==2、两个 Patch 都上传 |
+| **Ref** | readRenderTarget 错误通道 | Ref 只支持 RGBA8 -> 请求 R8 得 kUnsupportedFormat |
 | **CI 无 GPU** | SKIP | 见 §8.1 |
 
 ### 8.1 无 GPU 环境的 SKIP 机制（rev.1 只有文字 M10）
@@ -608,12 +909,16 @@ add_library(crisp_rhi STATIC
     ct_rhi_paint_backend.cpp
     ct_render_device_ref.cpp
     null/ct_render_device_null.cpp)
-target_link_libraries(crisp_rhi PUBLIC crisp::ui)
+target_link_libraries(crisp_rhi PUBLIC crisp::ui) # also brings crisp::event
+                                                  # (CtRhiTrace reuses its
+                                                  #  lock-free ring design)
 target_compile_definitions(crisp_rhi PRIVATE CRISP_RHI_NO_PLATFORM)
 
 if(WIN32)
     target_sources(crisp_rhi PRIVATE d3d11/ct_render_device_d3d11.cpp)
-    target_link_libraries(crisp_rhi PRIVATE d3d11 dxgi)
+    # d3dcompiler supplies D3DCompile (section 9A compiles the two
+    # built-in shaders at init; failure -> kDeviceCreationFailed).
+    target_link_libraries(crisp_rhi PRIVATE d3d11 dxgi d3dcompiler)
 endif()
 ```
 
@@ -651,6 +956,12 @@ endif()
 | RHI-D14 | present 归属 | **`present()` 唯一 Present 点**；`endFrame` 不碰交换链 | J2 依赖返回值（C1） |
 | RHI-D15 | 上传时序 | **翻译 → uploads → beginFrame → draw → endFrame** | 新字形须当帧生效 |
 | RHI-D16 | 交换链归属 | **RHI 平台设备后端**，`resizeTarget` 重建 | 修正非目标表述（C5） |
+| RHI-D18 | 权威图像存储 | **持久离屏 m_colorTarget**（surface 尺寸）：damage 只重绘它，
+|  |  | present 时把 damage 区域 blit 到 backbuffer | 交换链不跨帧保留内容；也是 G1 的比对载体（§5.0） |
+| RHI-D19 | 切批键完整定义 | **(管线, 纹理)** 对；两页 atlas 按页切批 | §5.3 |
+| RHI-D20 | 后端构造失败通道 | **两阶段**：ctor 无失败 + init() 返回 CtRhiError；失败后 inert | ctor 无法返回错误码（§4.7） |
+| RHI-D21 | resize 触发者 | **应用窗口驱动层显式调用** resizeSurface + attachSurface；RHI 不订阅窗口事件 | G4 + §13#6（§5.5） |
+| RHI-D22 | trace 粒度 | Stats（单帧计数）+ CtRhiTrace（跨帧 12 相位环）并存 | 计数器不等于 trace（§7B） |
 | RHI-D17 | 光栅化职责 | **`CtGlyphRasterizer` 纯接口**，平台实现 | atlas 核心层零平台依赖（C4） |
 
 ---
@@ -736,6 +1047,28 @@ endif()
 | M12 | 无统一失败通道 | 统一 `CtRhiError` | §4.1, RHI-D9 |
 | M13 | 缺着色器来源与 GL 函数表策略 | §9A | §9A |
 | M14 | G3 "O(1) draw" 过强 | 改为"同管线段数"，纯实心帧 1 | §1.1 |
+
+---
+
+## 16. 修订记录（rev.2 -> rev.3）
+
+rev.2 复审结论：18 项中 15 项已解决，3 项部分解决，另发现 1 个**新的架构级缺口**。
+
+| # | rev.2 缺陷 | rev.3 修订 | 位置 |
+|---|-----------|-----------|------|
+| N1 | **脏区 present x 交换链不保留内容**：只按 damage 栅格化再 Present 全链 -> 未重绘区为垃圾；G1 也没有载体 | **新增 §5.0**：持久 m_colorTarget 为权威存储；flush 只重绘 damage 到它，present 把 damage 区域 blit 到 backbuffer。RHI-D18 | §5.0 |
+| N2 | trace 只有散文，无类型/阶段/依赖 | **新增 §7B**：CtRhiPhase（12 项闭合枚举）+ CtRhiTraceRecord + CtRhiTrace（256 环）+ 5 条验收用例 | §7B |
+| N3 | CtGlyphAtlas / NullDevice / Ref 无声明 | **新增 §4A**：三者完整声明 | §4A |
+| N4 | 后端 ctor 无错误通道（与 G6 冲突） | **两阶段构造**：init() 返回 CtRhiError，失败 -> inert。RHI-D20 | §4.7 |
+| N5 | resize 触发者未定 | **新增 §5.5**：应用窗口驱动层显式调用；不改基类接口。RHI-D21 | §5.5 |
+| N6 | 切批键只有管线，两页 atlas 下不完整 | 改为 **(管线, 纹理)**；G3/不变量同步。RHI-D19 | §1.1, §5.3 |
+| W1 | readRenderTarget 返回 bool，kReadbackUnsupported 成死值 | 改为返回 CtRhiError | §4.6 |
+| W2 | CMake 未链 d3dcompiler（§9A 要用 D3DCompile） | 补 d3dcompiler | §9 |
+| W3 | 成员表缺 m_vertexScratch / m_batches / m_vertexCount | 补齐 + kMaxBatchesPerFrame 定容 | §4.7 |
+| W4 | Stats 每帧清零语义未写 | §7B 明确：Stats 每帧清零、frameSeq 递增 | §7B |
+| W5 | 文本帧可达性无测试 | §8 新增 8192 条 drawText 用例 | §8 |
+| S1 | 跨页 patch 需多矩形 | Patch 列表（kMaxPatchesPerFrame = 8） | §4A.1 |
+| S2 | Ref 输出契约未声明 | 仅 RGBA8 + NEAREST + clamp-to-edge | §4A.3 |
 
 ---
 
