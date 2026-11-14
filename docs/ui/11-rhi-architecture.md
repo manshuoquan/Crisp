@@ -2,7 +2,7 @@
 
 > 权威依据：`docs/ui/03-rewrite-proposal.md` §2.3（平台层例外条款）、`docs/ui/05-ui2-architecture.md` §4.2（`CtPaintBackend` 契约）/ §10（D1 记录式批、D2 脏区、D3 clip 记录期消解）、`docs/ui/06-ui3-architecture.md` §4.1（`CtPlatformWindow` 边界）、`AGENTS.md` 六项设计原则。
 > 前置：UI1-UI6 + O4 全部 DEPLOYED_OK。
-> 版本：**rev.4**（rev.1/2/3 均经架构审查打回；修订逐条记录见 §15/§16/§17）。
+> 版本：**rev.5**（rev.1-4 均经架构审查打回；修订逐条记录见 §15-§18）。
 
 ---
 
@@ -232,20 +232,12 @@ struct CtRhiDrawCmd {
     CtRhiRect scissor;                     ///< = flush(damage), see §5.3
 };
 
-/// Per-frame upload batch (QRhi model), pre-allocated in the backend ctor;
-/// add*() never allocates past its fixed capacity.
-class CtRhiResourceUpdateBatch {
-public:
-    /// Upload into a dynamic buffer's SUB-RANGE (only the used vertex range
-    /// is re-uploaded, not the whole capacity).
-    void updateBuffer(CtRhiBuffer& buf, std::size_t offset, const void* data,
-                      std::size_t bytes) noexcept;
-    /// Upload a texture sub-rect => REQUIRED for incremental atlas patches
-    /// (rev.1 lacked this: M5).
-    void updateTexture(CtRhiTexture& tex, const CtRhiRect& region,
-                       const void* pixels, std::size_t bytesPerRow) noexcept;
-    bool overflowed() const noexcept;
-};
+// NOTE (rev.5): there is NO CtRhiResourceUpdateBatch type. An earlier
+// revision carried one "per-frame batch" object while the device also
+// exposed uploadVertices()/uploadTexture() directly - two competing upload
+// channels, with the batch one contradicting the zero-allocation ctor.
+// The device methods below are the SINGLE channel: the backend translates
+// and uploads segment by segment (section 5.2).
 
 struct CtRhiReadback {
     const std::uint8_t* pixels = nullptr; ///< owned by the device
@@ -398,9 +390,15 @@ public:
                       const CtRhiSize& surfaceSize) noexcept;
     ~CtRhiPaintBackend() override;
 
-    /// Allocate the CPU scratch, create m_colorTarget / the vertex buffer /
-    /// both pipelines, and init the atlas pages. Call once, on the device's
-    /// thread. On failure the backend stays inert (G6).
+    /// Allocate the CPU scratch (1.25 MB), create m_colorTarget / the vertex
+    /// buffer / both pipelines, and init the atlas pages. Call once, on the
+    /// device's thread. On failure the backend stays inert (G6).
+    ///
+    /// ALLOCATION FAILURE IS MAPPED, NOT FATAL: the body wraps every
+    /// allocation in `new (std::nothrow)` (or try/catch around
+    /// std::bad_alloc) and returns kOutOfDeviceMemory. `noexcept` here means
+    /// "never propagates", NOT "may terminate on OOM" (rev.4 moved the
+    /// allocation into init() but still let bad_alloc escape).
     CtRhiError init() noexcept;
     bool isReady() const noexcept { return m_ready; }
 
@@ -444,9 +442,9 @@ private:
     bool appendQuad(const CtRhiVertex quad[4]) noexcept;
     void flushBatch() noexcept;
     /// Batch key = (pipeline, texture) pair (RHI-D19). `pageTexture` is
-    /// null for the solid path.
+    /// null for the solid path; the atlas page is implied by the texture
+    /// (a page index would be redundant - rev.4 carried both).
     void startBatch(CtRhiPipeline& pipeline, CtRhiTexture* pageTexture,
-                    std::uint8_t pageIndex,
                     const CtRhiRect& scissor) noexcept;
 
     CtRenderDevice& m_device;        ///< NOT owned
@@ -461,11 +459,15 @@ private:
     /// Pre-allocated CPU scratch (kMaxVertices) - the zero-alloc path.
     std::unique_ptr<CtRhiVertex[]> m_vertexScratch;
     std::uint32_t m_vertexCount = 0;
-    /// Batches recorded this frame (fixed capacity, no heap growth).
-    static constexpr std::size_t kMaxBatchesPerFrame = 64;
-    CtRhiDrawCmd m_batches[kMaxBatchesPerFrame]{};
-    std::size_t m_batchCount = 0;
+    /// THE single in-flight batch. flushBatch() submits it immediately, so
+    /// there is never more than one outstanding batch - an array plus a
+    /// count would contradict the "flush on every key change" model
+    /// (rev.4 carried both).
+    CtRhiDrawCmd m_batch{};
     bool m_ready = false;
+    /// The size to use at init(): set by a resizeSurface() that arrives
+    /// BEFORE init() (section 5.5). Zero means "use the ctor size".
+    CtRhiSize m_pendingSize{};
     /// Cross-frame phase ring (section 7B): 256 records, no per-record
     /// allocation.
     CtRhiTrace m_trace;
@@ -513,9 +515,15 @@ public:
 
     /// The pages touched (allocated) since the last clearPatches() call -
     /// drives the per-frame texture uploads.
+    /// One pending upload: WHERE plus the staged COVERAGE PIXELS. The
+    /// atlas keeps a staging copy because uploadPatches() runs in the
+    /// NEXT frame (section 5.2 deferral), so the source must outlive the
+    /// insertion call.
     struct Patch {
         std::uint8_t page = 0;
         int x = 0, y = 0, width = 0, height = 0;
+        const std::uint8_t* pixels = nullptr; ///< staged R8 coverage
+        std::size_t bytesPerRow = 0;
     };
     static constexpr int kMaxPatchesPerFrame = 8;
     const Patch* patches() const noexcept;
@@ -528,7 +536,10 @@ public:
     /// Allocate the page textures through the device (init() phase).
     CtRhiError initPages(CtRenderDevice& device) noexcept;
     /// Upload the pending patches (called from the frame's upload batch).
-    void recordUploads(CtRhiResourceUpdateBatch& uploads) noexcept;
+    /// Upload the pending patches through the device (the SINGLE upload
+    /// channel - there is no batch object, section 4.4). Returns kOk when
+    /// there was nothing to upload.
+    CtRhiError uploadPatches(CtRenderDevice& device) noexcept;
 
 private:
     struct Slot; ///< implementation detail (hash -> cell, page allocator)
@@ -559,9 +570,16 @@ public:
         const CtRhiBufferDesc& d, CtRhiError& err) noexcept override;
     std::unique_ptr<CtRhiPipeline> createPipeline(
         const CtRhiPipelineDesc& d, CtRhiError& err) noexcept override;
-    CtRhiError beginFrame(CtRhiResourceUpdateBatch& uploads) noexcept override;
+    CtRhiError beginFrame(CtRhiTexture* colorTarget) noexcept override;
+    CtRhiError uploadVertices(const CtRhiVertex* verts,
+                              std::uint32_t count) noexcept override;
+    CtRhiError uploadTexture(CtRhiTexture& tex, const CtRhiRect& region,
+                             const void* pixels,
+                             std::size_t bytesPerRow) noexcept override;
     void draw(const CtRhiDrawCmd* cmds, std::size_t count) noexcept override;
     CtRhiError endFrame() noexcept override;
+    CtRhiError blitColorTargetToBackbuffer(
+        const CtRhiRect& dirtyHint) noexcept override;
     CtRhiError present() noexcept override;
     CtRhiError readRenderTarget(CtRhiReadback& out) noexcept override;
 
@@ -595,7 +613,29 @@ public:
     /// `target` is RGBA8 only (kRgba8Unorm); other formats -> kUnsupportedFormat.
     explicit CtRenderDeviceRef(const CtRhiSize& surfaceSize) noexcept;
 
-    // ... CtRenderDevice implementation (same interface) ...
+    // --- CtRenderDevice (FULL surface API, section 4.6) ---
+    CtRhiApi api() const noexcept override { return CtRhiApi::kRef; }
+    bool supports(CtRhiFeature f) const noexcept override;
+    CtRhiError attachSurface(const CtRhiSurfaceHandle& h) noexcept override;
+    void detachSurface() noexcept override;
+    CtRhiError resizeTarget(int w, int h) noexcept override;
+    std::unique_ptr<CtRhiTexture> createTexture(
+        const CtRhiTextureDesc& d, CtRhiError& err) noexcept override;
+    std::unique_ptr<CtRhiBuffer> createBuffer(
+        const CtRhiBufferDesc& d, CtRhiError& err) noexcept override;
+    std::unique_ptr<CtRhiPipeline> createPipeline(
+        const CtRhiPipelineDesc& d, CtRhiError& err) noexcept override;
+    CtRhiError beginFrame(CtRhiTexture* colorTarget) noexcept override;
+    CtRhiError uploadVertices(const CtRhiVertex* verts,
+                              std::uint32_t count) noexcept override;
+    CtRhiError uploadTexture(CtRhiTexture& tex, const CtRhiRect& region,
+                             const void* pixels,
+                             std::size_t bytesPerRow) noexcept override;
+    void draw(const CtRhiDrawCmd* cmds, std::size_t count) noexcept override;
+    CtRhiError endFrame() noexcept override;
+    CtRhiError blitColorTargetToBackbuffer(
+        const CtRhiRect& dirtyHint) noexcept override;
+    CtRhiError present() noexcept override;
 
     /// Same shape as CtRhiReadback; storage owned by this device.
     CtRhiError readRenderTarget(CtRhiReadback& out) noexcept override;
@@ -685,61 +725,64 @@ CtBackingStore::flush()   -> backend->present(dirty)   // 依返回值写 kPaint
 
 **J2 契约因此成立**：`present()` 返回 false → `CtBackingStore` 不写 `kPainted`、不清 damage（UI2 §7.1 原语义）。`endFrame()` 只结束命令录制，**不**触碰交换链。
 
-### 5.2 翻译与上传时序（rev.4：分段上传，修正 rev.3 的单缓冲矛盾）
+### 5.2 翻译与上传时序（rev.5：单一上传通道、单批、段内基址明确）
 
-**约束**：顶点缓冲是**分段写、分段画**的 —— 容量 65536 顶点不等于"整帧必须一次装下"。
-rev.2/rev.3 的伪代码"一次 `updateBuffer` 全部顶点 + 一次 `draw`"与"容量超限中途切批"
-自相矛盾（W5）。
-
-**定案：边翻译、边上传、边绘制**（单遍，不缓存整帧顶点）：
+**三条硬约束（rev.4 违反其中两条）**：
+1. 顶点缓冲**分段写、分段画** —— 65536 顶点是**每段**上限，不是整帧上限；
+2. 上传只有**一条通道**：`device.uploadVertices` / `device.uploadTexture`
+   （rev.4 同时存在 `CtRhiResourceUpdateBatch` 与设备直传，互相矛盾）；
+3. **同时只能有一个在途批**：批键变化立即 `flushBatch()` 提交
+   （rev.4 的 `m_batches[64]` 数组 + 立即 flush 模型重叠）。
 
 ```
 flush(damage):
-  1. m_vertexCount = 0; m_batchCount = 0; m_stats 清零; m_trace.clear()
-  2. device.beginFrame(m_colorTarget)        // 渲染目标 = 持久目标
-     device.uploadTexture(atlas 各页, patch...)   // 上一帧末收集的 patch（见 3.）
-  3. for cmd in pendingCmds:                 // 单遍
-       fillRect -> 需要 (solidPipeline, 无纹理) 批：
-                     若当前批键不同 -> flushBatch() 后 startBatch(...)
-                     appendQuad(4 角，颜色预乘)
-       drawText -> 逐码点：
-                     atlas.lookup(); 未命中 -> atlas.ensure()
-                         失败 -> glyphsSkipped++ + trace(kGlyphSkipped)
-                     需要 (glyphPipeline, 该页纹理) 批：
-                         若批键不同 -> flushBatch() 后 startBatch(...)
-                     appendQuad(字形)
-       if (m_vertexCount == kMaxVertices)
-           flushBatch()                      // 上传 + draw 当前段，然后从 0 续写
-  4. flushBatch()                            // 最后一段
-  5. atlas 本帧新分配的字形 -> 记入 patch 列表，**下一帧 flush 步骤 2** 上传
-     （见下方"跨帧延迟上传"说明）
-  6. device.endFrame()
+  1. m_vertexCount = 0; m_stats 计数清零; m_trace 记录 kFrameBegin
+     device.beginFrame(m_colorTarget)          // 渲染目标 = 持久目标
+     m_atlas.uploadPatches(device)             // 上一帧登记的字形 patch
+  2. for cmd in pendingCmds:                   // 单遍
+       需要 solid 批（fillRect）:
+           if (批键 != (m_solidPipeline, nullptr)) -> flushBatch()
+           startBatch(m_solidPipeline, nullptr, damage)
+           appendQuad(...)                     // 颜色预乘
+       需要 glyph 批（drawText，逐码点）:
+           atlas.lookup(); miss -> atlas.ensure()（失败 -> glyphsSkipped++）
+           if (批键 != (m_glyphPipeline, 该页纹理)) -> flushBatch()
+           startBatch(m_glyphPipeline, 该页纹理, damage)
+           appendQuad(...)
+       if (m_vertexCount == kMaxVertices)      // 段满
+           flushBatch()                        // 上传 + 绘制该段
+  3. flushBatch()                              // 最后一段
+  4. m_trace 记录 kFrameEnd
+     device.endFrame()
+
+flushBatch():
+  device.uploadVertices(m_vertexScratch, m_vertexCount)   // DISCARD
+  m_batch.vertexBuffer  = 顶点缓冲
+  m_batch.firstVertex   = 0        // ← 段相对：每次 upload 都从 0 开始
+  m_batch.vertexCount   = m_vertexCount
+  device.draw(&m_batch, 1)         // 单批提交
+  m_vertexCount = 0; m_stats.batches++; m_stats.drawCalls++
+  m_trace 记录 kBatchFlush（原因：批键切换 / 段满）
 ```
 
-`flushBatch()`：
-```
-  device.uploadVertices(m_vertexScratch, m_vertexCount)   // DISCARD 语义
-  device.draw(m_batches, m_batchCount)
-  m_vertexCount = 0; m_batchCount = 0; m_stats.batches++
-  trace(kBatchFlush, 原因: 批键切换 / 容量)
-```
+**`firstVertex` 语义（rev.4 未定义，W5 遗留）**：段**相对**，每次
+`uploadVertices()` 都把该段的顶点写到缓冲偏移 0（DISCARD 语义允许驱动重命名），
+因此 `firstVertex` 恒为 0。不存在"跨段累计基址"，也就不需要跟踪缓冲游标。
 
-**为什么顶点上传可以一帧多次**：`uploadVertices` 用 DISCARD（驱动可重命名缓冲），且
-每次上传都紧接其 draw 已被记录 —— 无 GPU 竞争。代价是段数增加时上传次数增加，但仍是
-**零堆分配**。
+**为什么顶点上传可以一帧多次**：`uploadVertices` 用 DISCARD（驱动可重命名缓冲），
+且每次上传都紧接它的 draw 已被记录 —— 无 GPU 竞争。段数增加只是上传次数增加，
+仍然是**零堆分配**。
 
-**跨帧延迟上传（atlas patch）**：本帧新插入的字形在**本帧**无法被采样（纹理上传发生在
-绘制前）。因此：
+**跨帧延迟上传（atlas patch）**：
 
 | 时机 | 行为 |
 |------|------|
-| 帧 N：`atlas.ensure()` 插入新字形 | 该字形**本帧不绘制**，`glyphsSkipped++`，记入 patch 列表（`kRasterizerThrew`/`kAtlasMiss` trace） |
-| 帧 N+1：`flush` 步骤 2 | 上传上一帧收集的 patch → 该字形从帧 N+1 起正常绘制 |
+| 帧 N：`atlas.ensure()` 插入新字形 | 该字形**本帧不绘制**（`glyphsSkipped++`），登记进 patch 列表（`Patch` 自带像素数据 + bytesPerRow） |
+| 帧 N+1：`flush` 步骤 1 | `m_atlas.uploadPatches(device)` 上传上一帧的 patch → 该字形从帧 N+1 起正常绘制 |
 
-**为什么接受这个权衡**：备选是"帧内二次上传"（翻译完 → 上传 atlas → 再 draw），
-那需要把整帧顶点缓存起来（与"分段上传"冲突）或翻译两遍（CPU 翻倍）。字形插入是
-**一次性事件**（每个 (font, cp) 一次），延迟一帧在 UI 上不可见（首次显示某字符时该
-字形下一帧才出现，总量远小于一次重绘）。这是**显式登记的语义**，有测试锁定。
+**为什么接受这个权衡**：备选"帧内二次上传"要么需要缓存整帧顶点（与分段上传冲突），
+要么翻译两遍（CPU 翻倍）。字形插入是**一次性事件**（每个 (font, cp) 一次），延迟一帧
+在 UI 上不可见。这是**显式登记并有测试锁定**的语义。
 
 ### 5.3 合批规则（修正 rev.1 的 scissor 误用 C2）
 
@@ -769,44 +812,57 @@ flush(damage):
 | 视口 | `(0,0,surfaceW,surfaceH)`；scissor = damage rect |
 | DPI | 首版 1:1；尺寸变化走 §5.5 的单一入口 `resizeSurface`（**不**直接调设备 `resizeTarget`） |
 
-### 5.5 resize 触发者与 attach 时序（rev.4：单一入口 + 不引用不存在的 API）
+### 5.5 启动时序与 resize（rev.5：消除 init/resize 循环依赖）
 
-**问题**：`CtBackingStore` 不感知 RHI（§13#6），`CtPaintBackend` 接口不新增虚方法（G4），
-谁在窗口尺寸变化时通知 RHI？
+**问题**：rev.4 同时写了"启动顺序 = attachSurface → resizeSurface → init()"和
+"resizeSurface 重建 m_colorTarget"（而 m_colorTarget 是 init() 才创建的）——
+两者循环依赖。
 
-**定案：唯一入口是 `CtRhiPaintBackend::resizeSurface(w, h)`，由应用的窗口驱动层显式调用。**
+**定案：init() 先建资源，resize 只能在其后**：
 
 ```
-窗口尺寸变化（Win32 WM_SIZE / Qt resizeEvent）
-  -> owner（应用窗口装配代码，CtPlatformWindow 的使用者）
-       1. const CtSize s = window->surfaceSize();      // UI3 提供
-       2. rhiBackend->resizeSurface(s.width, s.height); // 唯一入口（§4.7）
-       3. if (!rhiBackend->isReady()) -> 降级到 PixelBuffer（G6）
+启动（owner，UI 线程，全部显式调用）：
+  1. backend.init()                      // 建 m_colorTarget（用构造时的 surfaceSize）
+     if (!backend.isReady()) -> 降级 PixelBuffer（G6）
+  2. device.attachSurface(windowHandle)  // 设备侧窗口绑定
+  3. backend.resizeSurface(w, h)         // 可选：尺寸与构造时不同才需要
 ```
 
-**`resizeSurface` 内部**（封装设备调用，对调用者只有一个入口）：
+**规则**：
+
+| 场景 | 行为 |
+|------|------|
+| `resizeSurface` 在 `init()` 之前调用 | **no-op**：只记录待用尺寸（`m_pendingSize`），返回 `kOk`；`init()` 用该尺寸建目标 |
+| `resizeSurface` 在 `init()` 之后调用 | 重建 `m_colorTarget` + `device.resizeTarget` |
+| `init()` 失败 | `isReady() == false`，后续 `resizeSurface` 仍是 no-op（保持 inert） |
+
+**实现要点**：`init()` 使用 `m_pendingSize` 若已设置，否则用构造时传入的尺寸。这样
+两条路径顺序都成立，没有循环依赖。
 
 ```
 resizeSurface(w, h):
-  1. device.resizeTarget(w, h)                 // 重建离屏目标 / 交换链
-  2. 重建 m_colorTarget（新尺寸，内容未定义 -> 必须整帧重绘一次）
-  3. 首次 resize 后要求 owner 触发一次全窗口 damage（见下）
+  m_pendingSize = {w, h};
+  if (!m_ready) return CtRhiError::kOk;        // 未 init：仅记录，稍后生效
+  device.resizeTarget(w, h);                   // 重建设备目标/交换链
+  重建 m_colorTarget（新尺寸，内容未定义）
+  // 必须整帧重绘一次（见下）
+
+窗口尺寸变化（运行期）
+  -> owner: backend.resizeSurface(newW, newH)
+     if (!backend.isReady()) -> 降级 PixelBuffer
+     标记整个窗口 damage（新目标内容未定义）
 ```
 
 **契约**：
-- **不得**在 `flush`/`present` 内部隐式触发 resize；
+- 不得在 `flush`/`present` 内部隐式 resize；
 - 必须与 `flush`/`present` 同线程（UI 线程）；
 - 失败 → `kDegraded` trace + `isReady() == false` → owner 降级；
-- 首帧前必须依次完成 `attachSurface` → `resizeSurface` → `init()`，否则 `size()` 为
-  `{0,0}`，painter 拒绝会话（与 UI2 零尺寸拒绝语义一致）；
-- **resize 后必须整帧重绘一次**：新 `m_colorTarget` 内容未定义，此时若只刷 damage，
-  持久目标里其余区域是垃圾（与 §5.0 的 flip 问题同源）。owner 应把整个窗口标记为
-  damage（`markDamage(fullRect)`）；
-- RHI **不订阅窗口事件**（不引入平台事件耦合）。
+- `size()` 在未 init 时返回 `{0,0}`，painter 拒绝会话（与 UI2 零尺寸拒绝一致）；
+- resize 后必须整帧重绘一次（新目标内容未定义，与 §5.0 的 flip 问题同源）；
+- RHI 不订阅窗口事件（不引入平台事件耦合）。
 
-**已删除**：rev.3 的步骤 4 `store.onSurfaceResized(...)` —— `CtBackingStore` 中
-**不存在**该成员（已核实 `src/ui/ct_backing_store.h`）。若将来需要让 store 跟随尺寸，
-那是 UI2/UI3 的独立变更，不属于 RHI。
+**已删除**：rev.3 的 `store.onSurfaceResized(...)` —— `CtBackingStore` 无此成员
+（已核实 `src/ui/ct_backing_store.h`）。
 
 ## 6. 线程与所有权
 
@@ -832,7 +888,7 @@ resizeSurface(w, h):
 | `drawText` → 顶点 | 0 | 同上；atlas 查找纯读 |
 | atlas 键构造 | **0**（rev.1 会分配 M6） | **视图键** `CtFontKey{pixelSize, u16string_view family}`；仅在**首次插入**时拷贝到预分配槽位 |
 | 命令 → 批 | 0 | 单遍，无中间容器 |
-| 每帧上传 | 0 | `CtRhiResourceUpdateBatch` 定容 |
+| 每帧上传 | 0 | 直接调 `device.uploadVertices/uploadTexture`（无 batch 对象，§4.4） |
 | **首次新字形** | 1 次光栅化 + 1 次小区域上传 | 非热路径（每 (font, cp) 一次），§7.3 |
 
 ### 7.2 容量（按顶点，不按命令）
@@ -890,9 +946,10 @@ GPU 后端没有 CPU 表面，**无法"回退到 CPU 文本"**（rev.1 错误）
 | `atlasHits`/`atlasMisses`/`glyphsSkipped` | `flush()` 开始处 | 本帧统计 |
 | `lastError` | **不**在 flush 重置 | 保留最近一次错误，直到被新错误覆盖；`present()` 失败后仍可读 |
 
-`trace()` 的环**不**随帧重置（它是跨帧时间线）；测试需要干净基线时显式
-`trace().clear()`（`flush` 内部会 clear —— 见 §5.2 步骤 1；若需要保留历史，
-用 `copyOut` 先取走）。
+`trace()` 的环**永远不随帧重置** —— 它是跨帧时间线（AGENTS.md 原则 2 的价值
+就在于此）。`flush()` **不**调用 `clear()`（rev.4 的 §5.2 步骤 1 曾写 clear，
+与"跨帧时间线"自相矛盾）。需要干净基线的测试显式调用 `trace().clear()`；需要
+保留历史时先 `copyOut()` 取走。环满时丢弃最旧记录（`kCapacity = 256`），绝不分配。
 
 **失败注入（G6 可测性，NullDevice 提供）**：
 
@@ -996,7 +1053,7 @@ public:
 |  |  | 每段 <= kMaxVertices）、`batches` 增多、分配为 0（§5.2） |
 | **Null** | 整目标 blit | flush 一小块 damage 后 present -> 设备收到**整目标** copy
 |  |  | 调用（`blitColorTargetToBackbuffer`），dirtyHint == damage（§5.0） |
-| **Null** | batch 上限 | 强制超过 kMaxBatchesPerFrame 的交替 -> 安全降级、不越界 |
+| **Null** | 单批不变量 | 任意帧内 `draw` 调用次数 == `Stats::batches`（同时只有一个在途批） |
 | **Null** | init 失败 -> inert | 注入 createTexture 失败 -> isReady() 为 false、size() 为 {0,0}、
 |  |  | flush/present 返回 false、有 kDegraded trace |
 | **Null** | resizeSurface | 调用后目标尺寸变化；失败 -> inert + 不产生 kSurfaceResized |
@@ -1095,10 +1152,9 @@ endif()
 | RHI-D12 | sRGB | 首版 `kRgba8Unorm`（无 sRGB 转换） | 逐像素对齐 |
 | RHI-D13 | `alpha < 255` | **RHI 语义扩展**，不参与 G1 | PixelBuffer 无混合（C9） |
 | RHI-D14 | present 归属 | **`present()` 唯一 Present 点**；`endFrame` 不碰交换链 | J2 依赖返回值（C1） |
-| RHI-D15 | 上传时序 | **翻译 → uploads → beginFrame → draw → endFrame** | 新字形须当帧生效 |
+| RHI-D15 | 上传时序 | **翻译边分段上传（uploadVertices / uploadTexture）-> draw -> endFrame**；无 batch 对象 | 分段上传 + 单一通道（§5.2） |
 | RHI-D16 | 交换链归属 | **RHI 平台设备后端**，`resizeTarget` 重建 | 修正非目标表述（C5） |
-| RHI-D18 | 权威图像存储 | **持久离屏 m_colorTarget**（surface 尺寸）：damage 只重绘它，
-|  |  | present 时把 damage 区域 blit 到 backbuffer | 交换链不跨帧保留内容；也是 G1 的比对载体（§5.0） |
+| RHI-D18 | 权威图像存储 | **持久离屏 m_colorTarget**（surface 尺寸）：flush 只重绘 damage；present 时 **blit 整目标**到 backbuffer，`rect` 仅作 Present1 dirty hint | 交换链不跨帧保留内容；也是 G1 的比对载体（§5.0） |
 | RHI-D19 | 切批键完整定义 | **(管线, 纹理)** 对；两页 atlas 按页切批 | §5.3 |
 | RHI-D20 | 后端构造失败通道 | **两阶段**：ctor 无失败 + init() 返回 CtRhiError；失败后 inert | ctor 无法返回错误码（§4.7） |
 | RHI-D21 | resize 触发者 | **应用窗口驱动层显式调用** resizeSurface + attachSurface；RHI 不订阅窗口事件 | G4 + §13#6（§5.5） |
@@ -1242,6 +1298,26 @@ rev.3 复审结论：N3/W1/W2/W3 已解决；N1/N4/N5/N6/N2/W4/W5/S1/S2 仅部�
 **新增的关键权衡（显式登记）**：atlas 新字形**当帧不绘制**、下一帧起生效（§5.2"跨帧
 延迟上传"）。备选（帧内二次上传）会要求缓存整帧顶点或翻译两遍，与此处的分段上传
 冲突。这是可观测且可测试的语义，不是隐性缺陷。
+
+---
+
+## 18. 修订记录（rev.4 -> rev.5）
+
+rev.4 复审结论：N8/N10/N11/N12/N6/W4/W9/S2/W6/W7/S4/G4 已解决；
+N1/N2/N4/N5/W5/S1 部分解决；另指出 7 项会导致 **RHI1a 直接编码失败**的矛盾。
+
+| # | rev.4 缺陷 | rev.5 修订 | 位置 |
+|---|-----------|-----------|------|
+| R1 | `beginFrame` 签名与 Null/Ref 声明不一致，且缺 3 个新 override | 统一 `beginFrame(CtRhiTexture*)`；Null/Ref 补齐 `uploadVertices`/`uploadTexture`/`blitColorTargetToBackbuffer` | §4.6, §4A.2, §4A.3 |
+| R2 | RHI-D18 仍写"damage 区域 blit" | 重写为"**整目标 blit**，rect 仅 dirty hint" | §10 |
+| R3 | `CtRhiResourceUpdateBatch` 与设备直传双通道 | **删除该类型**；设备方法为唯一通道 | §4.4, §7.1, §5.2 |
+| R4 | trace 生命周期自相矛盾 | **永不随帧 clear**；测试显式 clear；环满丢最旧 | §7A, §5.2 |
+| R5 | init/resize 循环依赖 | init 前 resize 为 no-op（记 `m_pendingSize`）；顺序 init -> attach -> resize | §5.5 |
+| R6 | atlas patch 通道双定义、Patch 无像素 | `Patch` 带 `pixels`+`bytesPerRow`；唯一入口 `atlas.uploadPatches(device)` | §4A.1, §5.2 |
+| R7 | `init() noexcept` 内分配失败仍 terminate | `new (std::nothrow)` / catch `bad_alloc` -> `kOutOfDeviceMemory` | §4.7 |
+| W1' | `m_batches[64]` 与即时 flush 重叠 | 改为单个 `m_batch`；不变量 `draw 次数 == Stats::batches` | §4.7, §8 |
+| W2' | 段内 `firstVertex` 未定义 | **段相对，恒为 0**（DISCARD） | §5.2 |
+| S1' | `pageIndex` 与纹理指针重复 | 删除 `pageIndex` | §4.7 |
 
 ---
 
