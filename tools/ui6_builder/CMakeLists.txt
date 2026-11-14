@@ -27,14 +27,16 @@ set(UI6_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 foreach(ui_file ${UI6_DSL_SOURCES})
     get_filename_component(ui_base ${ui_file} NAME_WE)
-    # NOTE: the generated header name follows the WINDOW name
-    # (<Name>_ui_builder.h, §3.5 contract); the file name matches the
-    # window name (GoldenDialog.ui -> GoldenDialog_ui_builder.h).
+    # CONTRACT: the .ui file name equals the window name declared inside it
+    # (GoldenDialog.ui declares window "GoldenDialog"). The generator is
+    # invoked with the EXACT output path and verifies that the path stem
+    # matches the window name, so this OUTPUT can never silently diverge
+    # from the file the tool actually writes.
     set(generated_header ${UI6_GENERATED_DIR}/${ui_base}_ui_builder.h)
     add_custom_command(
         OUTPUT ${generated_header}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${UI6_GENERATED_DIR}
-        COMMAND ui6_builder ${ui_file} ${UI6_GENERATED_DIR}
+        COMMAND ui6_builder ${ui_file} ${generated_header}
         DEPENDS ${ui_file} ui6_builder
         COMMENT "ui6_builder: generating ${ui_base}_ui_builder.h"
         VERBATIM

@@ -296,6 +296,30 @@ TEST_CASE(parser_rejects_excessive_nesting)
     EXPECT_TRUE(threw);
 }
 
+TEST_CASE(parser_rejects_reserved_ids)
+{
+    // An id that collides with the generated struct's own member ("root")
+    // or with a C++ keyword would produce a header that does not compile -
+    // reject it at generation time instead.
+    for (const char* bad : {"root", "class", "int", "ui", "parent"}) {
+        bool threw = false;
+        try {
+            parseUi(std::string("window \"R\" { vbox { label \"L\" id=") +
+                        bad + " } }",
+                    "r.ui");
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        EXPECT_TRUE(threw);
+    }
+
+    // A normal id still parses.
+    const CtUi6Window ok =
+        parseUi("window \"R\" { vbox { label \"L\" id=titleText } }", "r.ui");
+    EXPECT_EQ(ok.root.entries.size(), 1u);
+    EXPECT_EQ(ok.root.entries[0].widget.id, "titleText");
+}
+
 } // namespace (anonymous)
 
 /// The generator test entry point (the ui_tests harness runs registered

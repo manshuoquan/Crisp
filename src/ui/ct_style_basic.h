@@ -8,12 +8,10 @@
 
 #include <cstdint>
 
-#include "ct_button_state.h" // CtButtonState (shared state enum)
-#include "ct_check_box.h"   // kCheckBoxBoxSizePx (UI6 shared constant)
-#include "ct_combo_box.h"   // kComboBoxArrowWidthPx (UI6 shared constant)
-#include "ct_paint_types.h" // CtColor / CtSize
-#include "ct_scroll_bar.h"  // kScrollBarThicknessPx (UI6 shared constant)
-#include "ct_style.h"       // CtStyle (base)
+#include "ct_button_state.h"          // CtButtonState (shared state enum)
+#include "ct_extended_style_metrics.h" // kCheckBox*/kComboBox*/kScrollBar*
+#include "ct_paint_types.h"            // CtColor / CtSize
+#include "ct_style.h"                  // CtStyle (base)
 
 namespace crisp::ui {
 

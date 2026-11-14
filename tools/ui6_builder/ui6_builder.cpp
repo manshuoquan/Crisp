@@ -150,6 +150,31 @@ public:
         return isIdentStart(c) || (c >= '0' && c <= '9');
     }
 
+    /// True when `id` would collide with a generated artefact or a C++
+    /// keyword: the struct already has a `root` member, and a keyword would
+    /// not compile. Rejecting here keeps "the generator validates its own
+    /// product" (section 3.5) true for the emitted header.
+    static bool isReservedId(const std::string& id) {
+        static const char* const kReserved[] = {
+            "root",   "ui",      "parent",  "alignas",  "alignof",
+            "bool",   "break",   "case",    "catch",    "char",
+            "class",  "const",   "continue","default",  "delete",
+            "do",     "double",  "else",    "enum",     "explicit",
+            "extern", "false",   "float",   "for",      "friend",
+            "goto",   "if",      "inline",  "int",      "long",
+            "namespace", "new",  "noexcept","nullptr",  "operator",
+            "private","protected","public", "return",   "short",
+            "signed", "sizeof",  "static",  "struct",   "switch",
+            "template","this",   "throw",   "true",     "try",
+            "typedef","typename","union",   "unsigned", "using",
+            "virtual","void",    "volatile","while"};
+        for (const char* r : kReserved) {
+            if (id == r)
+                return true;
+        }
+        return false;
+    }
+
     /// True if `text` is a valid lowerCamelCase control identifier
     /// ([a-z_][a-zA-Z0-9_]* - the FIRST character must be lower case or
     /// an underscore; upper case is reserved for the window name, so it
@@ -165,6 +190,25 @@ public:
                 return false;
         }
         return true;
+    }
+
+    /// The ONE-token pushback slot (the parser needs a single lookahead).
+    /// Owned by the lexer, so no mutable file-scope state exists.
+    void unread(CtUi6Token token) { m_unread = std::move(token); }
+
+    /// The next token: a pushed-back token wins over a fresh read.
+    CtUi6Token take() {
+        if (m_unread.kind != CtUi6Token::Kind::kEnd) {
+            CtUi6Token t = std::move(m_unread);
+            m_unread = CtUi6Token{CtUi6Token::Kind::kEnd, {}};
+            return t;
+        }
+        return next();
+    }
+
+    /// Drop any pushed-back token (parser reset).
+    void resetPushback() {
+        m_unread = CtUi6Token{CtUi6Token::Kind::kEnd, {}};
     }
 
 private:
@@ -214,25 +258,11 @@ private:
 
     std::string_view m_src;
     std::size_t m_pos = 0;
+    CtUi6Token m_unread{CtUi6Token::Kind::kEnd, {}};
 };
 
 /// Maximum layout nesting depth (bounded recursion, see parseLayoutBody).
 inline constexpr int kMaxUi6LayoutDepth = 64;
-
-/// A pushback slot so the parser can look ahead ONE token (a full
-/// backtracking stack is unnecessary for this small grammar).
-CtUi6Token g_unread; ///< the pushed-back token (kind == kEnd when empty)
-
-/// The next token for the parser: a pushed-back token wins over a fresh
-/// lexer read.
-CtUi6Token nextToken(CtUi6Lexer& lex) {
-    if (g_unread.kind != CtUi6Token::Kind::kEnd) {
-        CtUi6Token t = std::move(g_unread);
-        g_unread = CtUi6Token{CtUi6Token::Kind::kEnd, {}};
-        return t;
-    }
-    return lex.next();
-}
 
 /// Parse ONE control line (label/lineedit/checkbox/button/combobox
 /// [text] [attrs] [ { item "..." ... } ]). The attribute list (id=... /
@@ -240,6 +270,43 @@ CtUi6Token nextToken(CtUi6Lexer& lex) {
 /// sample `checkbox "Enable" id=enabled checked`); the combobox item
 /// block, when present, is the LAST element. The closing brace of the
 /// enclosing layout is pushed back (it is not this control's token).
+/// Parse the `id=<ident>` attribute (the caller consumed the `id` word).
+void parseIdAttr(CtUi6Lexer& lex, CtUi6Widget& w) {
+    CtUi6Token eq = lex.next();
+    if (eq.kind != CtUi6Token::Kind::kSymbol || eq.text != "=")
+        throw std::runtime_error("ui6_builder: expected '=' after 'id'");
+    CtUi6Token idTok = lex.next();
+    if (idTok.kind != CtUi6Token::Kind::kWord)
+        throw std::runtime_error("ui6_builder: 'id' value must be an identifier");
+    w.id = idTok.text;
+}
+
+/// Parse the combobox `{ item "..." ... }` block (the caller consumed '{').
+void parseItemBlock(CtUi6Lexer& lex, CtUi6Widget& w) {
+    for (;;) {
+        CtUi6Token it = lex.next();
+        if (it.kind == CtUi6Token::Kind::kSymbol && it.text == "}")
+            return;
+        if (it.kind == CtUi6Token::Kind::kWord && it.text == "item") {
+            CtUi6Token s = lex.next();
+            if (s.kind != CtUi6Token::Kind::kString)
+                throw std::runtime_error(
+                    "ui6_builder: 'item' requires a quoted text");
+            CtUi6Item item;
+            item.text = s.text;
+            w.items.push_back(std::move(item));
+            continue;
+        }
+        throw std::runtime_error(
+            "ui6_builder: expected 'item \"...\"' or '}' in combobox block");
+    }
+}
+
+/// Parse ONE control line (label/lineedit/checkbox/button/combobox
+/// [text] [attrs] [ { item "..." ... } ]). The attribute list and the text
+/// literal may appear in EITHER order; the combobox item block, when
+/// present, is the LAST element. The enclosing layout's closing '}' is
+/// pushed back (it is not this control's token).
 CtUi6Layout::Entry parseControlLine(CtUi6Lexer& lex, const std::string& kind) {
     CtUi6Widget w;
     w.kind = kind;
@@ -254,14 +321,7 @@ CtUi6Layout::Entry parseControlLine(CtUi6Lexer& lex, const std::string& kind) {
             continue;
         }
         if (t.kind == CtUi6Token::Kind::kWord && t.text == "id") {
-            CtUi6Token eq = lex.next();
-            if (eq.kind != CtUi6Token::Kind::kSymbol || eq.text != "=")
-                throw std::runtime_error("ui6_builder: expected '=' after 'id'");
-            CtUi6Token idTok = lex.next();
-            if (idTok.kind != CtUi6Token::Kind::kWord)
-                throw std::runtime_error(
-                    "ui6_builder: 'id' value must be an identifier");
-            w.id = idTok.text;
+            parseIdAttr(lex, w);
             continue;
         }
         if (t.kind == CtUi6Token::Kind::kString) {
@@ -273,32 +333,14 @@ CtUi6Layout::Entry parseControlLine(CtUi6Lexer& lex, const std::string& kind) {
             continue;
         }
         if (t.kind == CtUi6Token::Kind::kSymbol && t.text == "{") {
-            // The combobox item block (the LAST element of the control).
             if (kind != "combobox")
                 throw std::runtime_error(
                     "ui6_builder: a '{' block is only valid on a combobox");
-            for (;;) {
-                CtUi6Token it = lex.next();
-                if (it.kind == CtUi6Token::Kind::kSymbol && it.text == "}")
-                    break;
-                if (it.kind == CtUi6Token::Kind::kWord && it.text == "item") {
-                    CtUi6Token s = lex.next();
-                    if (s.kind != CtUi6Token::Kind::kString)
-                        throw std::runtime_error(
-                            "ui6_builder: 'item' requires a quoted text");
-                    CtUi6Item item;
-                    item.text = s.text;
-                    w.items.push_back(std::move(item));
-                    continue;
-                }
-                throw std::runtime_error(
-                    "ui6_builder: expected 'item \"...\"' or '}' in "
-                    "combobox block");
-            }
-            continue; // the block is done; the loop picks up the layout '}'
+            parseItemBlock(lex, w);
+            continue;
         }
         if (t.kind == CtUi6Token::Kind::kSymbol && t.text == "}") {
-            g_unread = std::move(t); // the enclosing layout's closing brace
+            lex.unread(std::move(t)); // the enclosing layout's closing brace
             break;
         }
         if (t.kind == CtUi6Token::Kind::kEnd)
@@ -306,7 +348,7 @@ CtUi6Layout::Entry parseControlLine(CtUi6Lexer& lex, const std::string& kind) {
         if (t.kind == CtUi6Token::Kind::kWord) {
             // The DSL is line-based: a word that is not an attribute keyword
             // starts the NEXT entry (control or layout). Push it back.
-            g_unread = std::move(t);
+            lex.unread(std::move(t));
             break;
         }
         throw std::runtime_error(
@@ -341,7 +383,7 @@ std::unique_ptr<CtUi6Layout> parseLayoutBody(CtUi6Lexer& lex, bool horizontal,
     auto layout = std::make_unique<CtUi6Layout>();
     layout->horizontal = horizontal;
     for (;;) {
-        CtUi6Token t = nextToken(lex);
+        CtUi6Token t = lex.take();
         if (t.kind == CtUi6Token::Kind::kEnd)
             throw std::runtime_error(
                 "ui6_builder: unterminated layout block (missing '}')");
@@ -373,6 +415,11 @@ std::unique_ptr<CtUi6Layout> parseLayoutBody(CtUi6Lexer& lex, bool horizontal,
                         "ui6_builder: id '" + e.widget.id +
                         "' must be a lowerCamelCase identifier "
                         "([a-z_][a-zA-Z0-9_]*)");
+                if (CtUi6Lexer::isReservedId(e.widget.id))
+                    throw std::runtime_error(
+                        "ui6_builder: id '" + e.widget.id +
+                        "' is reserved (it would collide with a generated "
+                        "member or a C++ keyword)");
                 if (ids.count(e.widget.id) != 0)
                     throw std::runtime_error(
                         "ui6_builder: duplicate id '" + e.widget.id + "'");
@@ -391,7 +438,7 @@ std::unique_ptr<CtUi6Layout> parseLayoutBody(CtUi6Lexer& lex, bool horizontal,
 std::unique_ptr<CtUi6Layout> parseLayoutBlock(CtUi6Lexer& lex, bool horizontal,
                                             int depth,
                                             std::set<std::string>& ids) {
-    CtUi6Token open = nextToken(lex);
+    CtUi6Token open = lex.take();
     if (open.kind != CtUi6Token::Kind::kSymbol || open.text != "{")
         throw std::runtime_error(
             "ui6_builder: expected '{' after the layout keyword");
@@ -400,11 +447,11 @@ std::unique_ptr<CtUi6Layout> parseLayoutBlock(CtUi6Lexer& lex, bool horizontal,
 
 /// Parse the whole window: `window "Name" { vbox { ... } }`.
 CtUi6Window parseWindow(CtUi6Lexer& lex, std::string_view filePath) {
-    CtUi6Token w = nextToken(lex);
+    CtUi6Token w = lex.take();
     if (w.kind != CtUi6Token::Kind::kWord || w.text != "window")
         throw std::runtime_error(
             "ui6_builder: the file must start with 'window'");
-    CtUi6Token nameTok = nextToken(lex);
+    CtUi6Token nameTok = lex.take();
     if (nameTok.kind != CtUi6Token::Kind::kString)
         throw std::runtime_error(
             "ui6_builder: 'window' requires a quoted name");
@@ -416,11 +463,11 @@ CtUi6Window parseWindow(CtUi6Lexer& lex, std::string_view filePath) {
         throw std::runtime_error(
             "ui6_builder: invalid window name '" + name +
             "' (identifiers only; letters may be upper case)");
-    CtUi6Token open = nextToken(lex);
+    CtUi6Token open = lex.take();
     if (open.kind != CtUi6Token::Kind::kSymbol || open.text != "{")
         throw std::runtime_error(
             "ui6_builder: expected '{' after the window name");
-    CtUi6Token rootTok = nextToken(lex);
+    CtUi6Token rootTok = lex.take();
     if (rootTok.kind != CtUi6Token::Kind::kWord ||
         (rootTok.text != "vbox" && rootTok.text != "hbox"))
         throw std::runtime_error(
@@ -439,14 +486,14 @@ CtUi6Window parseWindow(CtUi6Lexer& lex, std::string_view filePath) {
 
     // The window block's own closing '}' (parseLayoutBlock consumed the
     // root layout's '}' only).
-    const CtUi6Token close = nextToken(lex);
+    const CtUi6Token close = lex.take();
     if (close.kind != CtUi6Token::Kind::kSymbol || close.text != "}")
         throw std::runtime_error(
             "ui6_builder: expected '}' closing the window block");
 
     // The whole file must be consumed (a trailing control AFTER the window
     // block is a syntax error, not a silently-ignored fragment).
-    const CtUi6Token end = nextToken(lex);
+    const CtUi6Token end = lex.take();
     if (end.kind != CtUi6Token::Kind::kEnd)
         throw std::runtime_error(
             "ui6_builder: unexpected content after the window block");
@@ -458,7 +505,7 @@ CtUi6Window parseWindow(CtUi6Lexer& lex, std::string_view filePath) {
 CtUi6Window parseUi(std::string_view source, std::string_view filePath) {
     const std::string normalized = normalizeSource(source);
     CtUi6Lexer lex(normalized);
-    g_unread = CtUi6Token{CtUi6Token::Kind::kEnd, {}};
+    lex.resetPushback();
     return parseWindow(lex, filePath);
 }
 
@@ -591,20 +638,60 @@ std::vector<const CtUi6Widget*> idWidgets(const CtUi6Window& win) {
 
 } // namespace (anonymous)
 
-std::string generateHeader(const CtUi6Window& win) {
-    // Stage 3 - code generation. Deterministic (U6-D8): the output is a
-    // pure function of the parsed tree; the formatting below is fixed
-    // (LF line endings, UTF-8 without BOM). Every emitted function stays
-    // within the 60-line rule: the top-level build function carries the
-    // widget statements; nested layouts are INLINED into the same
-    // function (the golden-sample windows stay well under 60 lines).
-    const CtUi6Names n = windowNames(win);
-    const std::vector<const CtUi6Widget*> ids = idWidgets(win);
-    std::ostringstream out;
+namespace {
 
+/// Emit one widget-creation statement block for every entry of `layout`
+/// (recursively for nested layouts). `layoutVar` is the C++ local holding
+/// the current CtBoxLayout; layout locals are numbered (l1, l2, ...) and
+/// widget locals (w0, w1, ...) so siblings never collide in one scope.
+struct CtUi6Emitter {
+    std::ostringstream& out;
+    std::size_t layoutCounter = 0;
+    std::size_t widgetCounter = 0;
+
+    void emitWidget(const CtUi6Widget& w, const std::string& ind,
+                    const std::string& layoutVar) {
+        const std::string var = "w" + std::to_string(widgetCounter++);
+        const std::string text =
+            w.text.empty() ? "" : ", " + u16Literal(w.text);
+        out << ind << "auto " << var << " = Ct" << kindType(w.kind)
+            << "::create(ui.root" << text << ");\n";
+        if (!w.id.empty())
+            out << ind << "ui." << fieldName(w) << " = " << var << ";\n";
+        if (w.checked)
+            out << ind << var << "->setChecked(true);\n";
+        for (const auto& item : w.items)
+            out << ind << var << "->addItem(" << u16Literal(item.text)
+                << ");\n";
+        out << ind << layoutVar << "->addWidget(" << var << ");\n";
+    }
+
+    void emitTree(const CtUi6Layout& layout, const std::string& layoutVar,
+                  int depth) {
+        const std::string ind(static_cast<std::size_t>(depth) * 4, ' ');
+        for (const auto& e : layout.entries) {
+            if (!e.isLayout) {
+                emitWidget(e.widget, ind, layoutVar);
+                continue;
+            }
+            const std::string sub = "l" + std::to_string(++layoutCounter);
+            out << ind << "auto " << sub
+                << " = std::make_unique<CtBoxLayout>(\n";
+            out << ind << "    CtBoxLayout::Direction::k"
+                << (e.layout->horizontal ? "Horizontal" : "Vertical") << ");\n";
+            emitTree(*e.layout, sub, depth + 1);
+            out << ind << layoutVar << "->addLayout(std::move(" << sub
+                << "));\n";
+        }
+    }
+};
+
+/// Emit the file header: the pragma, the generated-by comment and the
+/// includes.
+void emitPrologue(std::ostringstream& out, const CtUi6Window& win) {
     out << "#pragma once\n";
-    out << "// Generated by ui6_builder -- DO NOT EDIT. Source: " << n.header
-        << "\n";
+    out << "// Generated by ui6_builder -- DO NOT EDIT. Source: "
+        << (win.source.empty() ? win.name + ".ui" : win.source) << "\n";
     out << "\n";
     out << "#include \"ui/ct_widget_base.h\"\n";
     out << "#include \"ui/ct_box_layout.h\"\n";
@@ -614,6 +701,12 @@ std::string generateHeader(const CtUi6Window& win) {
     out << "#include \"ui/ct_check_box.h\"\n";
     out << "#include \"ui/ct_combo_box.h\"\n";
     out << "\n";
+}
+
+/// Emit the result struct: the root plus one strong reference per id.
+void emitStruct(std::ostringstream& out, const CtUi6Window& win,
+                const CtUi6Names& n,
+                const std::vector<const CtUi6Widget*>& ids) {
     out << "namespace crisp::ui {\n";
     out << "\n";
     out << "/// Build the widget tree described by " << win.name
@@ -626,18 +719,12 @@ std::string generateHeader(const CtUi6Window& win) {
             << fieldName(*w) << ";\n";
     out << "};\n";
     out << "\n";
+}
 
-    // Duplicate-id guard (section 3.5 contract): the generator rejects
-    // duplicate ids at GENERATION time with a non-zero exit (see
-    // parseLayoutBody), so the emitted header needs no assert - a constant
-    // "true" static_assert would be noise that never fails.
-
-    // The build function body. The statements are created exactly once in
-    // SOURCE ORDER; each nested layout block becomes a REAL CtBoxLayout
-    // (addLayout) - the golden sample's hbox/vbox nesting is preserved.
-    // The ROOT layout variable/direction follow the DSL root (vbox or
-    // hbox); every widget gets a UNIQUE local (`w0`, `w1`, ...) so the
-    // generated function compiles (no same-scope redefinition).
+/// Emit the inline builder function (prologue + the emitted tree + the
+/// epilogue).
+void emitBuildFunction(std::ostringstream& out, const CtUi6Window& win,
+                       const CtUi6Names& n) {
     out << "inline " << n.structName << " " << n.buildFn << "(\n";
     out << "    const std::shared_ptr<CtWidgetBase>& parent) {\n";
     out << "    " << n.structName << " ui;\n";
@@ -645,55 +732,26 @@ std::string generateHeader(const CtUi6Window& win) {
     out << "    auto rootLayout = std::make_unique<CtBoxLayout>(\n";
     out << "        CtBoxLayout::Direction::k"
         << (win.root.horizontal ? "Horizontal" : "Vertical") << ");\n";
-
-    // Emit one widget-creation statement block per layout; `layoutVar` is
-    // the C++ local holding the current CtBoxLayout (a nested layout is
-    // created on entry and addLayout'ed to the parent on exit). Layout
-    // locals are numbered (l1, l2, ...) so sibling sub-layouts never
-    // collide; widget locals are numbered (w0, w1, ...) so no two
-    // widgets share a declaration in the same function scope.
-    std::size_t layoutCounter = 0;
-    std::size_t widgetCounter = 0;
-    const auto emitTree = [&](const auto& self, const CtUi6Layout& layout,
-                              const std::string& layoutVar, int depth) -> void {
-        const std::string ind(depth * 4, ' ');
-        for (const auto& e : layout.entries) {
-            if (e.isLayout) {
-                const std::string sub = "l" + std::to_string(++layoutCounter);
-                out << ind << "auto " << sub
-                    << " = std::make_unique<CtBoxLayout>(\n";
-                out << ind << "    CtBoxLayout::Direction::k"
-                    << (e.layout->horizontal ? "Horizontal" : "Vertical")
-                    << ");\n";
-                self(self, *e.layout, sub, depth + 1);
-                out << ind << layoutVar << "->addLayout(std::move(" << sub
-                    << "));\n";
-                continue;
-            }
-            const CtUi6Widget& w = e.widget;
-            const std::string type = kindType(w.kind);
-            const std::string var = "w" + std::to_string(widgetCounter++);
-            const std::string text =
-                w.text.empty() ? "" : ", " + u16Literal(w.text);
-            out << ind << "auto " << var << " = Ct" << type
-                << "::create(ui.root" << text << ");\n";
-            if (!w.id.empty())
-                out << ind << "ui." << fieldName(w) << " = " << var << ";\n";
-            if (w.checked)
-                out << ind << var << "->setChecked(true);\n";
-            for (const auto& item : w.items)
-                out << ind << var << "->addItem(" << u16Literal(item.text)
-                    << ");\n";
-            out << ind << layoutVar << "->addWidget(" << var << ");\n";
-        }
-    };
-    emitTree(emitTree, win.root, "rootLayout", 1);
-
+    CtUi6Emitter emitter{out};
+    emitter.emitTree(win.root, "rootLayout", 1);
     out << "    return ui;\n";
     out << "}\n";
     out << "\n";
     out << "} // namespace crisp::ui\n";
+}
 
+} // namespace (anonymous)
+
+std::string generateHeader(const CtUi6Window& win) {
+    // Stage 3 - code generation. Deterministic (U6-D8): the output is a
+    // pure function of the parsed tree, and the formatting is fixed
+    // (LF line endings, UTF-8 without BOM).
+    const CtUi6Names n = windowNames(win);
+    const std::vector<const CtUi6Widget*> ids = idWidgets(win);
+    std::ostringstream out;
+    emitPrologue(out, win);
+    emitStruct(out, win, n, ids);
+    emitBuildFunction(out, win, n);
     return out.str();
 }
 
@@ -758,22 +816,57 @@ void writeFile(const std::string& path, const std::string& content) {
 /// NOTE: guarded by UI6_BUILDER_NO_MAIN so the unit-test target can compile
 /// this TU into itself and bring its own main() (the test harness).
 #ifndef UI6_BUILDER_NO_MAIN
+/// True when `path` looks like a header file (ends with ".h").
+bool hasHeaderSuffix(const std::string& path) {
+    return path.size() > 2 && path.compare(path.size() - 2, 2, ".h") == 0;
+}
+
+/// The file-name stem of `path` (text after the last separator, minus the
+/// extension).
+std::string fileStem(const std::string& path) {
+    const std::size_t sep = path.find_last_of("/\\");
+    const std::string name =
+        sep == std::string::npos ? path : path.substr(sep + 1);
+    const std::size_t dot = name.find_last_of('.');
+    return dot == std::string::npos ? name : name.substr(0, dot);
+}
+
+/// The host-generator entry point (U6-D1): reads a .ui file and writes the
+/// generated header. The second argument is EITHER a directory (the output
+/// name derives from the window name) OR a full .h path - the build rule
+/// passes the exact path, so the CMake OUTPUT can never diverge from the
+/// produced file. Any parse/generation error prints a message to stderr and
+/// exits non-zero (the generator validates its own product, section 3.5).
 int main(int argc, char** argv) {
     if (argc != 3) {
         std::fprintf(stderr,
-                     "usage: ui6_builder <file.ui> <output-dir>\n"
-                     "  reads a line-based .ui DSL and writes\n"
-                     "  <output-dir>/<Name>_ui_builder.h\n");
+                     "usage: ui6_builder <file.ui> <output-dir|output.h>\n"
+                     "  reads a line-based .ui DSL and writes the generated\n"
+                     "  C++ builder header (<Name>_ui_builder.h)\n");
         return 2;
     }
     try {
         const std::string source = readFile(argv[1]);
         const crisp::ui6::CtUi6Window win = crisp::ui6::parseUi(source, argv[1]);
         const std::string header = crisp::ui6::generateHeader(win);
-        // The output file is "<Name>_ui_builder.h" - the header name
-        // follows the WINDOW name (the struct-name contract, section 3.5).
-        const std::string outPath =
-            std::string(argv[2]) + "/" + win.name + "_ui_builder.h";
+        const std::string outArg = argv[2];
+        std::string outPath;
+        if (hasHeaderSuffix(outArg)) {
+            // An explicit path: verify the stem matches the window name,
+            // otherwise the CMake OUTPUT would silently differ from the
+            // produced header.
+            if (fileStem(outArg) != win.name + "_ui_builder") {
+                std::fprintf(stderr,
+                             "ui6_builder: output '%s' does not match the "
+                             "window name '%s' (expected '%s_ui_builder.h')\n",
+                             outArg.c_str(), win.name.c_str(),
+                             win.name.c_str());
+                return 1;
+            }
+            outPath = outArg;
+        } else {
+            outPath = outArg + "/" + win.name + "_ui_builder.h";
+        }
         writeFile(outPath, header);
         return 0;
     } catch (const std::exception& e) {

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "ct_extended_style_metrics.h"
 #include "ct_widget_base.h"
 
 namespace crisp::ui {
@@ -134,10 +135,6 @@ private:
                               ///< (track-axis px, captured at press)
 };
 
-/// (UI6) Fixed scroll-bar thickness (px) - shared with the style's
-/// extendedControlStyle default (U6-D6; must not drift from
-/// CtExtendedControlStyle::scrollBarThicknessPx).
-inline constexpr int kScrollBarThicknessPx = 16;
 /// (UI6) Page-key multiplier (PageUp/PageDown move by step * this).
 inline constexpr int kScrollBarPageMultiplier = 5;
 /// (UI6) Upper bound for the key-step size: keeps the Page arithmetic

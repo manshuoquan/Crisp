@@ -69,42 +69,32 @@ void CtComboBox::setOpen(bool open) {
         return; // open is a no-op with zero items (contract)
     if (open == (m_openState == OpenState::kOpen))
         return;
+    // The damage must cover the OLD extent (the rows drawn while open).
+    markDamage(geometry());
     m_openState = open ? OpenState::kOpen : OpenState::kClosed;
-    // The item children are hidden when closed, visible when open. The
-    // child geometry is placed by the combo itself (rebuildItemChildren /
-    // setGeometry - the drop rows live in the combo's local coords, no
-    // external relayout needed); the combo only flips visibility + marks
-    // damage.
     for (const auto& child : m_itemChildrenStrong) {
         if (child)
             child->setVisible(open);
     }
-    // The OPEN drop rows extend BELOW the combo's own rect, so the damage
-    // must cover the header AND the drop area - marking only geometry()
-    // would leave the list unrepainted (a stale band under the combo).
+    // Section 3.3: the OPEN combo's geometry is temporarily EXPANDED to
+    // header + drop list. This is what makes the drop rows reachable by the
+    // owner's hit-test (root->childAt): a header-only rect would route every
+    // press below the header to some other widget. Folding restores the
+    // header-only rect.
+    applyOpenGeometry(open);
+    // Repaint the whole (new) extent: header AND drop area.
     markDamage(geometry());
-    if (open || !m_itemChildrenStrong.empty()) {
-        const int dropH = static_cast<int>(m_items.size()) *
-                          kComboBoxDropItemHeightPx;
-        markDamage(CtRect{0, headerHeight(), geometry().width, dropH});
-    }
 }
 
 void CtComboBox::setGeometry(const CtRect& rect) {
     if (!assertSameThread())
         return;
-    CtWidgetBase::setGeometry(rect);
-    // Re-place the drop rows into the new rect (they are children of the
-    // combo, so they use the combo's local coordinate origin; the width
-    // follows the combo's width).
-    const int w = geometry().width;
-    for (std::size_t i = 0; i < m_itemChildrenStrong.size(); ++i) {
-        if (m_itemChildrenStrong[i])
-            m_itemChildrenStrong[i]->setGeometry(
-                CtRect{0, headerHeight() +
-                               static_cast<int>(i) * kComboBoxDropItemHeightPx,
-                       w, kComboBoxDropItemHeightPx});
-    }
+    // Remember the OWNER-provided (header-only) rect: applyOpenGeometry()
+    // derives the expanded extent from it.
+    m_headerRect = rect;
+    // Apply the CURRENT extent: while the list is open the widget keeps the
+    // expanded geometry (an owner relayout must not collapse the rows).
+    applyOpenGeometry(m_openState == OpenState::kOpen);
 }
 
 void CtComboBox::onMouseInput(const crisp::input::CtMousePayload& payload) {
@@ -116,9 +106,10 @@ void CtComboBox::onMouseInput(const crisp::input::CtMousePayload& payload) {
     if (payload.action != crisp::input::CtMouseAction::kPress)
         return;
 
-    // The header band is the top headerHeight() px of the widget rect.
-    const bool inHeader = localHitTest(payload.x, payload.y) &&
-                          payload.y < headerHeight();
+    // The header band is the top headerHeight() px of the widget rect. The
+    // open extent includes the rows, so localHitTest covers them too.
+    const bool inHeader = payload.y >= 0 && payload.y < headerHeight() &&
+                          payload.x >= 0 && payload.x < geometry().width;
     if (inHeader) {
         // Toggle: closed -> open, open -> closed (the contract says a
         // header press flips the state). Closing uses the same fold
@@ -184,16 +175,10 @@ void CtComboBox::setFocusFlag(bool focused) noexcept {
     const bool wasFocused = hasFocus();
     CtWidgetBase::setFocusFlag(focused);
     if (wasFocused && !focused && m_openState == OpenState::kOpen) {
-        // Fold the list WITHOUT emitting a semantic event (focus loss is
-        // not a selection change). The base has already written the
-        // kFocusOut trace record (setFocusFlag); the visibility + damage
-        // update happens here.
-        m_openState = OpenState::kClosed;
-        for (const auto& child : m_itemChildrenStrong) {
-            if (child)
-                child->setVisible(false);
-        }
-        markDamage(geometry());
+        // Fold through setOpen(): ONE fold path, so the damage covers the
+        // drop area and the geometry shrinks back (section 3.3). No
+        // semantic event is emitted (focus loss is not a selection change).
+        setOpen(false);
     }
 }
 
@@ -242,6 +227,34 @@ void CtComboBox::rebuildItemChildren() {
                                        static_cast<int>(i) * kComboBoxDropItemHeightPx,
                                 geometry().width, kComboBoxDropItemHeightPx});
         m_itemChildrenStrong.push_back(std::move(row));
+    }
+}
+
+int CtComboBox::dropHeight() const noexcept {
+    return static_cast<int>(m_items.size()) * kComboBoxDropItemHeightPx;
+}
+
+void CtComboBox::applyOpenGeometry(bool open) {
+    // Section 3.3: open = header + drop list; closed = header only. The
+    // owner's rect is the header rect (it lays the combo out like any other
+    // single-line control); the expanded extent is derived from it.
+    const CtRect base = m_headerRect.width > 0 || m_headerRect.height > 0
+                            ? m_headerRect
+                            : geometry();
+    if (open) {
+        CtWidgetBase::setGeometry(CtRect{base.x, base.y, base.width,
+                                        base.height + dropHeight()});
+    } else {
+        CtWidgetBase::setGeometry(base);
+    }
+    // Re-place the rows inside the (possibly new) extent.
+    const int w = geometry().width;
+    for (std::size_t i = 0; i < m_itemChildrenStrong.size(); ++i) {
+        if (m_itemChildrenStrong[i])
+            m_itemChildrenStrong[i]->setGeometry(
+                CtRect{0, headerHeight() +
+                               static_cast<int>(i) * kComboBoxDropItemHeightPx,
+                       w, kComboBoxDropItemHeightPx});
     }
 }
 

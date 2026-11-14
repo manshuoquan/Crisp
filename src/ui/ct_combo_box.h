@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "ct_paint_types.h" // kFixedLineHeightPx (sizeHint text metrics)
+#include "ct_extended_style_metrics.h"
 #include "ct_widget_base.h"
 
 namespace crisp::ui {
@@ -27,11 +28,6 @@ class CtPainter; ///< fwd: paint() takes the owner-provided painter (UI5)
 /// headerH + i * rowH and drawn with the same height, so the drop-down
 /// geometry stays consistent with the drawn rows.
 inline constexpr int kComboBoxDropItemHeightPx = kFixedLineHeightPx + 8;
-/// (UI6) Fixed arrow width (px) - shared with the style's
-/// extendedControlStyle default (U6-D6).
-inline constexpr int kComboBoxArrowWidthPx = 16;
-/// (UI6) Gap between the header text and the arrow (px, U6-D6 formula).
-inline constexpr int kComboBoxTextArrowGapPx = 6;
 
 /// (UI6) Combo box - explicit kClosed/kOpen state (U6-D5: the drop-down
 /// list is a set of CHILD widgets of the combo; collapsed = hidden,
@@ -141,6 +137,14 @@ private:
     /// The header height (the first drop item's row height).
     int headerHeight() const noexcept { return kComboBoxDropItemHeightPx; }
 
+    /// The drop list height (items x row height).
+    int dropHeight() const noexcept;
+
+    /// Apply the open/closed EXTENT to the widget geometry (section 3.3:
+    /// open = header + drop list, closed = header only). Derived from the
+    /// owner-provided header rect, and it re-places the drop rows.
+    void applyOpenGeometry(bool open);
+
     /// Commit the current index (emit the semantic event) and close.
     void commitSelection();
 
@@ -160,6 +164,9 @@ private:
     OpenState m_openState{OpenState::kClosed};
     /// The header placeholder text (shown when nothing is selected).
     std::u16string m_placeholder;
+    /// The OWNER-provided rect (header only). geometry() may be temporarily
+    /// expanded while the list is open, so the owner rect is kept here.
+    CtRect m_headerRect;
 };
 
 } // namespace crisp::ui

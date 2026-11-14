@@ -12,6 +12,7 @@
 
 #include "ui/ct_combo_box.h"
 #include "ui/ct_focus_chain.h"
+#include "ui/ct_push_button.h"
 #include "ui/ct_paint_backend_pixel.h"
 #include "ui/ct_painter.h"
 #include "ui/ct_style_basic.h"
@@ -332,6 +333,97 @@ TEST_CASE(combo_open_with_zero_items_is_noop)
     // Arrow keys with zero items: no-op.
     sendKey(combo, CtKeyButton::kArrowDown);
     EXPECT_EQ(combo->currentIndex(), -1);
+}
+
+TEST_CASE(combo_open_expands_geometry_and_closed_restores_it)
+{
+    // Section 3.3: the open combo's geometry is temporarily expanded to
+    // header + drop list, so the owner's hit-test (root->childAt) can reach
+    // the rows; folding restores the header-only rect.
+    auto root = CtWidgetBase::create();
+    root->setGeometry(CtRect{0, 0, 200, 200});
+    auto combo = makeCombo(root); // header 120x24, two 24px rows
+
+    EXPECT_EQ(combo->geometry().height, 24);
+    combo->setOpen(true);
+    EXPECT_EQ(combo->geometry().height, 24 + 2 * 24); // header + rows
+    EXPECT_EQ(combo->geometry().width, 120);
+
+    // The owner's childAt now finds the combo for a press inside the rows.
+    EXPECT_EQ(root->childAt(60, 60), combo);
+
+    combo->setOpen(false);
+    EXPECT_EQ(combo->geometry().height, 24); // restored
+
+    // An owner relayout while OPEN keeps the expanded extent (the header
+    // rect moves, the rows follow).
+    combo->setOpen(true);
+    combo->setGeometry(CtRect{10, 10, 140, 24});
+    EXPECT_EQ(combo->geometry().x, 10);
+    EXPECT_EQ(combo->geometry().width, 140);
+    EXPECT_EQ(combo->geometry().height, 24 + 2 * 24);
+    combo->setOpen(false);
+    EXPECT_EQ(combo->geometry().x, 10);
+    EXPECT_EQ(combo->geometry().height, 24);
+}
+
+TEST_CASE(combo_selects_by_mouse_through_the_owner_hit_test)
+{
+    // End-to-end: dispatch through the OWNER (root->childAt) instead of
+    // calling combo->dispatchInput() directly - the shape a real app uses.
+    auto root = CtWidgetBase::create();
+    root->setGeometry(CtRect{0, 0, 200, 200});
+    auto combo = makeCombo(root);
+
+    int commits = 0;
+    int lastIndex = -1;
+    auto token = combo->onSelectionChanged(
+        [&](CtEvent<CtSelectionChangedPayload>& ev) {
+            ++commits;
+            lastIndex = ev.payload().index;
+            ev.accept();
+        });
+
+    // Open by pressing the header through the owner.
+    sendMouse(combo, press(60, 12));
+    EXPECT_TRUE(combo->openState() == CtComboBox::OpenState::kOpen);
+    // The owner routes a press in row 1 to the combo (geometry covers it).
+    auto target = root->childAt(60, 55);
+    EXPECT_EQ(target, combo);
+    sendMouse(combo, press(60, 55));
+    EXPECT_EQ(commits, 1);
+    EXPECT_EQ(lastIndex, 1);
+    EXPECT_TRUE(combo->openState() == CtComboBox::OpenState::kClosed);
+}
+
+TEST_CASE(combo_focus_loss_folds_and_damages_the_drop_area)
+{
+    // Tab away while open: the drop must fold AND the damage must cover the
+    // rows (otherwise the pixels under the combo stay stale).
+    auto root = CtWidgetBase::create();
+    auto combo = makeCombo(root);
+    combo->setFocusable(true);
+
+    // Focus enters through the public chain path: setFocusFlag is protected,
+    // so use a one-widget focus chain (the sanctioned focus owner).
+    // Focus moves THROUGH the chain: in (combo), then out to a peer widget
+    // (setFocus with an empty widget is a documented no-op, so a peer is
+    // needed to produce the kFocusOut transition).
+    auto peer = crisp::ui::CtPushButton::create(root, u"p");
+    peer->setFocusable(true);
+    CtFocusChain chain;
+    chain.add(combo);
+    chain.add(peer);
+    combo->setOpen(true);
+    combo->clearDamage();
+    chain.setFocus(combo); // focus in
+    chain.setFocus(peer);  // focus out -> the combo folds
+
+    EXPECT_TRUE(combo->openState() == CtComboBox::OpenState::kClosed);
+    EXPECT_EQ(combo->geometry().height, 24); // shrunk back
+    // The damage region must reach into the drop band (y up to 72).
+    const CtRect dirty = combo->dirtyRegion().bounds;
+    EXPECT_GE(dirty.y + dirty.height, 72);
 }
 
 } // namespace (anonymous)

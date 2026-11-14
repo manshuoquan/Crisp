@@ -14,6 +14,7 @@
 #include "ui/ct_check_box.h"
 #include "ui/ct_paint_backend_pixel.h"
 #include "ui/ct_painter.h"
+#include "ui/ct_style.h"
 #include "ui/ct_style_basic.h"
 #include "ui/ct_widget_base.h"
 #include "event/ct_dispatcher.h"
@@ -31,6 +32,9 @@ using crisp::input::CtMouseButton;
 using crisp::input::CtMouseButtons;
 using crisp::input::CtMousePayload;
 using crisp::input::CtToggledPayload;
+using crisp::ui::CtButtonState;
+using crisp::ui::CtExtendedControlStyle;
+using crisp::ui::CtStyle;
 using crisp::ui::CtBasicStyle;
 using crisp::ui::CtCheckBox;
 using crisp::ui::CtColor;
@@ -84,13 +88,13 @@ TEST_CASE(checkbox_click_toggles_and_emits)
     });
 
     // A press INSIDE the box (the first 16px of the widget) toggles.
-    sendMouse(cb, press(3, 15));
+    sendMouse(cb, press(12, 15));
     EXPECT_TRUE(cb->isChecked());
     EXPECT_EQ(toggles, 1);
     EXPECT_TRUE(lastChecked);
 
     // A second press toggles back.
-    sendMouse(cb, press(3, 15));
+    sendMouse(cb, press(12, 15));
     EXPECT_FALSE(cb->isChecked());
     EXPECT_EQ(toggles, 2);
     EXPECT_FALSE(lastChecked);
@@ -147,7 +151,7 @@ TEST_CASE(checkbox_disabled_gate_rejects_input)
     // Disabled: dispatchInput gates the press - the machine never runs.
     cb->setEnabled(false);
     EXPECT_FALSE(cb->isEnabled());
-    sendMouse(cb, press(3, 15));
+    sendMouse(cb, press(12, 15));
     EXPECT_TRUE(cb->isChecked()); // unchanged (input rejected)
     EXPECT_EQ(toggles, 0);
 
@@ -156,7 +160,7 @@ TEST_CASE(checkbox_disabled_gate_rejects_input)
 
     // Re-enable: the click works again.
     cb->setEnabled(true);
-    sendMouse(cb, press(3, 15));
+    sendMouse(cb, press(12, 15));
     EXPECT_FALSE(cb->isChecked());
     EXPECT_EQ(toggles, 1);
 }
@@ -173,10 +177,10 @@ TEST_CASE(checkbox_toggled_payload_fields)
         ev.accept();
     });
 
-    sendMouse(cb, press(2, 10));
+    sendMouse(cb, press(12, 15));
     EXPECT_TRUE(last.checked);
 
-    sendMouse(cb, press(2, 10));
+    sendMouse(cb, press(12, 15));
     EXPECT_FALSE(last.checked);
 }
 
@@ -255,19 +259,96 @@ TEST_CASE(checkbox_click_hot_path_allocates_zero)
 
     // Warm-up: construction + one full toggle (the semantic dispatcher
     // is created lazily on first emit - warm it before arming).
-    sendMouse(cb, press(3, 12));
-    sendMouse(cb, press(3, 12));
+    sendMouse(cb, press(12, 15));
+    sendMouse(cb, press(12, 15));
     cb->clearDamage();
 
     // Armed hot path: a click toggle performs ZERO heap allocations.
     g_allocCount.store(0, std::memory_order_relaxed);
     g_counting.store(true, std::memory_order_relaxed);
     for (int i = 0; i < 50; ++i)
-        sendMouse(cb, press(3, 12));
+        sendMouse(cb, press(12, 15));
     g_counting.store(false, std::memory_order_relaxed);
     const std::size_t allocs = g_allocCount.load(std::memory_order_relaxed);
 
     EXPECT_EQ(allocs, 0u);
+}
+
+TEST_CASE(checkbox_hit_area_matches_the_painted_box)
+{
+    // Section 3.1: the clickable area IS the painted box. Regression: the
+    // old hit-test started at x = 0 with a hard-coded 16px width, so the
+    // left padding toggled and the box's right edge did not.
+    auto root = CtWidgetBase::create();
+    auto cb = CtCheckBox::create(root, u"Hi");
+    cb->setGeometry(CtRect{0, 0, 80, 24});
+
+    // The default style puts the box at x = 9 (frame.width / 2 = 18/2),
+    // 16px wide: x in [9, 25), y in [4, 20).
+    // 1. padding left of the box: NOT a toggle.
+    sendMouse(cb, press(4, 12));
+    EXPECT_FALSE(cb->isChecked());
+    // 2. the box's right half: toggles (the old code stopped at 16).
+    sendMouse(cb, press(22, 12));
+    EXPECT_TRUE(cb->isChecked());
+    // 3. vertically outside the box but inside the widget: NOT a toggle.
+    sendMouse(cb, press(12, 1));
+    EXPECT_TRUE(cb->isChecked());
+    // 4. the text area right of the box: NOT a toggle.
+    sendMouse(cb, press(40, 12));
+    EXPECT_TRUE(cb->isChecked());
+}
+
+TEST_CASE(checkbox_hit_area_follows_a_style_chosen_box_size)
+{
+    // The style's checkBoxBoxSizePx must move the box AND its hit area
+    // together (U6-D6 "the style sizes are consumed").
+    class CtTinyBoxStyle final : public CtStyle {
+    public:
+        CtColor textColor(const CtWidgetBase& w) const noexcept override {
+            return m_base.textColor(w);
+        }
+        CtColor backgroundColor(const CtWidgetBase& w) const noexcept override {
+            return m_base.backgroundColor(w);
+        }
+        CtColor borderColor(const CtWidgetBase& w) const noexcept override {
+            return m_base.borderColor(w);
+        }
+        int borderWidth(const CtWidgetBase& w) const noexcept override {
+            return m_base.borderWidth(w);
+        }
+        CtColor textColorForState(const CtWidgetBase& w,
+                                  CtButtonState s) const noexcept override {
+            return m_base.textColorForState(w, s);
+        }
+        CtSize sizeHint(const CtWidgetBase& w) const noexcept override {
+            return m_base.sizeHint(w);
+        }
+        CtExtendedControlStyle extendedControlStyle(
+            const CtWidgetBase& w) const noexcept override {
+            CtExtendedControlStyle ext = m_base.extendedControlStyle(w);
+            ext.checkBoxBoxSizePx = 8; // half the default
+            return ext;
+        }
+
+    private:
+        CtBasicStyle m_base;
+    };
+
+    auto root = CtWidgetBase::create();
+    auto cb = CtCheckBox::create(root, u"Hi");
+    cb->setGeometry(CtRect{0, 0, 80, 24});
+    CtTinyBoxStyle tiny;
+    cb->setStyle(&tiny);
+
+    // Box: x in [9, 17), y centered: (24-8)/2 = 8 -> [8, 16).
+    // A press at x = 20 is OUTSIDE the smaller box (it would be inside the
+    // default 16px box) -> no toggle.
+    sendMouse(cb, press(20, 12));
+    EXPECT_FALSE(cb->isChecked());
+    // The centre of the smaller box toggles.
+    sendMouse(cb, press(12, 12));
+    EXPECT_TRUE(cb->isChecked());
 }
 
 } // namespace (anonymous)

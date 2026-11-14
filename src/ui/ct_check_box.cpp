@@ -45,17 +45,33 @@ void CtCheckBox::setText(std::u16string text) {
     markDamage(geometry());
 }
 
+int CtCheckBox::boxSize() const noexcept {
+    const int styled = effectiveStyle().extendedControlStyle(*this)
+                           .checkBoxBoxSizePx;
+    return styled > 0 ? styled : kCheckBoxBoxSizePx;
+}
+
+CtRect CtCheckBox::boxRect(const CtRect& rect) const noexcept {
+    // Widget-local rect: the box sits at the left of the content area
+    // (after the style's horizontal frame) and is vertically centered.
+    const CtSize frame = effectiveStyle().sizeHint(*this);
+    const int size = boxSize();
+    return CtRect{rect.x + frame.width / 2,
+                  rect.y + (rect.height - size) / 2, size, size};
+}
+
 void CtCheckBox::onMouseInput(const crisp::input::CtMousePayload& payload) {
-    // A press inside the box toggles the checked state. Coordinates are
-    // WIDGET-LOCAL (crisp::input contract); the box is the first
-    // checkBoxBoxSizePx x checkBoxBoxSizePx square of the widget.
+    // A press inside the BOX toggles the checked state (section 3.1).
+    // Coordinates are widget-local, and the hit-test uses the very same
+    // boxRect() the painter uses — so a style-chosen box size moves both
+    // the ink and the clickable area together.
     if (payload.action != crisp::input::CtMouseAction::kPress)
         return;
     if (!localHitTest(payload.x, payload.y))
         return;
-    // The box occupies the left edge of the widget (before the text gap).
-    if (payload.x >= kCheckBoxBoxSizePx)
-        return; // press on the text area: not a box toggle
+    const CtRect local{0, 0, geometry().width, geometry().height};
+    if (!boxRect(local).contains(payload.x, payload.y))
+        return; // press outside the box: not a toggle
     setCheckedInternal(!m_checked);
 }
 
@@ -70,18 +86,14 @@ void CtCheckBox::setCheckedInternal(bool next) {
 }
 
 CtSize CtCheckBox::sizeHint(CtPaintBackend& backend) const noexcept {
-    // U6-D6 formula: box (16) + text gap (6) + text metrics + style frame.
+    // U6-D6 formula: box + text gap + text metrics + style frame.
     const CtStyle& s = effectiveStyle();
     const CtSize frame = s.sizeHint(*this);
-    // The box edge comes from the style (extendedControlStyle, U6-D6); a
-    // style leaving the field at its zero default falls back to the shared
-    // constant (a zero-size box would be invisible).
-    const int styledBox = s.extendedControlStyle(*this).checkBoxBoxSizePx;
-    const int boxSize = styledBox > 0 ? styledBox : kCheckBoxBoxSizePx;
+    const int boxEdge = boxSize();
     CtPaintMetrics metrics;
     if (!backend.fontMetrics(CtFont{}, m_text, metrics))
         return CtSize{}; // no text support: zero hint
-    return CtSize{boxSize + kCheckBoxTextGapPx + metrics.width + frame.width,
+    return CtSize{boxEdge + kCheckBoxTextGapPx + metrics.width + frame.width,
                   metrics.height + frame.height};
 }
 
@@ -108,15 +120,10 @@ void CtCheckBox::paint(CtPainter& painter, const CtRect& rect) const {
     // vertically centered on the line. The content area starts after the
     // style's horizontal frame (padding+border, WARN-1 - same inset rule
     // as CtLineEdit's text origin).
-    const CtSize frame = s.sizeHint(*this);
-    // The box edge comes from the style (extendedControlStyle, U6-D6); a
-    // style leaving the field at its zero default falls back to the shared
-    // constant (a zero-size box would be invisible).
-    const int styledBox = ext.checkBoxBoxSizePx;
-    const int boxSize = styledBox > 0 ? styledBox : kCheckBoxBoxSizePx;
-    const int boxX = rect.x + frame.width / 2;
-    const int boxY = rect.y + (rect.height - boxSize) / 2;
-    const CtRect box{boxX, boxY, boxSize, boxSize};
+    // The box geometry comes from boxRect() — the same rect the hit-test
+    // uses (section 3.1: ink and clickable area cannot diverge).
+    const CtRect box = boxRect(rect);
+    const int boxEdge = box.width;
     painter.fillRect(box, ext.checkBoxBoxFill);
     painter.fillRect(CtRect{box.x, box.y, box.width, 1}, ext.checkBoxBoxBorder);
     painter.fillRect(CtRect{box.x, box.bottom() - 1, box.width, 1}, ext.checkBoxBoxBorder);
@@ -127,8 +134,8 @@ void CtCheckBox::paint(CtPainter& painter, const CtRect& rect) const {
     if (m_checked) {
         // The mark inset scales with the box so a smaller style box still
         // shows a visible mark (3px at the default 16px box).
-        const int inset = boxSize / 5;
-        const int markLen = boxSize - 2 * inset;
+        const int inset = boxEdge / 5;
+        const int markLen = boxEdge - 2 * inset;
         if (markLen > 0) {
             painter.fillRect(
                 CtRect{box.x + inset, box.y + inset, markLen, markLen},

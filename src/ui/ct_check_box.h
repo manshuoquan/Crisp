@@ -13,6 +13,7 @@
 #include <string>
 
 #include "ct_paint_types.h"  // kFixedLineHeightPx (sizeHint text metrics)
+#include "ct_extended_style_metrics.h"
 #include "ct_widget_base.h"
 
 namespace crisp::ui {
@@ -76,6 +77,16 @@ protected:
     void onMouseInput(const crisp::input::CtMousePayload& payload) override;
 
 private:
+    /// The box geometry within `rect` (widget-local). THE single source of
+    /// truth for the box: paint, sizeHint and the hit-test all go through
+    /// it, so a style-chosen box size can never disagree with the input
+    /// area (UI6 section 3.1).
+    CtRect boxRect(const CtRect& rect) const noexcept;
+
+    /// The effective box edge (px): the style's extendedControlStyle value,
+    /// falling back to kCheckBoxBoxSizePx when a style leaves it at zero.
+    int boxSize() const noexcept;
+
     /// Transition the explicit checked state; marks damage on change and
     /// emits the semantic event. NOT noexcept: emitSemantic invokes the
     /// user handler (std::function), which may throw.
@@ -87,11 +98,5 @@ private:
     bool m_checked = false;
 };
 
-/// (UI6) Fixed checkbox box size (px) - shared with the style's
-/// extendedControlStyle default (U6-D6; must not drift from
-/// CtExtendedControlStyle::checkBoxBoxSizePx).
-inline constexpr int kCheckBoxBoxSizePx = 16;
-/// (UI6) Gap between the box and the label text (px, U6-D6 formula).
-inline constexpr int kCheckBoxTextGapPx = 6;
 
 } // namespace crisp::ui

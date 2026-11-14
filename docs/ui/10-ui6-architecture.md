@@ -33,7 +33,8 @@
 | 1 | 03 §1 高级容器"暂不重写" | UI6 **仍不重写**容器；只新增 3 个非容器扩展控件 | 保持范围纪律；滚动容器需复杂 hit-test/视口裁剪，非 UI6 可选范围 |
 | 2 | 03 未定声明式工具形态 | **独立 host 生成器**（`tools/ui6_builder/`，C++17 可执行）→ CMake 生成规则产 .h | 对齐"编译期生成"；行式 DSL 无解析器依赖（§4） |
 | 3 | 03 未列新语义载荷 | `CtToggledPayload`/`CtScrollChangedPayload`/`CtSelectionChangedPayload` 三个新载荷（`crisp::input`，CRISP_EVENT_TYPE） | UI6 控件语义事件需要（仿 UI4 §3.2） |
-| 4 | Qt uic 用 XML | **行式 DSL（非 XML）**：C++17 无第三方 XML 解析器；手写词法/递归下降解析器约 200 行即可，且有界可测 | 避免 XML 依赖与解析开销（03 原则：无运行期解析） |
+| 4 | §3.2 轨道点击（thumb 外） | **不跳转**（no-op）——UI6 只做 thumb 拖拽，保持控件最小 | U6-D4 范围纪律；后续若需 page-on-track 再加 |
+| 5 | Qt uic 用 XML | **行式 DSL（非 XML）**：C++17 无第三方 XML 解析器；手写词法/递归下降解析器约 200 行即可，且有界可测 | 避免 XML 依赖与解析开销（03 原则：无运行期解析） |
 
 ---
 
@@ -75,7 +76,7 @@ sizeHint：固定厚度（kScrollBarThicknessPx=16）× 长度（横向 100 / �
 ```
 状态：kClosed（折叠）/ kOpen（展开）——显式状态，数据可测
 折叠态：显示当前项文本（label 式绘制，frame + 下拉箭头）
-展开态：combo 几何临时扩展 = 头部 + 下拉列表区域；列表项是 combo 的 CHILDREN
+展开态：combo 几何**临时扩展** = 头部 + 下拉列表区域（`applyOpenGeometry()`，收起时还原为 owner 给的头部矩形 `m_headerRect`）；列表项是 combo 的 CHILDREN
        （CtWidgetBase 对象树弱引用；折叠态 hidden、展开态 visible + 子布局 relayout）
 输入：onMouseInput — 头部点击 → 切换 kClosed/kOpen；展开态经 childAt 命中列表项
       （坐标换算为 widget-local 后）→ 选择收起 + CtSelectionChangedPayload
@@ -188,7 +189,7 @@ inline CtMyDialogUi buildMyDialogUi(
 > - 生成代码只调既有公共 API，无 moc/qmake、无宏魔法、无运行时 DSL；**不生成控件类型定义**（对齐原则 6：无 moc/qmake 式框架生成，生成物 = 手写等价的原生 C++）。
 > - 布局 relayout 由**调用方**显式调用（对齐 UI4 §3.3：无 invalidate 递归）。
 > - 生成器保证单函数 ≤60 行：超长窗口拆多个 `buildXxxSubtree` inline 函数（生成器按子布局边界自动拆分）。
-> - 生成代码同样过代码审计（生成器对产出具做校验：未知控件名/重复 id → **生成期报错退出非零**；生成头含 `static_assert` 防 id 重复）。
+> - 生成代码同样过代码审计（生成器对产出具做校验：未知控件名 / 重复 id / 保留字 id（`root`、`ui`、`parent`、C++ 关键字）→ **生成期报错退出非零**）。生成头**不再**放恒真 `static_assert`（恒真断言无防护价值，重复 id 由生成期非零退出保证）。
 > - 输入归一化（U6-D8）：UTF-8 无 BOM、LF、`#` 注释剥离、行尾空白裁剪、连续空行合并——保证同一 .ui 两次生成字节一致。
 
 ### 3.6 新控件 style 查询面与 sizeHint（UI5 开放问题 #7 落地）
@@ -250,6 +251,11 @@ virtual CtExtendedControlStyle extendedControlStyle(const CtWidgetBase& w) const
 | U6-D7 | 外部点击收起 | **明确不做**（O4 契约下控件只收路由给自己的载荷；CRISP 无全局输入路由钩子）；收起 = 选择/Escape/Tab 焦点链离开 | 登记偏差；未来若需加全局路由钩子（不在 UI6 范围） |
 | U6-D8 | 生成器确定性 | **输入归一化**（UTF-8 无 BOM、LF、注释剥离、尾随空白裁剪、连续空行合并）保证两次生成字节一致 | §4 验收"确定性"前置 |
 | U6-D9 | combo 需要感知 owner relayout / 焦点离开 | **`CtWidgetBase::setGeometry` 与 `setFocusFlag` 改为 `virtual`**（基类实现不变，派生 override 调用基类后再处理下拉行重排 / 焦点离开收起） | 编码期发现：combo 的 drop 行是 combo 自己的子控件，必须随 owner relayout 重排；Tab 离开收起需观察 kFocusOut。两处均保留基类默认行为，零破坏 |
+| U6-D11 | combo 展开态几何 | **展开时 `geometry()` 临时扩展为 头部+列表，收起还原**（`m_headerRect` 保存 owner 给的头部矩形）。理由：O4 路由是 `root->childAt()`，只有 combo 自身矩形覆盖下拉区时真实应用才能用鼠标选值；审查发现 §3.3 与 U6-D10 冲突，以此条统一 | 审查裁决 |
+| U6-D12 | checkbox 命中区 | **命中区 = 绘制框**（`boxRect()` 单点定义，paint/sizeHint/hit-test 共用），不再用 x<常量 的近似 | 审查发现点 padding 也切换、点框右半不切换 |
+| U6-D13 | style 层不得依赖控件 | 扩展控件尺寸常量下沉到中性头 `ct_extended_style_metrics.h`；`ct_style_basic.h` 不再 include 任何控件头 | 审查发现层次倒置 |
+| U6-D14 | 生成器输出定位 | 生成器接受**完整输出路径**并校验文件 stem 与 window 名一致；CMake 传精确路径，OUTPUT 不会与实际产物脱节 | 审查发现 CMake OUTPUT 由 .ui 文件名推得、工具却按 window 名写 |
+| U6-D15 | 生成器无全局可变状态 | one-token pushback 收进 `CtUi6Lexer`（`take()`/`unread()`/`resetPushback()`），删除文件作用域 `g_unread` | style-guide 禁止全局可变状态 |
 | U6-D10 | combo 展开态命中测试边界 | 展开态 **不走 `localHitTest`**（drop 行在 combo 自身 rect 之外），直接 `childAt`；折叠态仍 `localHitTest + y < headerHeight()` | 编码期修正：先做局部命中会丢弃落在 rect 外的 drop 行点击（测试 `combo_mouse_click_opens_then_item_pick_commits` 暴露） |
 
 ---
