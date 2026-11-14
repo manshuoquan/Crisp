@@ -184,13 +184,13 @@
 |------|--------|------|
 | `event_tests` | 49 | M1 同步 + M2 异步核心 |
 | `thread_tests` | 37 | MT1-MT3 |
-| `ui_tests` | 121 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式 + UI6 扩展控件（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比） |
+| `ui_tests` | 133 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式 + UI6 扩展控件（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比、combo 展开态几何/命中/焦点收起、checkbox 命中区=绘制框） |
 | `ui3_platform_tests` | 11 | Win32 消息映射 + 双击回归 + 平台窗口 + GDI 全链路 |
 | `ui3_qt_mapper_tests` | 7 | Qt 桥映射 + 跨模式一致性 + 零分配 |
 | `qt_bridge_tests` | 30 | M3/M4 桥 + 翻译器 + 事件源 |
 | `dual_run_qt` / `dual_run_bridge` / `dual_compare` | 3 | M3/M4 双后端字节比对 |
 | `dual_run_ui_win32` / `dual_run_ui_qt` / `dual_ui_compare` | 3 | O4 控件树级双跑：同一控件树双模式字节一致（text/timestamp 排除） |
-| `ui6_builder_tests` | 9 | 生成器三段（词法/语法/生成）+ U6-D8 确定性 + 非法 DSL 拒绝 |
+| `ui6_builder_tests` | 15 | 生成器三段（词法/语法/生成）+ U6-D8 确定性 + 非法 DSL 拒绝 + UTF-8 码点/引号内 #/递归深度/保留字 id + 黄金字节输出 |
 | `ui6_golden_tests` | 2 | 生成头编译 + 构建完整控件树（结构/id/文本/checked/items） |
 
 **ctest 总计：14/14 通过（100%）**（注册来源：`tests/{event,thread,ui,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 14 个 add_test）。
@@ -201,8 +201,8 @@
 
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
-| UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ✅ 已落地 |
-| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + D3D11/OpenGL 后端）+ 渲染目标/纹理/管线状态 + 与 `CtPaintBackend` 的桥接 | 🔜 **下一阶段（规划中）** |
+| UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ✅ 已落地（审计+审查修复完成） |
+| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ glyph atlas + 合批 + 与 `CtPaintBackend` 的桥接 | 📐 **方案 rev.2 待架构复审**（[11-rhi-architecture.md](./ui/11-rhi-architecture.md)） |
 | MT4 | work-stealing / `CtPromise<T>` | ⬜ 可选 |
 | 事件系统加固 | 对象池、flat-map、`CtOpaqueEvent` | ⬜ |
 | 跨平台 | Qt 宿主模式完整双跑（非 Win32 环境验证） | ⬜ |
