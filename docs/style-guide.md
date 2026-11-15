@@ -144,3 +144,18 @@ class CtTimerSource;    // 定时器源
 - [ ] 没用 `std::filesystem`（工具链 bug）？
 - [ ] 线程语义有注释（线程安全/非线程安全）？
 - [ ] 构建：CMake + MinGW，并行度 ≤ 2（防 OOM）？
+
+---
+
+## 7. 已登记的唯一豁免：`CtGlApi` 成员不加 `m_` 前缀
+
+> 依据：`docs/ui/12-rhi4-opengl-architecture.md` §4.4。
+
+`crisp::rhi::gl::CtGlApi` 是**外部 API（OpenGL）的 ABI 镜像表**，成员名与 GL 入口名逐字相同（`glDrawArrays`、`glBufferSubData` …），目的是让 grep 一个符号能同时命中声明与调用点。给它加 `m_` 会让这张表失去"镜像"语义，也让与 GL 文档的逐行比对无法进行。
+
+| 项 | 规定 |
+|----|------|
+| 豁免范围 | **仅** `CtGlApi` 的成员变量 |
+| 前提 | 该结构体**只做函数指针表**，不含任何项目自有状态 |
+| 审计口径 | code auditor 对 `CtGlApi` 成员不加 `m_` **不得**判 `[MUST]`；对其他任何类仍按 `m_` 规范判 |
+| 新增豁免 | 必须在本节登记，不得由编码 agent 单方面声明 |

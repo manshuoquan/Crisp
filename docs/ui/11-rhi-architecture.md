@@ -850,7 +850,7 @@ flushBatch():
 | 输入坐标 | `CtPaintCmd` 设备像素整数（UI2 D3 已折算 translate） |
 | 顶点坐标 | `float(x)`、`float(y)`，**无半像素偏移**（quad 覆盖 `[x, x+w) × [y, y+h)`） |
 | 纹理坐标 | `u = 0..1`，**NEAREST** 采样，`uv = (px + 0.5) / size` |
-| Y 方向 | 统一 **Y 向下**（与 UI2 一致）；D3D11 视口直接匹配，OpenGL 在投影里翻转 |
+| Y 方向 | 统一 **Y 向下**（与 UI2 一致）；D3D11 视口直接匹配。OpenGL 的精确写法见 **12 §6.1**（投影取 `ndc.y = 2y/h - 1`，使 UI y ≡ GL 窗口 y；读出路径零翻转，窗口坐标中整幅镜像由 RHI5 present 处理） |
 | 视口 | `(0,0,surfaceW,surfaceH)`；scissor = damage rect |
 | DPI | 首版 1:1；尺寸变化走 §5.5 的单一入口 `resizeSurface`（**不**直接调设备 `resizeTarget`） |
 
@@ -1230,7 +1230,7 @@ endif()
 | **RHI1b** | `CtGlyphRasterizer` 接口 + stub + `CtGlyphAtlas`（两页）+ 文本批 | atlas 缓存/页满/预乘采样；文本批 UV 落在 cell 内；`glyphsSkipped` 可观测 |
 | **RHI2** | D3D11 设备（离屏 → 读回） | `rhi_pixel_compare`：D3D11 vs Ref 逐像素一致（仅不透明实心） |
 | **RHI3** | D3D11 窗口 present + `resizeTarget` | 真实窗口冒烟；present 失败 → J2（逻辑已由 Null 注入用例覆盖） |
-| **RHI4** | OpenGL 设备 | 同 RHI2（跨后端一致） |
+| **RHI4** | OpenGL 设备 | 同 RHI2（跨后端一致）；**权威规范见 [12-rhi4-opengl-architecture.md](./12-rhi4-opengl-architecture.md)**（离屏 only；投影方向/loader 清单/`kUnsupportedOperation` 以 12 为准） |
 | RHI5（可选） | MSAA / D3D12 / Vulkan | — |
 
 **RHI1 拆 1a/1b**（rev.1 单里程碑过大，且 1b 依赖当时未定义的 rasterizer 接口）。

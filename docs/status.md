@@ -202,7 +202,7 @@
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
 | UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ✅ 已落地（审计+审查修复完成） |
-| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | 🚧 **RHI1a 已落地**（Null 捕获 + Ref 光栅 + 实心路径合批；方案 rev.6 通过架构审查） |
+| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | 🚧 **RHI1a/1b + RHI2/RHI3 已落地**；**RHI4 架构审查通过**（`docs/ui/12-rhi4-opengl-architecture.md` rev.7，OpenGL 3.3 core 离屏，待编码） |
 | MT4 | work-stealing / `CtPromise<T>` | ⬜ 可选 |
 | 事件系统加固 | 对象池、flat-map、`CtOpaqueEvent` | ⬜ |
 | 跨平台 | Qt 宿主模式完整双跑（非 Win32 环境验证） | ⬜ |
