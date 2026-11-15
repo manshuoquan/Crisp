@@ -2,7 +2,9 @@
 //
 // RHI2: off-screen rendering + readback, so the GPU output can be compared
 // pixel by pixel against the CPU reference device
-// (docs/ui/11-rhi-architecture.md section 11). The window swap chain is RHI3.
+// (docs/ui/11-rhi-architecture.md section 11). RHI3 adds the window swap
+// chain and present: the HWND is BORROWED from UI3's CtPlatformWindow - the
+// RHI owns the swap chain, never the window (section 6).
 //
 // Design notes:
 //  - the backend owns an INTERNAL STREAMING vertex buffer (section 4.6): the
@@ -28,6 +30,8 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
+#include <dxgi1_2.h> // IDXGISwapChain1 / CreateSwapChainForHwnd (RHI3)
+#include <windows.h> // HWND (the surface handle)
 
 namespace crisp::rhi {
 
@@ -213,6 +217,24 @@ struct CtRenderDeviceD3D11::Impl {
     ComPtr<ID3D11VertexShader> glyphVs;
     ComPtr<ID3D11PixelShader> glyphPs;
 
+    /// RHI3: the window surface. `hwnd` is borrowed from UI3's
+    /// CtPlatformWindow; the swap chain is owned here.
+    HWND hwnd = nullptr;
+    ComPtr<IDXGISwapChain1> swapChain;
+    ComPtr<ID3D11Texture2D> backBuffer; ///< the CURRENT swap-chain image
+    int swapW = 0;
+    int swapH = 0;
+
+    /// The swap interval requested at create() (CtRhiDeviceDesc::swapInterval,
+    /// default 1 = vsync). Forwarded to Present.
+    UINT swapInterval = 1u;
+
+    /// The damage rect handed to blit(), kept for API compatibility. On the
+    /// DISCARD chain the whole target is copied (section 5.0), so it is not
+    /// forwarded to Present.
+    CtRhiRect presentDirty{};
+    bool presentDirtyValid = false;
+
     CtRhiSize size{};
     ID3D11Texture2D* currentTarget = nullptr; ///< NOT owned (the caller's)
     bool inFrame = false;
@@ -220,6 +242,11 @@ struct CtRenderDeviceD3D11::Impl {
     /// Readback support: a CPU-visible staging copy plus its pixel store.
     mutable ComPtr<ID3D11Texture2D> readback;
     mutable std::vector<std::uint8_t> readbackPixels;
+    /// The color target size of the CURRENT frame (from beginFrame). blit
+    /// checks it against the swap chain size before CopyResource (mismatched
+    /// dimensions fail, audit WARN-1 rev.1).
+    int targetW = 0;
+    int targetH = 0;
     /// The target of the LAST frame: readRenderTarget copies from it
     /// (beginFrame/endFrame only borrow the caller's texture).
     ID3D11Texture2D* lastTarget = nullptr; ///< NOT owned
@@ -264,6 +291,8 @@ std::unique_ptr<CtRenderDeviceD3D11> CtRenderDeviceD3D11::create(
     }
 
     impl->size = desc.surfaceSize;
+    impl->swapInterval =
+        desc.swapInterval > 0 ? static_cast<UINT>(desc.swapInterval) : 0u;
 
     // Streaming vertex buffer: one, internal, never exposed (section 4.6).
     D3D11_BUFFER_DESC bd{};
@@ -371,24 +400,195 @@ bool CtRenderDeviceD3D11::supports(CtRhiFeature f) const noexcept {
 }
 
 CtRhiError CtRenderDeviceD3D11::attachSurface(
-    const CtRhiSurfaceHandle& /*h*/) noexcept {
-    // RHI3 adds the swap chain; RHI2 renders off-screen only.
+    const CtRhiSurfaceHandle& h) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
+    // RHI3: bind a window. The HWND is BORROWED from UI3's CtPlatformWindow
+    // - the RHI never owns it (section 6).
+    auto* hwnd = static_cast<HWND>(h.native);
+    if (!hwnd || !IsWindow(hwnd))
+        return CtRhiError::kSurfaceNotAttached;
+
+    // Commit the window binding only AFTER the swap chain exists: if
+    // creation fails the device keeps its previous state (no "bound but
+    // chainless" zombie that would report kSwapChainFailure forever).
+    // recreateSwapChain() reads m_impl->hwnd, so stage it, then roll back
+    // on failure.
+    HWND previous = m_impl->hwnd;
+    m_impl->hwnd = hwnd;
+    const CtRhiError err = recreateSwapChain();
+    if (err != CtRhiError::kOk)
+        m_impl->hwnd = previous;
+    return err;
+}
+
+/// Fill `swapDesc` from the CURRENT client area of the attached window.
+/// Returns false (and leaves `w`/`h` untouched) when the rect is unusable.
+static bool swapChainSize(HWND hwnd, int& w, int& h) noexcept {
+    if (!hwnd)
+        return false;
+    RECT rc{};
+    if (!GetClientRect(hwnd, &rc))
+        return false;
+    w = rc.right - rc.left;
+    h = rc.bottom - rc.top;
+    return w > 0 && h > 0;
+}
+
+/// Resolve the DXGI factory that created the adapter of the device.
+static bool getDxgiFactory(ID3D11Device* device,
+                           ComPtr<IDXGIFactory2>& factory) noexcept {
+    ComPtr<IDXGIDevice> dxgiDevice;
+    if (FAILED(device->QueryInterface(__uuidof(IDXGIDevice),
+                                      reinterpret_cast<void**>(
+                                          dxgiDevice.put()))))
+        return false;
+    ComPtr<IDXGIAdapter> adapter;
+    if (FAILED(dxgiDevice->GetAdapter(adapter.put())))
+        return false;
+    return SUCCEEDED(adapter->GetParent(
+        __uuidof(IDXGIFactory2), reinterpret_cast<void**>(factory.put())));
+}
+
+CtRhiError CtRenderDeviceD3D11::recreateSwapChain() noexcept {
+    if (!m_impl->hwnd)
+        return CtRhiError::kSurfaceNotAttached;
+
+    // The back buffer must match the client area, not the requested size:
+    // the OS may have adjusted the window.
+    // Failure paths leave all bound state untouched: the PREVIOUS chain (and
+    // its size) stays authoritative. m_impl->size deliberately keeps the old
+    // value - it describes the chain that is still bound, so readback/blit
+    // remain consistent with the surviving chain.
+    int w = 0;
+    int h = 0;
+    if (!swapChainSize(m_impl->hwnd, w, h))
+        return CtRhiError::kTargetSizeInvalid;
+
+    ComPtr<IDXGIFactory2> factory;
+    if (!getDxgiFactory(m_impl->device.get(), factory))
+        return CtRhiError::kDeviceCreationFailed;
+
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    desc.Width = static_cast<UINT>(w);
+    desc.Height = static_cast<UINT>(h);
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    // DISCARD (bitblt model) with 2 buffers: the most broadly compatible
+    // swap effect for D3D11. FLIP_SEQUENTIAL was tried first (the modern
+    // path), but Present1 crashes inside dxgi.dll on this machine (Intel
+    // Iris Xe, 32-bit MinGW, interactive session) whenever the present is
+    // actually executed - dirty-rect variants return INVALID_CALL (MSDN:
+    // dirty rects are bitblt-only) and clean Present1 calls crash the
+    // driver path. DISCARD accepts any SyncInterval without ALLOW_TEARING,
+    // keeps the back buffer across Present (the persistent color target +
+    // whole-target blit of section 5.0 remains correct and conservative),
+    // and present uses the classic IDXGISwapChain::Present.
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    desc.Scaling = DXGI_SCALING_STRETCH;
+    // No ALLOW_TEARING needed on a DISCARD chain: any SyncInterval works.
+
+    // Build the NEW chain BEFORE releasing the old one. If creation fails
+    // the previous chain (and its image) survives, so a bound window never
+    // ends up with a missing swap chain (audit MUST-2, rev.1).
+    ComPtr<IDXGISwapChain1> fresh;
+    if (FAILED(factory->CreateSwapChainForHwnd(
+            m_impl->device.get(), m_impl->hwnd, &desc, nullptr, nullptr,
+            fresh.put())))
+        return CtRhiError::kSwapChainFailure;
+
+    // Never let DXGI intercept Alt+Enter: the window is owned by UI3.
+    // Best-effort: association is advisory and its failure is non-fatal.
+    factory->MakeWindowAssociation(m_impl->hwnd, DXGI_MWA_NO_ALT_ENTER);
+
+    ComPtr<ID3D11Texture2D> image;
+    if (FAILED(fresh->GetBuffer(0, __uuidof(ID3D11Texture2D),
+                                reinterpret_cast<void**>(image.put()))))
+        return CtRhiError::kSwapChainFailure;
+
+    // Everything succeeded: swap the new chain in. The old image is dropped
+    // with the old chain (ComPtr::reset on assignment).
+    m_impl->swapChain = std::move(fresh);
+    m_impl->backBuffer = std::move(image);
+    m_impl->swapW = w;
+    m_impl->swapH = h;
+    m_impl->size = CtRhiSize{w, h};
+    m_impl->readback.reset(); // recreate lazily at the new size
     return CtRhiError::kOk;
 }
 
-void CtRenderDeviceD3D11::detachSurface() noexcept {}
+void CtRenderDeviceD3D11::detachSurface() noexcept {
+    if (!m_affinity.assertSameThread())
+        return; // void contract: fail silently off-thread
+    // Release the chain BEFORE forgetting the window (section 6: the RHI
+    // never owns the HWND, but it does own the chain).
+    m_impl->backBuffer.reset();
+    m_impl->swapChain.reset();
+    m_impl->hwnd = nullptr;
+    m_impl->swapW = 0;
+    m_impl->swapH = 0;
+    // The color target / lastTarget reference the CALLER's texture: they
+    // must not survive a detach, or the next frame could borrow a stale image.
+    m_impl->currentTarget = nullptr;
+    m_impl->lastTarget = nullptr;
+    m_impl->inFrame = false;
+}
 
 CtRhiError CtRenderDeviceD3D11::resizeTarget(int w, int h) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (w <= 0 || h <= 0)
         return CtRhiError::kTargetSizeInvalid;
-    m_impl->size = CtRhiSize{w, h};
-    m_impl->readback.reset(); // recreate lazily at the new size
+
+    if (m_impl->swapChain) {
+        // With a window attached the chain decides the size: ResizeBuffers
+        // keeps the SAME chain object alive. A rebuild (CreateSwapChainFor
+        // Hwnd) must NOT be attempted here - DXGI allows exactly one chain
+        // per window, so the old chain would have to be released first,
+        // which is exactly the "bound window loses its chain" hazard the
+        // build-then-release ordering in recreateSwapChain exists to prevent.
+        // The caller's w/h are advisory; the real client area is read from
+        // the window.
+        int cw = 0;
+        int ch = 0;
+        if (!swapChainSize(m_impl->hwnd, cw, ch))
+            return CtRhiError::kTargetSizeInvalid;
+        const HRESULT hr = m_impl->swapChain->ResizeBuffers(
+            2, static_cast<UINT>(cw), static_cast<UINT>(ch),
+            DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+        if (FAILED(hr))
+            return CtRhiError::kSwapChainFailure;
+        m_impl->swapW = cw;
+        m_impl->swapH = ch;
+        m_impl->backBuffer.reset(); // re-acquired on the next blit
+        m_impl->readback.reset();   // recreate lazily at the new size
+        // With a window attached the REAL client area is the source of
+        // truth (the caller's w/h are advisory - a DPI-virtualized window
+        // may not match). Record it so readback/blit state is self-consistent.
+        m_impl->size = CtRhiSize{cw, ch};
+    } else {
+        m_impl->size = CtRhiSize{w, h};
+        m_impl->readback.reset(); // recreate lazily at the new size
+    }
+    // The caller is about to hand us a NEW color target: the previous frame's
+    // borrow must not survive, or the next blit/readback could use a stale
+    // image (audit WARN-1, rev.1).
+    m_impl->currentTarget = nullptr;
+    m_impl->lastTarget = nullptr;
+    m_impl->inFrame = false;
     return CtRhiError::kOk;
 }
 
 std::unique_ptr<CtRhiTexture> CtRenderDeviceD3D11::createTexture(
     const CtRhiTextureDesc& d, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;
+    if (!m_affinity.assertSameThread()) {
+        err = CtRhiError::kNotInitialized;
+        return nullptr;
+    }
     if (d.width <= 0 || d.height <= 0) {
         err = CtRhiError::kTargetSizeInvalid;
         return nullptr;
@@ -437,6 +637,10 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceD3D11::createTexture(
 std::unique_ptr<CtRhiBuffer> CtRenderDeviceD3D11::createBuffer(
     const CtRhiBufferDesc& d, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;
+    if (!m_affinity.assertSameThread()) {
+        err = CtRhiError::kNotInitialized;
+        return nullptr;
+    }
     D3D11_BUFFER_DESC bd{};
     bd.ByteWidth = static_cast<UINT>(d.sizeBytes);
     bd.Usage = d.dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT;
@@ -458,6 +662,10 @@ std::unique_ptr<CtRhiBuffer> CtRenderDeviceD3D11::createBuffer(
 std::unique_ptr<CtRhiPipeline> CtRenderDeviceD3D11::createPipeline(
     const CtRhiPipelineDesc& d, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;
+    if (!m_affinity.assertSameThread()) {
+        err = CtRhiError::kNotInitialized;
+        return nullptr;
+    }
     if (d.colorFormat != CtRhiPixelFormat::kRgba8Unorm &&
         !d.sampleTexture) {
         err = CtRhiError::kUnsupportedFormat;
@@ -515,6 +723,8 @@ std::unique_ptr<CtRhiPipeline> CtRenderDeviceD3D11::createPipeline(
 }
 
 CtRhiError CtRenderDeviceD3D11::beginFrame(CtRhiTexture* colorTarget) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (!m_impl->device || m_impl->inFrame)
         return CtRhiError::kResourceLimit;
     auto* tex = dynamic_cast<CtD3D11Texture*>(colorTarget);
@@ -523,6 +733,8 @@ CtRhiError CtRenderDeviceD3D11::beginFrame(CtRhiTexture* colorTarget) noexcept {
 
     m_impl->currentTarget = tex->texture();
     m_impl->lastTarget = tex->texture(); // readback after endFrame
+    m_impl->targetW = tex->desc().width;
+    m_impl->targetH = tex->desc().height;
     m_impl->inFrame = true;
 
     // Bind the persistent target and DO NOT clear: the whole point of the
@@ -560,6 +772,8 @@ CtRhiError CtRenderDeviceD3D11::beginFrame(CtRhiTexture* colorTarget) noexcept {
 
 CtRhiError CtRenderDeviceD3D11::uploadVertices(const CtRhiVertex* verts,
                                                std::uint32_t count) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (!verts || count == 0 || count > kMaxVertices)
         return CtRhiError::kResourceLimit;
     if (!m_impl->inFrame)
@@ -587,6 +801,8 @@ CtRhiError CtRenderDeviceD3D11::uploadTexture(CtRhiTexture& tex,
                                               const CtRhiRect& region,
                                               const void* pixels,
                                               std::size_t bytesPerRow) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     auto* t = dynamic_cast<CtD3D11Texture*>(&tex);
     if (!t || !pixels)
         return CtRhiError::kUnsupportedFormat;
@@ -632,6 +848,8 @@ CtRhiError CtRenderDeviceD3D11::uploadTexture(CtRhiTexture& tex,
 
 void CtRenderDeviceD3D11::draw(const CtRhiDrawCmd* cmds,
                                std::size_t count) noexcept {
+    if (!m_affinity.assertSameThread())
+        return; // void contract: fail silently off-thread
     if (!cmds || !m_impl->inFrame)
         return;
     for (std::size_t i = 0; i < count; ++i) {
@@ -670,6 +888,8 @@ void CtRenderDeviceD3D11::draw(const CtRhiDrawCmd* cmds,
 }
 
 CtRhiError CtRenderDeviceD3D11::endFrame() noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (!m_impl->inFrame)
         return CtRhiError::kNotInitialized;
     m_impl->inFrame = false;
@@ -682,17 +902,82 @@ CtRhiError CtRenderDeviceD3D11::endFrame() noexcept {
 }
 
 CtRhiError CtRenderDeviceD3D11::blitColorTargetToBackbuffer(
-    const CtRhiRect& /*dirtyHint*/) noexcept {
-    // RHI2 has no swap chain; the persistent target IS the image.
+    const CtRhiRect& dirtyHint) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
+    m_impl->presentDirty = dirtyHint;
+    m_impl->presentDirtyValid =
+        dirtyHint.width > 0 && dirtyHint.height > 0;
+
+    if (!m_impl->hwnd)
+        return CtRhiError::kOk; // off-screen only: the target IS the image
+
+    if (!m_impl->swapChain)
+        return CtRhiError::kSwapChainFailure; // bound but chain missing
+    if (!m_impl->backBuffer) {
+        // A swap chain hands out a NEW back buffer after every Present
+        // (DISCARD chains rotate internal buffers too).
+        if (FAILED(m_impl->swapChain->GetBuffer(
+                0, __uuidof(ID3D11Texture2D),
+                reinterpret_cast<void**>(m_impl->backBuffer.put()))))
+            return CtRhiError::kSwapChainFailure;
+    }
+
+    // The persistent target is the only copy source. It must match the swap
+    // chain size: CopyResource between mismatched dimensions fails (audit
+    // WARN-1 rev.1). kTargetSizeInvalid (not kSwapChainFailure): the chain
+    // exists and presents fine - the CALLER handed a target of the wrong size.
+    if (m_impl->targetW != m_impl->swapW || m_impl->targetH != m_impl->swapH)
+        return CtRhiError::kTargetSizeInvalid;
+
+    // WHOLE-TARGET copy (section 5.0). A flip chain does not preserve the
+    // back buffer across Present, so copying only the damage rect would
+    // leave undefined pixels on screen. The dirtyHint is a compositor hint,
+    // not a copy bound.
+    ID3D11Texture2D* src = m_impl->lastTarget ? m_impl->lastTarget
+                                              : m_impl->currentTarget;
+    if (!src)
+        return CtRhiError::kResourceLimit;
+
+    m_impl->ctx->CopyResource(m_impl->backBuffer.get(), src);
     return CtRhiError::kOk;
 }
 
 CtRhiError CtRenderDeviceD3D11::present() noexcept {
-    // RHI3 adds the real present.
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
+    if (!m_impl->hwnd)
+        return CtRhiError::kOk; // off-screen: nothing to present
+    if (!m_impl->swapChain)
+        return CtRhiError::kSwapChainFailure; // bound but chain missing
+
+    // The stored swapInterval is forwarded. On a DISCARD (bitblt-model)
+    // chain any SyncInterval is legal without ALLOW_TEARING (see
+    // recreateSwapChain). The dirty-rect hint is intentionally not passed:
+    // the blit copied the whole target (section 5.0), so the full frame is
+    // presented; presentDirtyValid is kept for API compatibility only.
+    const HRESULT hr = m_impl->swapChain->Present(m_impl->swapInterval, 0);
+
+    if (FAILED(hr)) {
+        // All present failures funnel into kSwapChainFailure - the UI
+        // degradation path (doc section 5.5). DXGI_ERROR_DEVICE_REMOVED /
+        // DEVICE_RESET are NOT re-classified: the device is gone either way
+        // and the caller must recreate it; distinguishing the codes here
+        // would only paper over the loss. Drop the chain so a subsequent
+        // present() reports the failure once instead of spamming it.
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+            m_impl->swapChain.reset();
+        return CtRhiError::kSwapChainFailure;
+    }
+    // The next Present gets a fresh back buffer.
+    m_impl->backBuffer.reset();
+    m_impl->presentDirtyValid = false;
     return CtRhiError::kOk;
 }
 
 CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
     if (!m_impl->currentTarget && m_impl->size.width <= 0)
         return CtRhiError::kReadbackUnsupported;
     if (m_impl->size.width <= 0 || m_impl->size.height <= 0)

@@ -2,7 +2,7 @@
 
 > 权威依据：`docs/ui/03-rewrite-proposal.md` §2.3（平台层例外条款）、`docs/ui/05-ui2-architecture.md` §4.2（`CtPaintBackend` 契约）/ §10（D1 记录式批、D2 脏区、D3 clip 记录期消解）、`docs/ui/06-ui3-architecture.md` §4.1（`CtPlatformWindow` 边界）、`AGENTS.md` 六项设计原则。
 > 前置：UI1-UI6 + O4 全部 DEPLOYED_OK。
-> 版本：**rev.7**（rev.1-5 经架构审查打回；rev.7 为 RHI1a 实现回写。修订见 §15-§20）。
+> 版本：**rev.8**（rev.1-5 经架构审查打回；rev.7 为 RHI1a 实现回写，rev.8 为 RHI2/RHI3 实现回写。修订见 §15-§21）。
 
 ---
 
@@ -708,6 +708,10 @@ public:
 > 3. `present(rect)` 先 `blitColorTargetToBackbuffer(dirtyHint = rect)`
 >    **整目标拷贝**，再 `present()`。`rect` 只作为桌面合成器的脏矩形提示
 >    （D3D11 `Present1` / DXGI `DirtyRect`），**绝不限制拷贝范围**。
+>
+> **拷贝源契约**（D3D11 后端）：`blitColorTargetToBackbuffer` 的拷贝源 =
+> **最近一次 `beginFrame` 传入的颜色目标**（`lastTarget`，设备不延长其生命周期）；
+> 源与交换链尺寸不匹配时返回 `kTargetSizeInvalid`（拒绝拷贝，不静默缩水）。
 
 | 阶段 | 目标 | 拷贝内容 |
 |------|------|----------|
@@ -1181,6 +1185,11 @@ endif()
 | 混合方程 | `src = ONE`, `dst = ONE_MINUS_SRC_ALPHA`（预乘）；采样 `NEAREST` |
 | atlas padding | 每 cell 四周 **1 px padding**（防边界污染；NEAREST 下也保留，便于将来切 LINEAR） |
 
+**D3D11 管线复用**：`createPipeline` 复用 `create()` 期编译的两条内建着色器
+（`m_impl->solidVs/Ps`、`glyphVs/Ps`），复用路径对共享对象 `AddRef()` 一次
+（引用计数归管线所有，设备析构后管线仍可安全持有）——所有权手法见
+`ct_render_device_d3d11.cpp` createPipeline。
+
 ---
 
 ## 10. 决策日志（RHI-D1–Dn）
@@ -1413,6 +1422,29 @@ RHI1a 的代码审查发现 12 处"代码对、文档该改"的偏差，本节�
 失败注入 ✅（beginFrame / present / createTexture / uploadVertices）、
 **Ref vs PixelBuffer 实心树逐像素一致 ✅**、trace 相位记录 ✅。
 文本路径与 solid↔textured 端到端切批 → **RHI1b**。
+
+---
+
+## 21. 修订记录（rev.7 -> rev.8，RHI2/RHI3 实现回写）
+
+RHI2（D3D11 离屏）与 RHI3（D3D11 真实窗口交换链）实现后的文档同步。核心决策
+与代码审查发现一并回写。
+
+| # | rev.7 说法 | rev.8 修正 | 原因 |
+|---|-----------|-----------|------|
+| E1 | §5.0 提及 flip model / `Present1` | **D3D11 后端改用 `DXGI_SWAP_EFFECT_DISCARD`（bitblt 模型）+ 经典 `IDXGISwapChain::Present`** | **Intel Iris Xe 驱动在 32 位进程下 `IDXGISwapChain1::Present1` 稳定崩溃**（dxgi.dll 内 `CompatString` 附近），dirty-rect 变体返回 `INVALID_CALL`、干净调用直接崩溃；经典 `Present` 正常。DISCARD 链任意 SyncInterval 合法、无需 ALLOW_TEARING、跨 Present 保留 backbuffer 内容（整目标拷贝契约仍保守成立）。§5.0 的表述改为"拷贝源 = 最近 beginFrame 目标、尺寸不匹配返回 `kTargetSizeInvalid`" |
+| E2 | §4.6 blit 契约未定义尺寸不匹配 | **补：blit 前校验源与链尺寸，不匹配返回 `kTargetSizeInvalid`**（`kSwapChainFailure` 语义错误——链存在且可 present，是调用方目标尺寸错） | 审计 WARN-1 rev.1；审查 S2 测试增强锁定该分支 |
+| E3 | §6 所有权未细化 attach 失败 | **`attachSurface` build-then-release：先建新链、成功才替换旧链并提交 hwnd；失败回滚 hwnd 到 previous** | 避免"已绑窗无链"僵尸态；MUST-2 rev.1 |
+| E4 | §5.5 resize 尺寸来源未明确 | **窗口路径 `m_impl->size` 记录真实客户区（`GetClientRect`）而非调用方入参** | DPI 虚拟化下入参可能 ≠ 客户区；审计 WARN-1 rev.1（归档注释在 `resizeTarget` 内） |
+| E5 | §4.6 `dirtyHint` 注释提 `Present1` | **改为"advisory（尽可能告知合成器），绝不限制拷贝"** | 经典 `Present` 无 dirty rect 通道 |
+| E6 | §9A 未登记管线复用所有权 | **补：`createPipeline` 复用 create 期内建着色器并 `AddRef()`** | 审查 WARN-2 rev.1 |
+| E7 | present 失败语义未分类 | **`DXGI_ERROR_DEVICE_REMOVED/RESET` 统一走 `kSwapChainFailure` 降级路径，且重置链避免重复失败** | 审计 WARN-1 rev.2；设备失效即重建，区分码无意义 |
+
+**RHI2/RHI3 实际验收状态**：
+- RHI2：D3D11 离屏 → `rhi_pixel_compare`：D3D11 vs Ref 逐像素一致 ✅（仅不透明实心）
+- RHI3：真实窗口冒烟 ✅（`rhi_d3d11_window_swapchain_lifecycle`：attach → frame → blit → present#1 → resize（ResizeBuffers 保留同链）→ present#2 → detach；尺寸不匹配 → `kTargetSizeInvalid` ✅）；ctest 16/16 全绿
+- 冒烟稳定性：**经典 `Present` + DISCARD 模型**下 Intel Iris Xe 上 5/5 稳定通过（`Present1` 曾 5/5 崩溃）
+- 门禁：代码审计 CONDITIONAL→（修复 4 WARN）→ PASS 级；代码审查 CONDITIONAL（W1/W2 文档登记 + S2 测试增强已落地）
 
 ---
 

@@ -9,9 +9,11 @@
 // API, which keeps every device testable without a UI.
 //
 // FRAME MODEL (section 5.0): flush() renders into a PERSISTENT color
-// target; present() copies the WHOLE target to the backbuffer and presents
-// (a flip-model backbuffer holds undefined content after Present, so a
-// damage-only copy would leave garbage on screen).
+// target; present() copies the WHOLE target to the backbuffer and presents.
+// The copy is whole-target because the swap effect may not preserve the
+// backbuffer across Present - a damage-only copy could leave garbage on
+// screen. (The current D3D11 backend uses DXGI_SWAP_EFFECT_DISCARD, which
+// does preserve content; the contract stays conservative for any backend.)
 //
 // Part of the CRISP project. Pure C++17, zero Qt/Win32 dependency.
 
@@ -178,7 +180,8 @@ public:
     virtual CtRhiError endFrame() noexcept = 0;
 
     /// Copy the WHOLE color target to the swap-chain backbuffer. `dirtyHint`
-    /// only informs the compositor (Present1); it never limits the copy.
+    /// is advisory (informs the compositor where possible); it never limits
+    /// the copy.
     virtual CtRhiError blitColorTargetToBackbuffer(
         const CtRhiRect& dirtyHint) noexcept = 0;
 

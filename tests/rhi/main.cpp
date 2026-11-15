@@ -12,6 +12,11 @@
 #endif
 
 int main() {
+    // Unbuffered output: ctest redirects stdout/stderr to files, and a
+    // crash would otherwise swallow the buffered log (block buffering on
+    // redirected streams loses everything up to the crash point).
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
 #ifdef CRISP_RHI_D3D11
     // A GPU-less environment (CI, remote session) exits with 77 so ctest
     // reports SKIPPED instead of FAILED.

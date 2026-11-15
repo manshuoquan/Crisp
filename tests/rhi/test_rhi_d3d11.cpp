@@ -1,9 +1,16 @@
-// test_rhi_d3d11.cpp - D3D11 backend tests (crisp::rhi, RHI2).
+// test_rhi_d3d11.cpp - D3D11 backend tests (crisp::rhi, RHI2/RHI3).
 //
 // The headline RHI2 acceptance item (docs/ui/11-rhi-architecture.md section
 // 11): the SAME solid-rect command stream rendered by D3D11 and by the CPU
 // reference device must be pixel-identical. Only opaque solid fills are
 // compared (G1 scope: no text, no sub-opaque alpha, no MSAA).
+//
+// RHI3 (section 11 acceptance): the real-window swap chain + present. The
+// suite binds a real hidden Win32 window (a plain CreateWindowExW - the RHI
+// only needs the HWND) and drives a frame through blit/present, then checks
+// the resize/detach path. Swap chains need an interactive desktop (WARP
+// chains fail on RDP/CI); when none can be created the test verifies only
+// the guarded error path.
 //
 // NO-GPU SAFETY: the whole suite is guarded by a device probe. If no D3D11
 // device can be created (remote session, CI without WARP) the tests SKIP and
@@ -16,6 +23,10 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h> // HWND for the RHI3 window swap-chain tests
+#endif
 
 #include "rhi/ct_render_device.h"
 #include "rhi/ct_render_device_ref.h"
@@ -37,6 +48,7 @@ using crisp::rhi::CtRhiPixelFormat;
 using crisp::rhi::CtRhiReadback;
 using crisp::rhi::CtRhiRect;
 using crisp::rhi::CtRhiSize;
+using crisp::rhi::CtRhiSurfaceHandle;
 using crisp::rhi::CtRhiTextureDesc;
 using crisp::rhi::CtRhiVertex;
 using crisp::rhi::kMaxVertices;
@@ -70,20 +82,300 @@ void makeQuad(CtRhiVertex out[6], int x, int y, int w, int h,
 }
 
 #ifdef CRISP_RHI_D3D11
-/// True when a D3D11 device can be created at all.
-bool d3d11Available() {
-    CtRhiError err = CtRhiError::kOk;
-    CtRhiDeviceDesc desc;
-    desc.api = CtRhiApi::kD3D11;
-    desc.surfaceSize = CtRhiSize{8, 8};
-    auto dev = crisp::rhi::CtRenderDeviceD3D11::create(desc, err);
-    return dev != nullptr;
+#ifdef _WIN32
+/// Create a hidden Win32 window for the swap-chain tests. The RHI only
+/// needs the HWND; UI3's CtPlatformWindow is a separate library this test
+/// target deliberately does not link (the D3D11 target links only
+/// crisp::rhi, so a plain CreateWindowExW keeps the suite self-contained).
+///
+/// `width`/`height` are the DESIRED CLIENT area: the window frame is sized
+/// with AdjustWindowRect so the swap chain (which uses GetClientRect, see
+/// ct_render_device_d3d11.cpp swapChainSize) sees exactly width x height.
+HWND createHiddenTestWindow(int width, int height) {
+    static const bool s_dpiAware = [] {
+        // A DPI-unaware process gets a hidden window's client area scaled
+        // by the monitor DPI (e.g. 96 -> 144), so the client size would NOT
+        // match width/height. Opt out of virtualization once so
+        // AdjustWindowRect is exact. Must run before any window exists.
+        // Loaded dynamically: MinGW 8.1's winuser.h gates the function
+        // behind WINVER >= 0x0600, which this target does not set. The
+        // FARPROC -> SetProcessDPIAwareFn cast trips -Wcast-function-type;
+        // this is the standard pattern for late-bound system APIs (the
+        // alternative is raising WINVER project-wide, which is worse).
+        using SetProcessDPIAwareFn = BOOL(WINAPI*)();
+        const HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        if (!user32)
+            return false;
+        const auto fn = reinterpret_cast<SetProcessDPIAwareFn>(
+            GetProcAddress(user32, "SetProcessDPIAware"));
+        return fn != nullptr && fn() != 0;
+    }();
+    (void)s_dpiAware;
+
+    static const wchar_t kClassName[] = L"CRISP_RHI_D3D11_TEST_WINDOW";
+    static bool s_registered = [] {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = kClassName;
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // arrow
+        return RegisterClassExW(&wc) != 0;
+    }();
+    (void)s_registered;
+
+    // Frame the request so the CLIENT area is exactly width x height.
+    RECT rc{0, 0, width, height};
+    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(
+        0, kClassName, L"rhi_d3d11_test", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+        CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, nullptr,
+        nullptr, GetModuleHandleW(nullptr), nullptr);
+    // A fully hidden window makes DXGI's flip-model Present report
+    // DXGI_ERROR_DEVICE_REMOVED (0x887A0001) on some drivers: the desktop
+    // has no surface for it. Show the window without activating it, so the
+    // swap chain has a real target while the test never steals focus.
+    if (hwnd)
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    return hwnd;
 }
+#endif // _WIN32
+
 #endif
 
 } // namespace
 
 #ifdef CRISP_RHI_D3D11
+
+TEST_CASE(rhi_d3d11_window_swapchain_lifecycle)
+{
+    // RHI3 acceptance (docs/ui/11-rhi-architecture.md section 11): the
+    // real-window swap chain + present. This test binds a real hidden Win32
+    // window (the RHI only needs the HWND - UI3's CtPlatformWindow is a
+    // separate library the test target deliberately does not link) and
+    // drives the full lifecycle: attach -> frame -> blit -> present ->
+    // resize -> detach. When no interactive desktop exists (RDP/CI, WARP
+    // chains fail) the swap-chain creation path reports kSwapChainFailure
+    // and the test verifies only the guarded error path, never failing.
+    const int W = 64;
+    const int H = 48;
+
+    // --- off-screen guards first: no window attached ---------------------
+    {
+        CtRhiError err = CtRhiError::kOk;
+        CtRhiDeviceDesc desc;
+        desc.api = CtRhiApi::kD3D11;
+        desc.surfaceSize = CtRhiSize{W, H};
+        auto dev = crisp::rhi::CtRenderDeviceD3D11::create(desc, err);
+        EXPECT_TRUE(dev != nullptr);
+        if (!dev)
+            return;
+
+        // Without a surface both the blit and the present are no-ops.
+        EXPECT_EQ(static_cast<int>(dev->blitColorTargetToBackbuffer(
+                      CtRhiRect{0, 0, W, H})),
+                  static_cast<int>(CtRhiError::kOk));
+        EXPECT_EQ(static_cast<int>(dev->present()),
+                  static_cast<int>(CtRhiError::kOk));
+    }
+
+    // --- invalid handle must be refused -----------------------------------
+    {
+        CtRhiError err = CtRhiError::kOk;
+        CtRhiDeviceDesc desc;
+        desc.api = CtRhiApi::kD3D11;
+        desc.surfaceSize = CtRhiSize{W, H};
+        auto dev = crisp::rhi::CtRenderDeviceD3D11::create(desc, err);
+        EXPECT_TRUE(dev != nullptr);
+        if (!dev)
+            return;
+
+        const CtRhiSurfaceHandle bad{
+            reinterpret_cast<void*>(static_cast<std::intptr_t>(0x1234))};
+        EXPECT_EQ(static_cast<int>(dev->attachSurface(bad)),
+                  static_cast<int>(CtRhiError::kSurfaceNotAttached));
+    }
+
+    // --- the real window path ---------------------------------------------
+    HWND hwnd = createHiddenTestWindow(W, H);
+    EXPECT_TRUE(hwnd != nullptr);
+    if (!hwnd) {
+        std::printf("  SKIP: no window can be created (headless session)\n");
+        return; // the guards above still ran; skip the present path
+    }
+
+    // The swap chain is sized from the CURRENT client area (the RHI reads
+    // GetClientRect), and DPI virtualization can adjust a hidden window's
+    // frame. Query the real client size and drive every target from it.
+    RECT client{};
+    GetClientRect(hwnd, &client);
+    const int SW = client.right - client.left;
+    const int SH = client.bottom - client.top;
+    std::printf("  window client: %dx%d (requested %dx%d)\n", SW, SH, W, H);
+
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiDeviceDesc desc;
+    desc.api = CtRhiApi::kD3D11;
+    desc.surfaceSize = CtRhiSize{SW, SH};
+    desc.swapInterval = 1; // VSync; verifies the stored swapInterval path
+    auto dev = crisp::rhi::CtRenderDeviceD3D11::create(desc, err);
+    EXPECT_TRUE(dev != nullptr);
+    if (!dev) {
+        DestroyWindow(hwnd);
+        return;
+    }
+
+    CtRhiTextureDesc td;
+    td.width = SW;
+    td.height = SH;
+    td.renderTarget = true;
+    auto target = dev->createTexture(td, err);
+    EXPECT_TRUE(target != nullptr);
+    auto pipe = dev->createPipeline(CtRhiPipelineDesc{}, err);
+    EXPECT_TRUE(pipe != nullptr);
+    if (!target || !pipe) {
+        DestroyWindow(hwnd);
+        return;
+    }
+
+    const CtRhiSurfaceHandle handle{reinterpret_cast<void*>(hwnd)};
+    const CtRhiError attachErr = dev->attachSurface(handle);
+    EXPECT_TRUE(attachErr == CtRhiError::kOk ||
+                attachErr == CtRhiError::kSwapChainFailure);
+    if (attachErr != CtRhiError::kOk) {
+        std::printf(
+            "  SKIP: swap chain unavailable (no interactive desktop)\n");
+        dev->detachSurface(); // idempotent; releases the chain before the window dies
+        DestroyWindow(hwnd);
+        return;
+    }
+
+    // Drive one frame into the persistent color target, then blit+present.
+    EXPECT_EQ(static_cast<int>(dev->beginFrame(target.get())),
+              static_cast<int>(CtRhiError::kOk));
+    {
+        CtRhiVertex quad[6];
+        makeQuad(quad, 4, 4, 8, 6, packRgba(10, 20, 30, 255));
+        EXPECT_EQ(static_cast<int>(dev->uploadVertices(quad, 6)),
+                  static_cast<int>(CtRhiError::kOk));
+        CtRhiDrawCmd cmd;
+        cmd.pipeline = pipe.get();
+        cmd.vertexCount = 6;
+        cmd.scissor = CtRhiRect{0, 0, SW, SH};
+        dev->draw(&cmd, 1);
+    }
+    EXPECT_EQ(static_cast<int>(dev->endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    // §5.0/§4.6 contract: the blit source is the persistent target and MUST
+    // match the swap chain size. A mismatched target is refused before any
+    // copy (audit WARN-1 rev.1): drive a small off-size target through
+    // beginFrame and expect kTargetSizeInvalid from the blit.
+    {
+        CtRhiTextureDesc mismatched = td;
+        mismatched.width = SW + 1;
+        mismatched.height = SH + 1;
+        CtRhiError merr = CtRhiError::kOk;
+        auto offTarget = dev->createTexture(mismatched, merr);
+        EXPECT_TRUE(offTarget != nullptr);
+        if (offTarget) {
+            EXPECT_EQ(static_cast<int>(dev->beginFrame(offTarget.get())),
+                      static_cast<int>(CtRhiError::kOk));
+            EXPECT_EQ(static_cast<int>(dev->endFrame()),
+                      static_cast<int>(CtRhiError::kOk));
+            EXPECT_EQ(static_cast<int>(
+                          dev->blitColorTargetToBackbuffer(
+                              CtRhiRect{0, 0, SW + 1, SH + 1})),
+                      static_cast<int>(CtRhiError::kTargetSizeInvalid));
+        }
+    }
+    // Restore the real target for the actual blit below.
+    EXPECT_EQ(static_cast<int>(dev->beginFrame(target.get())),
+              static_cast<int>(CtRhiError::kOk));
+    {
+        CtRhiVertex quad[6];
+        makeQuad(quad, 4, 4, 8, 6, packRgba(10, 20, 30, 255));
+        EXPECT_EQ(static_cast<int>(dev->uploadVertices(quad, 6)),
+                  static_cast<int>(CtRhiError::kOk));
+        CtRhiDrawCmd cmd;
+        cmd.pipeline = pipe.get();
+        cmd.vertexCount = 6;
+        cmd.scissor = CtRhiRect{0, 0, SW, SH};
+        dev->draw(&cmd, 1);
+    }
+    EXPECT_EQ(static_cast<int>(dev->endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    EXPECT_EQ(static_cast<int>(dev->blitColorTargetToBackbuffer(
+                  CtRhiRect{4, 4, 8, 6})),
+              static_cast<int>(CtRhiError::kOk));
+    {
+        const CtRhiError presentErr = dev->present();
+        std::printf("  present#1 -> %d (kOk=%d)\n",
+                    static_cast<int>(presentErr),
+                    static_cast<int>(CtRhiError::kOk));
+        EXPECT_EQ(static_cast<int>(presentErr),
+                  static_cast<int>(CtRhiError::kOk));
+    }
+
+    // Resize: the window drives the new chain size (the RHI reads the
+    // CURRENT client area in recreateSwapChain), so first grow the window
+    // itself, then resize the device and supply a fresh target of the new
+    // size before the next blit.
+    const int W2 = SW + 4;
+    const int H2 = SH + 4;
+    RECT rc2{0, 0, W2, H2};
+    AdjustWindowRect(&rc2, WS_OVERLAPPEDWINDOW, FALSE);
+    SetWindowPos(hwnd, nullptr, 0, 0, rc2.right - rc2.left,
+                 rc2.bottom - rc2.top,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    EXPECT_EQ(static_cast<int>(dev->resizeTarget(W2, H2)),
+              static_cast<int>(CtRhiError::kOk));
+    // The swap chain follows the CURRENT client area; read the exact size
+    // and build the next target from it.
+    RECT client2{};
+    GetClientRect(hwnd, &client2);
+    const int SW2 = client2.right - client2.left;
+    const int SH2 = client2.bottom - client2.top;
+    std::printf("  window client after resize: %dx%d (requested %dx%d)\n",
+                SW2, SH2, W2, H2);
+    CtRhiTextureDesc td2;
+    td2.width = SW2;
+    td2.height = SH2;
+    td2.renderTarget = true;
+    auto target2 = dev->createTexture(td2, err);
+    EXPECT_TRUE(target2 != nullptr);
+    if (!target2) {
+        dev->detachSurface(); // the chain references hwnd; release it first
+        DestroyWindow(hwnd);
+        return;
+    }
+    EXPECT_EQ(static_cast<int>(dev->beginFrame(target2.get())),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev->endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev->blitColorTargetToBackbuffer(
+                  CtRhiRect{0, 0, SW2, SH2})),
+              static_cast<int>(CtRhiError::kOk));
+    {
+        const CtRhiError presentErr = dev->present();
+        std::printf("  present#2 -> %d (kOk=%d)\n",
+                    static_cast<int>(presentErr),
+                    static_cast<int>(CtRhiError::kOk));
+        EXPECT_EQ(static_cast<int>(presentErr),
+                  static_cast<int>(CtRhiError::kOk));
+    }
+
+    dev->detachSurface();
+    // After detach the window is gone: blit/present become no-ops again.
+    EXPECT_EQ(static_cast<int>(dev->blitColorTargetToBackbuffer(
+                  CtRhiRect{0, 0, W, H})),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev->present()),
+              static_cast<int>(CtRhiError::kOk));
+
+    DestroyWindow(hwnd);
+}
 
 TEST_CASE(rhi_d3d11_creates_a_device_and_reports_capabilities)
 {

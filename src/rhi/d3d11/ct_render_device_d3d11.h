@@ -1,13 +1,14 @@
 #pragma once
 
-// ct_render_device_d3d11.h - D3D11 backend (crisp::rhi, RHI2).
+// ct_render_device_d3d11.h - D3D11 backend (crisp::rhi, RHI2/RHI3).
 //
 // The FIRST real GPU backend. See docs/ui/11-rhi-architecture.md section 4.6
 // for the interface contract and section 9A for the shader/blend decisions.
 //
-// SCOPE (RHI2): off-screen rendering into the persistent color target plus
-// readback, so the output can be compared pixel by pixel against
-// CtRenderDeviceRef. The window swap chain lands in RHI3.
+// SCOPE: off-screen rendering into the persistent color target plus readback
+// (RHI2), then the window swap chain and present (RHI3). The window is
+// BORROWED from UI3's CtPlatformWindow: the RHI owns the swap chain, never
+// the HWND (section 6).
 //
 // COMPILE GUARD: this header only exists when CRISP_RHI_D3D11 is ON. The core
 // library must stay platform-free (section 9), so the D3D11 source is opt-in.
@@ -21,10 +22,12 @@
 #include <memory>
 
 #include "ct_render_device.h"
+#include "event/ct_thread_affinity.h" // crisp::event::CtThreadAffinity
 
 namespace crisp::rhi {
 
-/// D3D11 implementation of CtRenderDevice (off-screen only in RHI2).
+/// D3D11 implementation of CtRenderDevice (off-screen rendering + readback in
+/// RHI2; the window swap chain and present in RHI3).
 class CtRenderDeviceD3D11 final : public CtRenderDevice {
 public:
     /// Creates the device + the shaders. On failure returns nullptr and sets
@@ -69,8 +72,23 @@ public:
     bool valid() const noexcept { return m_impl != nullptr; }
 
 private:
+    /// (Re)create the swap chain for the attached HWND. Uses the BITBLT
+    /// model (DXGI_SWAP_EFFECT_DISCARD): Intel Iris Xe drivers crash
+    /// IDXGISwapChain1::Present1 in 32-bit processes, so the classic
+    /// IDXGISwapChain::Present path is kept (see 11-rhi-architecture.md).
+    /// Called by attachSurface; a windowed resizeTarget resizes the existing
+    /// chain in place (ResizeBuffers) instead of rebuilding it - DXGI allows
+    /// exactly one chain per window, so a rebuild would require releasing
+    /// the old one first, which is the "bound window loses its chain" hazard
+    /// this function's build-then-release ordering exists to prevent.
+    CtRhiError recreateSwapChain() noexcept;
+
     struct Impl; ///< keeps the D3D types out of this header
     explicit CtRenderDeviceD3D11(Impl* impl) noexcept;
+
+    /// Thread guard anchor (AGENTS.md principle 4): bound to the creating
+    /// thread, asserted by every public entry point.
+    crisp::event::CtThreadAffinity m_affinity;
 
     Impl* m_impl = nullptr;
 };
