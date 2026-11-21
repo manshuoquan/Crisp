@@ -41,14 +41,43 @@ target_link_libraries(crisp_rhi PUBLIC crisp::ui)
 option(CRISP_RHI_D3D11 "Build the D3D11 backend (d3d11/dxgi/d3dcompiler)" ON)
 if(WIN32 AND CRISP_RHI_D3D11)
     target_sources(crisp_rhi PRIVATE d3d11/ct_render_device_d3d11.cpp)
-    # The factory needs the macro too, so it can forward kD3D11.
-    set_source_files_properties(ct_render_device_factory.cpp
-        PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_D3D11)
     # The D3D11 TU is the ONLY place allowed to see platform headers.
     set_source_files_properties(d3d11/ct_render_device_d3d11.cpp
         PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_D3D11)
     # d3dcompiler supplies D3DCompile for the two built-in shaders.
     target_link_libraries(crisp_rhi PRIVATE d3d11 dxgi d3dcompiler)
 endif()
+
+# RHI4: OpenGL 3.3 core back-end (off-screen). The factory MUST see BOTH
+# backend macros: set_source_files_properties REPLACES COMPILE_DEFINITIONS
+# rather than appending, so the definition list is assembled once, after both
+# option blocks (doc 12 section 11).
+option(CRISP_RHI_OPENGL "Build the OpenGL backend (WGL)" ON)
+if(WIN32 AND CRISP_RHI_OPENGL)
+    target_sources(crisp_rhi PRIVATE
+        gl/ct_gl_loader.cpp
+        gl/ct_gl_context.cpp
+        gl/ct_gl_resources.cpp
+        gl/ct_render_device_gl.cpp)
+    set_source_files_properties(
+        gl/ct_gl_loader.cpp
+        gl/ct_gl_context.cpp
+        gl/ct_gl_resources.cpp
+        gl/ct_render_device_gl.cpp
+        PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_OPENGL)
+    # No third-party GL headers: only the opengl32/gdi32/user32 system libs.
+    target_link_libraries(crisp_rhi PRIVATE opengl32 gdi32 user32)
+endif()
+
+# Factory sees the combined list (D3D11 + OpenGL), never just one backend.
+set(CRISP_FACTORY_DEFS "")
+if(WIN32 AND CRISP_RHI_D3D11)
+    list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_D3D11)
+endif()
+if(WIN32 AND CRISP_RHI_OPENGL)
+    list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_OPENGL)
+endif()
+set_source_files_properties(ct_render_device_factory.cpp
+    PROPERTIES COMPILE_DEFINITIONS "${CRISP_FACTORY_DEFS}")
 
 add_library(crisp::rhi ALIAS crisp_rhi)

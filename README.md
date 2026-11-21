@@ -1,20 +1,21 @@
 # CRISP
 
 > 用现代 C++（C++17）逐步替代 Qt 模块的自研 GUI/应用框架。
-> 当前阶段：**事件系统**（M1-M4 ✅）+ **多线程子系统**（MT1-MT3 ✅）+ **UI 控件子系统**（UI1-UI5 + O4 双跑 ✅）。
+> 当前阶段：**事件系统**（M1-M4 ✅）+ **多线程子系统**（MT1-MT3 ✅）+ **UI 控件子系统**（UI1-UI6 + O4 双跑 ✅）+ **RHI 渲染层**（RHI1a/1b/2/3 ✅，RHI4 架构就绪待编码）。
 > 现状总览：[docs/status.md](docs/status.md)
 
 ---
 
 ## 1. 项目简介
 
-CRISP 的目标是用**纯标准 C++17** 逐步替代 Qt 的各个模块，摆脱 moc/qmake 等代码生成工具链，同时保留 Qt 的成熟设计思想。当前已实现三个子系统：
+CRISP 的目标是用**纯标准 C++17** 逐步替代 Qt 的各个模块，摆脱 moc/qmake 等代码生成工具链，同时保留 Qt 的成熟设计思想。当前已实现四个子系统：
 
 1. **事件系统**（`crisp::event`）——替代 Qt 的 `QCoreApplication` 事件分发部分（M1-M4 完成，含 Qt 桥与双跑验证）。
 2. **多线程子系统**（`crisp::thread`）——替代 Qt 的 `QThread`/`QThreadPool`/`QFuture`/`QtConcurrent`（MT1-MT3 完成：线程生命周期、线程池、强类型任务、可取消 Future、线程→事件回传桥、并行算法）。
-3. **UI 控件子系统**（`crisp::ui`）——替代 Qt 的 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 `CtLabel`/`CtPushButton`/`CtLineEdit` + `CtBoxLayout` 布局 + `CtFocusChain` 焦点链 ✅、UI5 样式系统 `CtStyle`/`CtBasicStyle` 三原色集 + 控件绘制委托 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
+3. **UI 控件子系统**（`crisp::ui`）——替代 Qt 的 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 + 布局 + 焦点链 ✅、UI5 样式系统 ✅、UI6 扩展控件 + 声明式 UI 生成器 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
+4. **RHI 渲染层**（`crisp::rhi`）——GPU 后端抽象 + 实心/文本合批 + 字形 atlas + trace（RHI1a/1b 设备接口/Null 捕获/Ref 参考光栅/atlas ✅、RHI2 D3D11 离屏像素一致 ✅、RHI3 D3D11 窗口交换链 present ✅、RHI4 OpenGL 3.3 core 离屏后端架构审查通过待编码）。
 
-设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04 重设计规范）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 里程碑规范）。
+设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL 架构）。
 
 ## 2. 环境要求
 
@@ -53,8 +54,12 @@ cmake --build build --parallel 2
 构建产物：
 - `build/src/event/libcrisp_event.a` — 事件库（静态）
 - `build/src/thread/libcrisp_thread.a` — 多线程库（静态）
+- `build/src/ui/libcrisp_ui.a` — UI 库（静态）
+- `build/src/rhi/libcrisp_rhi.a` — RHI 库（静态）
 - `build/tests/event/event_tests.exe` — 事件单元测试
 - `build/tests/thread/thread_tests.exe` — 多线程单元测试
+- `build/tests/ui/ui_tests.exe` — UI 单元测试
+- `build/tests/rhi/rhi_tests.exe` / `rhi_d3d11_tests.exe` — RHI 单元测试
 - `build/examples/event_demo/event_demo.exe` — 示例程序（事件系统）
 - `build/examples/thread_demo/thread_demo.exe` — 示例程序（多线程）
 - `build/examples/ui_demo/ui_demo.exe` — 示例程序（UI 控件）
@@ -72,7 +77,7 @@ ctest --test-dir build --output-on-failure
 .\build\tests\bridge\bridge_tests.exe
 ```
 
-当前测试全绿：event 核心 39 例 + thread 多线程 42 例（MT1-MT3）+ UI 子系统（ui_tests 103 例含 UI4 控件/布局/焦点链 + UI5 样式 + ui3_platform 11 + ui3_qt_mapper 7 + O4 双跑 3 项）+ Qt 桥 30 例 + M3/M4 dual 双跑字节比对（ctest 12/12 全绿）。
+当前测试全绿（ctest **18/18**，2026-11-21 实测）：`event_tests` 49 + `thread_tests` 37 + `ui_tests` 133（UI1-UI6 全链路）+ `ui3_platform_tests` 11 + `ui3_qt_mapper_tests` 7 + `rhi_tests` 59 + `rhi_d3d11_tests` 8 + `rhi_gl_tests` 24（RHI4a+4b，无 GL 3.3 时 skip）+ `rhi_gl_present_tests` 6（RHI5 窗口 present + 镜像方向校验，无 GL/无桌面时 skip）+ `qt_bridge_tests` 30 + `ui6_builder_tests` 15 + `ui6_golden_tests` 2 + O4 控件树级双跑 3 项 + M3/M4 dual 双跑 3 项。测试数量口径以本节与 `docs/status.md` 为准（共 18 个 `add_test` 目标）。
 
 ### 3.4 运行示例
 
@@ -185,11 +190,28 @@ Qt 事件系统（`QEvent` + `QCoreApplication::notify`）的痛点（详见 `do
 | UI1 | 核心基座：`CtWidgetBase` 对象树 + 脏区 + 轨迹 + 输入载荷下放核心层 | ✅ 过审计/审查，测试全绿 |
 | UI2 | 绘制基元：`CtPainter` + `CtPaintBackend`（PixelBuffer）+ 脏区合批 | ✅ 过审计/审查，测试全绿 |
 | UI3 | 平台窗口双模式：Win32 原生 + Qt 宿主 + 输入全链路 + GDI 后端 | ✅ 过审计/审查，测试全绿（含 ui3_platform/ui3_qt_mapper） |
-| UI4 | 基础控件集 + 布局 + 焦点链（`CtLabel`/`CtPushButton`/`CtLineEdit` + `CtBoxLayout`） | ⬜ 未开始 |
-| UI5 | 扩展控件 + 样式 + 声明式 UI 工具（可选） | ⬜ 可选未开始 |
+| UI4 | 基础控件集 + 布局 + 焦点链（`CtLabel`/`CtPushButton`/`CtLineEdit` + `CtBoxLayout`） | ✅ 已落地 |
+| UI5 | 样式系统（`CtStyle`/`CtBasicStyle` 三原色集 + 控件绘制委托） | ✅ 已落地 |
+| O4 | 控件树级完整双跑（Win32 vs Qt 宿主字节一致） | ✅ 已落地 |
+| UI6 | 扩展控件（`CtCheckBox`/`CtScrollBar`/`CtComboBox`）+ `tools/ui6_builder` 声明式 UI 生成器 | ✅ 已落地（审计+审查修复完成） |
 
-> UI 控件子系统设计文档：`docs/ui/`（01 架构调研 / 02 痛点 / 03 重写方案 / 04 UI1 / 05 UI2 / 06 UI3 / README 索引）。
+> UI 控件子系统设计文档：`docs/ui/`（01 架构调研 / 02 痛点 / 03 重写方案 / 04 UI1 / 05 UI2 / 06 UI3 / 07 UI4 / 08 UI5 / 09 O4 / 10 UI6 / 11 RHI / 12 RHI4 OpenGL / README 索引）。
 > 现状总览（模块 / 技术栈 / 对比 Qt 提升）：[docs/status.md](docs/status.md)。
+
+**RHI 渲染层（crisp::rhi）**
+
+| 里程碑 | 内容 | 状态 |
+|--------|------|------|
+| RHI1a | `CtRenderDevice` / Null 捕获 / Ref 参考光栅 / 实心合批 / `CtRhiTrace` | ✅ 审计+审查修复完成，测试全绿 |
+| RHI1b | `CtGlyphAtlas` 两页 + 文本批 | ✅ 审计+审查修复完成，测试全绿 |
+| RHI2 | D3D11 离屏渲染，与 Ref 逐像素一致 | ✅ 审计 CONDITIONAL→PASS、审查 CONDITIONAL 已落地 |
+| RHI3 | D3D11 窗口交换链 present + resize（经典 `Present`/DISCARD） | ✅ 同上，真机 5/5 稳定 |
+| RHI4a | OpenGL 3.3 core 离屏后端：loader/context/设备骨架/实心路径 | ✅ 已落地（审计+审查修复完成，GL vs Ref 像素一致） |
+| RHI4b | 纹理路径 + R8 行距零拷贝 + 端到端 | ✅ 已落地（端到端 GL vs PixelBuffer/D3D11 一致，RHI4 `DEPLOYED_OK`） |
+| RHI5 | GL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口校验） | ✅ 已落地（`docs/ui/13` rev.3，`DEPLOYED_OK`） |
+| RHI 后续 | MSAA / sRGB / D3D12 / Vulkan | ⬜ 可选（RHI5 规范 §1.2 延后） |
+
+> RHI 架构规范：`docs/ui/11-rhi-architecture.md`（rev.8）与 `docs/ui/12-rhi4-opengl-architecture.md`（rev.7）。
 
 ## 5. 目录结构
 
@@ -203,23 +225,27 @@ crisp/
 │   ├── qt6-xml-ui-and-event-system.md  # Qt 调研
 │   ├── event-system/    # 事件系统设计文档（01-07）
 │   ├── threading/       # 多线程子系统设计文档（01-03 + README）
-│   └── ui/              # UI 控件子系统设计文档（01-06 + README）
+│   └── ui/              # UI + RHI 设计文档（01-12 + README）
 ├── src/
 │   ├── event/           # crisp::event 库源码（纯 C++17，无 Qt 依赖）
 │   ├── thread/          # crisp::thread 库源码（纯 C++17，无 Qt 依赖）
 │   ├── ui/              # crisp::ui 库源码（纯 C++17 核心 + platform/ 平台层）
 │   │   └── platform/    # Win32/Qt 宿主平台层（if(WIN32)/if(Qt6_FOUND) 条件编译）
+│   ├── rhi/             # crisp::rhi 库源码（Null/Ref/D3D11 后端 + 核心抽象）
 │   └── bridge/          # M3 Qt 桥（仅 Qt6 存在时编译）
 ├── tests/
 │   ├── event/           # 单元测试（手写 test double，无 mock）
 │   ├── thread/          # 多线程单元测试（MT1-MT3）
-│   ├── ui/              # UI 单元测试 + platform/ 平台冒烟
+│   ├── ui/              # UI 单元测试 + platform/ 平台冒烟 + dual/ 双跑
+│   ├── rhi/             # RHI 单元测试（核心 + D3D11 像素比对）
 │   └── bridge/          # Qt 桥测试 + dual 双跑验证
-└── examples/
-    ├── event_demo/      # 演示程序：事件系统（M1 同步 + M2 异步）
-    ├── thread_demo/     # 演示程序：多线程（线程池/Future/并行/回传桥）
-    ├── ui_demo/         # 演示程序：UI 控件（对象树/布局/焦点/绘制）
-    └── qt_bridge_demo/  # 演示程序：Qt 桥（仅 Qt6 存在时编译）
+├── examples/
+│   ├── event_demo/      # 演示程序：事件系统（M1 同步 + M2 异步）
+│   ├── thread_demo/     # 演示程序：多线程（线程池/Future/并行/回传桥）
+│   ├── ui_demo/         # 演示程序：UI 控件（对象树/布局/焦点/绘制）
+│   └── qt_bridge_demo/  # 演示程序：Qt 桥（仅 Qt6 存在时编译）
+└── tools/
+    └── ui6_builder/     # 声明式 UI 生成器（DSL → C++ 头）+ golden 测试
 ```
 
 ## 6. 项目规则速览（详见 AGENTS.md）

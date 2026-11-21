@@ -53,3 +53,52 @@ if(WIN32 AND CRISP_RHI_D3D11)
 endif()
 
 add_test(NAME rhi_tests COMMAND rhi_tests)
+
+
+# ---------------------------------------------------------------------------
+# rhi_gl_tests - the OpenGL 3.3 core back-end (RHI4). Registered only when the
+# backend is built. CRISP_RHI_OPENGL is defined ONLY on this target: putting it
+# on rhi_tests would make main.cpp's `return 77` skip all 59 GPU-free cases
+# (doc 12 section 1.1 R4-G2 / section 10.1).
+# ---------------------------------------------------------------------------
+if(WIN32 AND CRISP_RHI_OPENGL)
+    add_executable(rhi_gl_tests
+        gl_main.cpp
+        test_rhi_gl.cpp
+        rhi_alloc_tracking.cpp
+    )
+    target_include_directories(rhi_gl_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../event)
+    target_link_libraries(rhi_gl_tests PRIVATE crisp::rhi)
+    target_compile_definitions(rhi_gl_tests PRIVATE CRISP_RHI_OPENGL)
+    target_compile_features(rhi_gl_tests PRIVATE cxx_std_17)
+    if(MINGW)
+        target_link_options(rhi_gl_tests PRIVATE -mconsole)
+    endif()
+    add_test(NAME rhi_gl_tests COMMAND rhi_gl_tests)
+    set_tests_properties(rhi_gl_tests PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# ---------------------------------------------------------------------------
+# rhi_gl_present_tests - RHI5 window-present suite (doc 13). SEPARATE target
+# with its own probe entry; CRISP_RHI_OPENGL defined ONLY here (never on
+# rhi_tests). SKIP_RETURN_CODE 77: headless desktops skip window cases, but
+# failures still take priority (gl_present_main.cpp).
+# ---------------------------------------------------------------------------
+if(WIN32 AND CRISP_RHI_OPENGL)
+    add_executable(rhi_gl_present_tests
+        gl_present_main.cpp
+        test_rhi_gl_present.cpp
+    )
+    target_include_directories(rhi_gl_present_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../event)
+    target_link_libraries(rhi_gl_present_tests PRIVATE crisp::rhi)
+    target_compile_definitions(rhi_gl_present_tests PRIVATE CRISP_RHI_OPENGL)
+    target_compile_features(rhi_gl_present_tests PRIVATE cxx_std_17)
+    # test_rhi_gl_present.cpp uses std::unique_ptr (via FrameKit).
+    if(MINGW)
+        target_link_options(rhi_gl_present_tests PRIVATE -mconsole)
+    endif()
+    add_test(NAME rhi_gl_present_tests COMMAND rhi_gl_present_tests)
+    set_tests_properties(rhi_gl_present_tests PROPERTIES SKIP_RETURN_CODE 77)
+endif()

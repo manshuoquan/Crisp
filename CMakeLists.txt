@@ -48,6 +48,11 @@ if(Qt6_FOUND)
     add_subdirectory(tests/bridge)
 endif()
 add_subdirectory(examples/event_demo)
+add_subdirectory(examples/thread_demo)
+add_subdirectory(examples/ui_demo)
+if(Qt6_FOUND)
+    add_subdirectory(examples/qt_bridge_demo)
+endif()
 
 # UI6 host generator (tools/): pure C++17, zero Qt/Win32. Added after the
 # libraries so its targets can reference crisp::ui (the golden integration

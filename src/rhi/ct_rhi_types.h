@@ -76,6 +76,9 @@ enum class CtRhiError : std::uint8_t {
     kReadbackUnsupported = 7,
     kResourceLimit = 8,
     kNotInitialized = 9,
+    // RHI4 (OpenGL): the off-screen backend refuses surface attachment with
+    // a dedicated code instead of misreporting a swap-chain/format failure.
+    kUnsupportedOperation = 10,
 };
 
 /// Stable, printable name (tests and the trace use it).

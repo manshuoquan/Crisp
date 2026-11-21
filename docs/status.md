@@ -1,4 +1,4 @@
-# CRISP 现状总览（2026-11-01）
+# CRISP 现状总览（2026-11-21）
 
 > 本文档是 CRISP 项目的**现状快照**：当前改造的模块、各模块技术栈、对比 Qt 的提升。随里程碑推进持续更新。
 > 项目目标：用现代 C++（C++17）逐步替代 Qt 模块，摆脱 moc/qmake，保留 Qt 成熟设计思想。
@@ -14,7 +14,7 @@
 | UI 控件 | `crisp::ui` | `QWidget` / `QPainter` / `QStyle` / `QLayout` / QPA 平台窗口 | UI1-UI5 + O4 | ✅ 全部落地（含控件树级双跑） |
 | Qt 桥 | `crisp::event`（bridge 层） | 无（兼容层） | M3/M4 | ✅ 双跑验证通过 |
 
-**代码量**：`src/` 4 个库（event / thread / ui / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 24 个测试 TU + dual 后端；ctest **14/14** 全绿（UI6 新增扩展控件 3 TU + 生成器单元 9 例 + 黄金生成头 2 例）。
+**代码量**：`src/` 5 个库（event / thread / ui / rhi / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 39 个测试 TU + dual 后端；ctest **18/18** 全绿（2026-11-21 实测；含 RHI 核心 / D3D11 / OpenGL / OpenGL-present 四套测试目标）。
 
 ---
 
@@ -187,13 +187,17 @@
 | `ui_tests` | 133 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式 + UI6 扩展控件（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比、combo 展开态几何/命中/焦点收起、checkbox 命中区=绘制框） |
 | `ui3_platform_tests` | 11 | Win32 消息映射 + 双击回归 + 平台窗口 + GDI 全链路 |
 | `ui3_qt_mapper_tests` | 7 | Qt 桥映射 + 跨模式一致性 + 零分配 |
+| `rhi_tests` | 59 | RHI1a/1b Null 捕获 / Ref 参考光栅 / atlas / paint backend / 像素比对（GPU 无关） |
+| `rhi_d3d11_tests` | 8 | RHI2/3 D3D11 离屏像素一致 + 窗口交换链 present（无 GPU 时 skip） |
+| `rhi_gl_tests` | 24 | RHI4a+4b OpenGL 3.3 core：引导/capabilities/GL vs Ref 像素一致/投影方向/scissor/帧严格性/资源校验/跨设备归属/零分配/引导零残留/I1；RHI4b 纹理路径/UV 象限/R8 行距零拷贝/持久目标/读回契约/GL vs PixelBuffer 端到端/GL vs D3D11（无 GL 3.3 时 skip） |
+| `rhi_gl_present_tests` | 6 | RHI5 GL 窗口 present：P1 离屏 no-op / P2 非法 handle / P3 真实窗口生命周期+resize+detach / P4 默认帧缓冲 glReadPixels 镜像方向校验（顶红底蓝）/ P5 尺寸不符 / P6 attach 失败零残留（无 GL/无桌面时 skip） |
 | `qt_bridge_tests` | 30 | M3/M4 桥 + 翻译器 + 事件源 |
 | `dual_run_qt` / `dual_run_bridge` / `dual_compare` | 3 | M3/M4 双后端字节比对 |
 | `dual_run_ui_win32` / `dual_run_ui_qt` / `dual_ui_compare` | 3 | O4 控件树级双跑：同一控件树双模式字节一致（text/timestamp 排除） |
 | `ui6_builder_tests` | 15 | 生成器三段（词法/语法/生成）+ U6-D8 确定性 + 非法 DSL 拒绝 + UTF-8 码点/引号内 #/递归深度/保留字 id + 黄金字节输出 |
 | `ui6_golden_tests` | 2 | 生成头编译 + 构建完整控件树（结构/id/文本/checked/items） |
 
-**ctest 总计：14/14 通过（100%）**（注册来源：`tests/{event,thread,ui,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 14 个 add_test）。
+**ctest 总计：18/18 通过（100%，2026-11-21 实测）**（注册来源：`tests/{event,thread,ui,rhi,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 18 个 `add_test`，含 `rhi_gl_tests` 与 `rhi_gl_present_tests`）。
 
 ---
 
@@ -202,10 +206,11 @@
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
 | UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ✅ 已落地（审计+审查修复完成） |
-| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | 🚧 **RHI1a/1b + RHI2/RHI3 已落地**；**RHI4 架构审查通过**（`docs/ui/12-rhi4-opengl-architecture.md` rev.7，OpenGL 3.3 core 离屏，待编码） |
+| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | ✅ **RHI1a/1b + RHI2/3/4/5 全部落地**（RHI4 OpenGL 3.3 core 离屏像素一致；RHI5 GL 窗口 present + 1-v 镜像真实窗口校验；ctest 18/18，`docs/ui/12` rev.8 + `docs/ui/13` rev.3 `DEPLOYED_OK`） |
 | MT4 | work-stealing / `CtPromise<T>` | ⬜ 可选 |
 | 事件系统加固 | 对象池、flat-map、`CtOpaqueEvent` | ⬜ |
 | 跨平台 | Qt 宿主模式完整双跑（非 Win32 环境验证） | ⬜ |
+| RHI 后续 | MSAA / sRGB framebuffer / D3D12 / Vulkan（RHI5 `docs/ui/13` §1.2 明确延后） | ⬜ 可选 |
 
 ---
 
@@ -213,5 +218,5 @@
 
 - 事件系统：`docs/event-system/`（README 索引）
 - 多线程：`docs/threading/`（README 索引）
-- UI 控件：`docs/ui/`（README 索引）
+- UI 控件 / RHI：`docs/ui/`（README 索引，含 11/12/13 RHI 规范）
 - 编码规范：`AGENTS.md`（强制）

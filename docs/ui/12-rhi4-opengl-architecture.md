@@ -2,7 +2,7 @@
 
 > 权威依据：[11-rhi-architecture.md](./11-rhi-architecture.md) §4.6（`CtRenderDevice` 接口）/ §5.0（持久颜色目标 + 整目标拷贝）/ §5.2（分段上传、单批）/ §5.4（坐标契约）/ §9A（着色器与 GL 函数表）/ §11（RHI4 里程碑：OpenGL 设备，验收"同 RHI2"）、`AGENTS.md` 六项设计原则。
 > 前置：RHI1a / RHI1b / RHI2 / RHI3 全部 `DEPLOYED_OK`（Null + Ref + D3D11 设备；ctest 16/16）。
-> 版本：**rev.7 定稿**（rev.1–6 均经架构审查 REJECT；rev.7 经第七次审查 **PASS**，`READY_FOR_IMPLEMENTATION`）。审查闭环见 §17.1–§17.7。
+> 版本：**rev.8**（rev.7 经第七次架构审查 PASS，`READY_FOR_IMPLEMENTATION`；rev.8 为 RHI4a 实现回写，记录与实现的偏差，见 §17.8）。审查闭环见 §17.1–§17.8。
 > 本文是 RHI4 的**权威实现依据**：与 11 号文档冲突时以本文为准，偏差见 §2 登记。
 
 ---
@@ -1370,6 +1370,19 @@ set_source_files_properties(ct_render_device_factory.cpp
 | rev.5 | 第四次审查 REJECT 后修订（2 P1 + 3 P2 + 9 P3），见 §17.4。关键：类级注释与成员顺序对齐、`create()` 失败路径的 GL 对象删除执行者写死、`dispose()` 补删 temp context、**新增 E17（忽略 `blend`/`scissorEnabled`，与 D3D11/Ref 一致）**、E11/E16 改为事实陈述 |
 | rev.6 | 第五次审查 REJECT 后修订（1 P1 + 1 P2 + 11 P3），见 §17.5。关键：**新增 §3.6b** 明确"设备先以空壳构造、引导在其 `m_ctx` 上原地跑"（`CtGlContext` 不可复制不可移动），并规定空壳态析构全 no-op；消除 §3.6 的"只 return"与"必须显式删 GL 名字"的口径冲突；P3 全清 |
 | rev.7 | **第六次审查 REJECT 后修订（2 P2 + 7 P3）**，见 §17.6。关键：令牌分配改 `try/catch`（`shared_ptr` 控制块无 nothrow 形式，否则 `noexcept` 下 terminate）；**删掉步 6 的显式 `destroyGlObjects()`**（空壳析构已覆盖，原方案会重复删除）；`CtGlApi` 明确归 `Impl` 持有（新增 D25）；TLS 计数登记时机写死 |
+| rev.8 | RHI4a 实现回写：审计/审查闭环后全绿。与规范的两处实现偏差登记如下 |
+
+### 17.8 rev.7 → rev.8 实现偏差登记（RHI4a）
+
+| # | rev.7 规范 | 实际实现 | 原因 |
+|---|-----------|----------|------|
+| I1 | §10.1/§11 探针写在 `tests/rhi/main.cpp`（`#ifdef CRISP_RHI_OPENGL`） | 独立 `tests/rhi/gl_main.cpp` 作为 `rhi_gl_tests` 入口；`main.cpp` 真正零修改 | 更强的 R4-G2 保证：共用 `main.cpp` 虽有 `#ifdef` 隔离，但独立入口让 59 个 GPU 无关用例的编译单元完全不接触 GL 宏。两者都满足"宏只定义在 rhi_gl_tests 目标" |
+| I2 | §9.1 默认模式只在 `endFrame`/资源创建/引导查 `glGetError` | `checkEntry()` 在 `!enableDebugLayer` 时直接返回 `kOk`，不调 `glGetError`；debug 模式逐入口查 | 初版实现无条件 poll 违反本条（审查 WARN-1），已修复。保留 `endFrame` 帧末 poll 作为默认诊断通道 |
+| I3 | §13 RHI4a 含用例 16（跨设备归属） | 16 个用例全实现，含用例 16（独立线程建第二设备） | 无偏差，仅登记验收完整性 |
+
+> RHI4a 实现验收：审计 CONDITIONAL→修复全部 WARN；审查 CONDITIONAL→修复 WARN-1/WARN-2；ctest **17/17** 全绿（含 `rhi_gl_tests` 16 用例），头条 GL vs Ref 实心树 0 mismatch。
+>
+> RHI4b 实现验收（rev.8 补记）：新增 7 个用例（4/6/7/8/10/15/22），`rhi_gl_tests` 共 **24/24** 全绿；端到端 GL vs PixelBuffer 逐像素一致、GL vs D3D11 一致。审计 CONDITIONAL→修复 WARN（case 4 补全 6 条 solid tree、函数 ≤60 行）；修复 3 个测试 bug（case 7 staging 缓冲区按完整行距分配、case 22 先铺黑底再画 quad、case 6a 按 glyph shader 的 `.r` coverage 语义设计四象限）。全量 ctest **17/17**。RHI4 整体 `DEPLOYED_OK`。
 
 ### 17.1 rev.1 → rev.2 问题闭合表（保留，供追溯）
 

@@ -255,6 +255,22 @@ TEST_CASE(rhi_factory_creates_null_and_ref_and_rejects_others)
         EXPECT_TRUE(d3dErr != CtRhiError::kOk);
     }
 
+    // RHI4: OpenGL is environment dependent (real device or a clean, defined
+    // error). Both outcomes satisfy the factory contract; rhi_tests stays
+    // GPU-free and never links the GL backend.
+    CtRhiDeviceDesc glDesc;
+    glDesc.api = CtRhiApi::kOpenGL;
+    glDesc.surfaceSize = CtRhiSize{32, 32};
+    CtRhiError glErr = CtRhiError::kOk;
+    auto glDev = createRenderDevice(glDesc, glErr);
+    if (glDev) {
+        EXPECT_EQ(static_cast<int>(glDev->api()),
+                  static_cast<int>(CtRhiApi::kOpenGL));
+        EXPECT_EQ(static_cast<int>(glErr), static_cast<int>(CtRhiError::kOk));
+    } else {
+        EXPECT_TRUE(glErr != CtRhiError::kOk);
+    }
+
     // A zero-sized target is refused up front.
     CtRhiDeviceDesc badDesc;
     badDesc.api = CtRhiApi::kNull;

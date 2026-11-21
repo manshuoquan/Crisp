@@ -14,6 +14,7 @@ const char* toString(CtRhiError e) noexcept {
     case CtRhiError::kReadbackUnsupported: return "readback-unsupported";
     case CtRhiError::kResourceLimit: return "resource-limit";
     case CtRhiError::kNotInitialized: return "not-initialized";
+    case CtRhiError::kUnsupportedOperation: return "unsupported-operation";
     }
     return "unknown";
 }

@@ -50,6 +50,7 @@ using crisp::input::CtKeyPayload;
 using crisp::input::CtMouseAction;
 using crisp::input::CtMouseButton;
 using crisp::input::CtMouseButtons;
+using crisp::input::CtModifiers;
 using crisp::input::CtMousePayload;
 using crisp::input::CtTextChangedPayload;
 using crisp::ui::CtBoxLayout;

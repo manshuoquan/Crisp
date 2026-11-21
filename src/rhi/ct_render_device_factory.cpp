@@ -12,6 +12,9 @@
 #ifdef CRISP_RHI_D3D11
 #include "d3d11/ct_render_device_d3d11.h"
 #endif
+#ifdef CRISP_RHI_OPENGL
+#include "gl/ct_render_device_gl.h"
+#endif
 #include "null/ct_render_device_null.h"
 
 namespace crisp::rhi {
@@ -59,8 +62,13 @@ std::unique_ptr<CtRenderDevice> createRenderDevice(
     }
 #endif
 
-    // RHI4 adds OpenGL; until then the request is refused so the caller
-    // degrades to PixelBuffer instead of crashing.
+#ifdef CRISP_RHI_OPENGL
+    if (desc.api == CtRhiApi::kOpenGL) {
+        // RHI4: a real device, or a clean failure the caller can degrade on.
+        return CtRenderDeviceGl::create(desc, err);
+    }
+#endif
+
     err = CtRhiError::kDeviceCreationFailed;
     return nullptr;
 }

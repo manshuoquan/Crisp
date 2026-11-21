@@ -15,9 +15,9 @@
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
 | MT0 | 调研文档（01/02/03） | ✅ 过架构审查 |
-| MT1 | CtThread RAII + CtThreadPool + CtTask\<T\> | ⬜ 未开始 |
-| MT2 | CtFuture\<T\> + 线程→事件回传桥 | ⬜ 未开始 |
-| MT3 | CtParallel::map/filter/reduce | ⬜ 未开始 |
+| MT1 | CtThread RAII + CtThreadPool + CtTask\<T\> | ✅ 已落地（过审计/审查，测试全绿） |
+| MT2 | CtFuture\<T\> + 线程→事件回传桥 | ✅ 已落地（过审计/审查，测试全绿） |
+| MT3 | CtParallel::map/filter/reduce | ✅ 已落地（过审计/审查，测试全绿） |
 | MT4 | work-stealing / CtPromise\<T\>（可选） | ⬜ 未开始 |
 
 ## 关键咬合点
