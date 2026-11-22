@@ -15,9 +15,9 @@
 #include <memory>
 #include <mutex>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
+#include "ct_flat_table.h"     // E1: flat dispatch tables (detail)
 #include "ct_event.h"
 #include "ct_event_set.h"        // CtEventSet, CtAnyEvent
 #include "ct_handler_token.h"    // CtHandlerId, CtHandlerToken, CtHandlerPriority
@@ -69,9 +69,11 @@ struct CtDispatchTables {
         std::string_view name;
     };
 
-    std::unordered_map<uint64_t, std::vector<HandlerEntry>> handlers;   // key: CtTypeKey<T>
-    std::unordered_map<uint64_t, std::vector<FilterEntry>>  filters;    // key: CtTypeKey<T>
-    std::unordered_map<uint64_t, std::vector<ObserverEntry>> observers; // key: CtTypeKey<T>
+    // E1: sorted flat tables (docs 08 §2). Key = CtTypeKey<T>::value().
+    // CtFlatTable's pair-iterator keeps .cpp's `kv.second` loops unchanged.
+    detail::CtFlatTable<std::vector<HandlerEntry>> handlers;
+    detail::CtFlatTable<std::vector<FilterEntry>>  filters;
+    detail::CtFlatTable<std::vector<ObserverEntry>> observers;
     uint64_t version = 0;               ///< bumped on every publish
 };
 

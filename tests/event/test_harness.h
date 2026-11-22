@@ -28,11 +28,13 @@ public:
         int failures = 0;
         for (auto& [name, fn] : m_cases) {
             std::printf("[ RUN  ] %s\n", name.c_str());
+            std::fflush(stdout);
             const int before = g_assertFailures;
             try {
                 fn();
             } catch (const std::exception& e) {
                 std::printf("[ ERROR] %s: %s\n", name.c_str(), e.what());
+                std::fflush(stdout);
                 ++failures;
                 continue;
             }
@@ -42,6 +44,7 @@ public:
                 std::printf("[ FAIL ] %s\n", name.c_str());
                 ++failures;
             }
+            std::fflush(stdout);
         }
         return failures;
     }

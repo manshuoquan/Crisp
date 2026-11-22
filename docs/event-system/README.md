@@ -10,12 +10,17 @@
 | 02 | [`02-qt-event-system-pain-points.md`](./02-qt-event-system-pain-points.md) | Qt 事件系统**痛点整理**（含调试不便等 9 类） | 需求 2 |
 | 03 | [`03-rewrite-proposal.md`](./03-rewrite-proposal.md) | **重写方案设计**：架构、技术选型、逐步替代路线图 | 需求 3/4/5 |
 | 04 | [`04-event-system-redesign.md`](./04-event-system-redesign.md) | **重设计规范**（Rev 13）：接口签名、分发管线、线程/所有权、M1–M4 实施路线 | 需求 3/4/5 |
+| 05 | [`05-qt-bridge.md`](./05-qt-bridge.md) | Qt 桥设计（M3）：双向投递、翻译表、双跑验证 | 需求 3/4/5 |
+| 06 | [`06-m4-typed-translation.md`](./06-m4-typed-translation.md) | M4 类型化翻译 | 需求 3/4/5 |
+| 07 | [`07-m2-waitfor-timeout.md`](./07-m2-waitfor-timeout.md) | M2 `waitFor` 超时收尾 | 需求 3/4/5 |
+| 08 | [`08-event-hardening-architecture.md`](./08-event-hardening-architecture.md) | **加固规范 E1**（rev.1 架构审查 PASS）：flat-map 分发表；E2 CtOpaqueEvent 经审查因无真实需求降级为未来方向 | 需求 3/5 |
 
 ## 实现状态
 
 - **M1（同步核心）已完成**：`src/event/` 的 `CtEvent`/`CtDispatcher`/`CtReceiver`/`CtTrace` 等，测试 `tests/event/` 通过（§12.1、§13.1/§13.2）。
 - **M2（异步核心）已完成**：`CtQueue`/`CtEventLoop`/`CtEventSource`/`CtTimerEventSource`/`ManualEventSource` 与 `post/postTo` 完整语义，测试 `tests/event/test_ct_queue.cpp` 通过（§12.2、§13.3）。
 - **M3（Qt 桥）已完成**：`src/bridge/` 的 `CtQtEventPayload`/`CtQtEventSet`/`CtQtTranslatorTable`/`CtQtEventSource<EventSet>`/`postToQt` 双向桥接层，测试 `tests/bridge/` 通过（§5 设计文档 §7.1–§7.6，含双跑文件对比验证 §6）。
+- **E1（flat-map 分发表）已完成**：`src/event/ct_flat_table.h` 替换 3 张 `unordered_map`，读路径二分查找零分配、COW 语义不变；49 用例零修改回归 + 6 新增用例（共 55），全量 ctest 全绿（`DEPLOYED_OK`，08 规范 rev.1）。E2 `CtOpaqueEvent` 因无真实需求降级为未来方向。
 - 示例 `examples/event_demo` 演示 M1 同步 + M2 异步完整链路。
 
 ## 快速导览

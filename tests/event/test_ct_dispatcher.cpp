@@ -355,4 +355,40 @@ TEST_CASE(m1_cross_tu_type_key_stable)
     EXPECT_NE(tu_a::uniqueKey(), tu_b::uniqueKey());
 }
 
+// --- COW mid-dispatch mutation (04 §13.1 #3 / docs 08 §1.1 G3) --------------
+// Registering/unregistering DURING dispatch must not change the snapshot the
+// current dispatch is walking (docs 08: flat tables are per-snapshot values).
+
+TEST_CASE(m1_cow_mutation_during_dispatch_keeps_current_view)
+{
+    auto dispatcher = std::make_shared<TestDispatcher>();
+    auto receiver = makeReceiver();
+
+    int firstCalls = 0;
+    int secondCalls = 0;
+    CtHandlerToken second;
+    // Two handlers on the same event type; the FIRST unregisters the SECOND
+    // while the current dispatch is in flight. Registration order = id order.
+    auto first = dispatcher->addHandler<MousePayload>(
+        receiver, [&](CtEvent<MousePayload>&) {
+            ++firstCalls;
+            second = CtHandlerToken{}; // unregister mid-dispatch
+        });
+    second = dispatcher->addHandler<MousePayload>(
+        receiver, [&](CtEvent<MousePayload>&) { ++secondCalls; });
+    (void)first; // keep the first token alive for the whole case
+
+    CtEvent<MousePayload> ev1(MousePayload{1, 1});
+    dispatcher->send(receiver, ev1);
+    // Current dispatch used the pre-mutation snapshot: BOTH handlers ran.
+    EXPECT_EQ(firstCalls, 1);
+    EXPECT_EQ(secondCalls, 1);
+
+    CtEvent<MousePayload> ev2(MousePayload{2, 2});
+    dispatcher->send(receiver, ev2);
+    // Next dispatch sees the published (post-mutation) snapshot: only first.
+    EXPECT_EQ(firstCalls, 2);
+    EXPECT_EQ(secondCalls, 1);
+}
+
 } // namespace

@@ -380,16 +380,17 @@ template <typename T>
 void CtDispatcher<EventSet>::runObservers(
     const detail::CtDispatchTables* tables, const CtEvent<T>& event,
     uint64_t receiverId) {
+    // E1: find() returns const vector<Entry>* (flat table), nullptr if absent.
     const auto it = tables->observers.find(CtTypeKey<T>::value());
-    if (it == tables->observers.end())
+    if (it == nullptr)
         return;
     // handlerCount = live handlers for THIS event type in the snapshot
     // (audit WARN fix: tables->handlers.size() was the number of REGISTERED
     // TYPES, not handlers — observable data was wrong).
     const auto handlerIt = tables->handlers.find(CtTypeKey<T>::value());
     const std::size_t handlerCount =
-        handlerIt == tables->handlers.end() ? 0 : handlerIt->second.size();
-    for (const auto& observer : it->second) {
+        handlerIt == nullptr ? 0 : handlerIt->size();
+    for (const auto& observer : *it) {
         CtDispatchContext ctx; // private ctor; CtDispatcher is a friend
         ctx.m_phase = CtTracePhase::kObserved;
         ctx.m_receiverId = receiverId;
@@ -409,11 +410,11 @@ CtDispatchResult CtDispatcher<EventSet>::runFilters(
     const detail::CtDispatchTables* tables, CtEvent<T>& event,
     uint64_t receiverId) {
     const auto it = tables->filters.find(CtTypeKey<T>::value());
-    if (it == tables->filters.end())
+    if (it == nullptr)
         return CtDispatchResult::kUnhandled; // no filters: pass through
 
     uint64_t filterIndex = 1; // 1-based execution ordinal (§8.3)
-    for (const auto& filter : it->second) {
+    for (const auto& filter : *it) {
         CtDispatchContext ctx;
         ctx.m_phase = CtTracePhase::kFiltered;
         ctx.m_receiverId = receiverId;
@@ -439,10 +440,10 @@ CtDispatchResult CtDispatcher<EventSet>::runDirectedHandlers(
     // §8.1 Step 6 — M1 strategy: linear scan of the snapshot vector,
     // lock() each weak_ptr and compare objectId (Rev 4, P2-12).
     const auto it = tables->handlers.find(CtTypeKey<T>::value());
-    if (it == tables->handlers.end())
+    if (it == nullptr)
         return CtDispatchResult::kUnhandled;
 
-    for (const auto& entry : it->second) {
+    for (const auto& entry : *it) {
         auto target = entry.receiver.lock();
         if (!target || target->objectId() != receiver->objectId())
             continue; // expired or different receiver: skip
@@ -467,12 +468,12 @@ CtDispatchResult CtDispatcher<EventSet>::runBroadcastHandlers(
     // §8.2 Step 6 — all entries: broadcast (empty receiver) always called;
     // expired receivers skipped; accept accumulated as OR.
     const auto it = tables->handlers.find(CtTypeKey<T>::value());
-    if (it == tables->handlers.end())
+    if (it == nullptr)
         return CtDispatchResult::kNoReceiver;
 
     bool anyCalled = false;
     bool anyAccepted = false;
-    for (const auto& entry : it->second) {
+    for (const auto& entry : *it) {
         const bool isBroadcastEntry = detail::isEmptyWeak(entry.receiver);
         if (isBroadcastEntry) {
             anyCalled = true;
