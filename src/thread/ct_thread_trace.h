@@ -34,14 +34,22 @@ struct CtTaskRecord {
     CtTaskPhase phase = CtTaskPhase::kSubmitted;
     std::uint64_t taskId = 0;        ///< globally unique task id
     crisp::event::CtThreadId submitThread = 0; ///< submitting thread
-    crisp::event::CtThreadId workerThread = 0; ///< executing worker (0 if queued);
-                                    ///< OVERLOADED by the event bridge on
-                                    ///< delivery failure: the FAILED TARGET
-                                    ///< thread (kDropped record, §3.1 rule 3)
+    crisp::event::CtThreadId workerThread = 0; ///< pool task: executing worker
+                                    ///< (0 if queued); kDropped: FAILED TARGET
+                                    ///< THREAD (bridge overload, §3.1 rule 3);
+                                    ///< promise kCompleted/kCancelled: 0
+    crisp::event::CtThreadId settleThread = 0; ///< promise task: thread that
+                                    ///< settled it (or notifier thread on
+                                    ///< bridge kDropped); 0 for pool tasks
     std::uint64_t queuedLatencyUs = 0; ///< submit -> running latency (us)
     std::uint64_t runDurationUs = 0;   ///< running -> completed/cancelled (us)
     bool cancelByOwner = false;        ///< cancellation source (owner/other)
 };
+
+/// Promise trace order contract: when a bridge postTo fails for a promise
+/// future, one kDropped record (settleThread = notifier) precedes one
+/// kCompleted record (settleThread = settling thread) for the same taskId.
+/// Consumers must filter by phase; the two records never overwrite each other.
 
 /// Globally unique task id (monotonic counter, MT1 §3.4).
 using CtTaskId = std::uint64_t;

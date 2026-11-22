@@ -7,7 +7,7 @@
 // waitReady) and §4 MT2 acceptance:
 //  - cancel() / isCancelled(): cooperative cancellation (delegates to the
 //    task's CtCancelToken flag);
-//  - waitReady(): block until terminal (no busy-wait; completion CV);
+//  - waitReady(): block until terminal via bounded timed polling;
 //  - onThread(threadId, cb): register a completion callback delivered to the
 //    target thread's CtEventLoop via the event bridge (ct_task_event.h).
 //
@@ -54,7 +54,7 @@ public:
     /// Current task phase.
     CtTaskPhase phase() const noexcept { return m_handle.phase(); }
 
-    /// Block until terminal (form B; condition-variable wait, no busy-wait).
+    /// Block until terminal (form B; bounded timed polling).
     /// Returns true if the future reached a terminal state.
     bool waitReady(std::uint32_t timeoutMs = UINT32_MAX) {
         return m_handle.waitForDone(timeoutMs);

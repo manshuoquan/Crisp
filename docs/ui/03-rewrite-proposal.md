@@ -2,7 +2,7 @@
 
 > 目标：设计一个**逐步替代 Qt GUI/Widgets 模块**（`QWidget`/`QPainter`/`QStyle`/`QLayout`）的 UI 子系统——用现代 C++（C++17）重写，解决 Qt GUI 层核心痛点（P1-P13，见 [02](./02-qt-gui-pain-points.md)）。
 > 本文为 **UI0 调研与方案设计**，不含实现代码；UI1-UI5 里程碑再进入编码。
-> **状态注记（2026-11-21）**：本文战略图与里程碑表反映写作时的规划；当前实际状态以 [`docs/status.md`](../status.md) 为准（UI1-UI6 + O4 已全部落地，RHI1a-3 已落地）。
+> **状态注记（2026-11-22）**：本文战略图与里程碑表反映写作时的规划；当前实际状态以 [`docs/status.md`](../status.md) 为准（UI1-UI6 + O4 已全部落地，RHI1a/1b/2/3/4/5 已落地）。
 > 前置阅读：`docs/ui/01`（Qt GUI 架构调研）、`docs/ui/02`（痛点分析 P1-P13）、`docs/event-system/03`（六原则）、`docs/threading/03`（风格模板）、`docs/event-system/06` §8（输入载荷开放问题 #1/#2——**已落地**）。
 
 ---

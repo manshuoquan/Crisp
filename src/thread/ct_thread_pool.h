@@ -18,7 +18,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -36,6 +35,25 @@ namespace crisp::thread {
 
 // Forward: CtTaskHandle stores a raw pool pointer for unlink-on-destruction.
 class CtThreadPool;
+template <typename U>
+class CtPromise;
+
+/// Scheduling policy chosen at start(). kSharedQueue preserves the MT1
+/// single-queue path; kWorkStealing enables per-worker local queues.
+enum class CtSchedulingPolicy : std::uint8_t {
+    kSharedQueue = 0,
+    kWorkStealing = 1,
+};
+
+/// Read-only scheduling diagnostics (aggregated from all queue counters).
+struct CtSchedulingStats {
+    std::uint64_t globalPush = 0;
+    std::uint64_t globalPopCalls = 0;
+    std::uint64_t globalTasksTaken = 0;
+    std::uint64_t localPops = 0;
+    std::uint64_t steals = 0;
+    std::uint64_t idleParked = 0;
+};
 
 namespace detail {
 
@@ -84,9 +102,9 @@ public:
     /// Request cooperative cancellation (any thread). Idempotent.
     void cancel() noexcept;
 
-    /// Block until the task reaches a terminal state (no busy-wait; the
-    /// worker notifies via condition variable on completion). Timeout in
-    /// ms (0 = no wait, returns current done-state).
+    /// Block until the task reaches a terminal state via bounded timed
+    /// polling (100us). A sleep loop avoids MinGW-w64 8.1 winpthread CV
+    /// deadlocks. Timeout in ms (0 = no wait, returns current done-state).
     bool waitForDone(std::uint32_t timeoutMs = UINT32_MAX);
 
     /// Current task lifecycle phase (delegates to the owned task).
@@ -118,6 +136,8 @@ public:
 
 private:
     friend class CtThreadPool;
+    template <typename U>
+    friend class CtPromise;
     /// Pool-side construction: handle owns the shared task and a weak ref
     /// to the pool (to unlink on destruction while queued).
     explicit CtTaskHandle(std::shared_ptr<CtTask<T>> task,
@@ -130,7 +150,8 @@ private:
 
 /// Worker thread state (internal, pool-owned).
 struct CtWorker {
-    std::thread thread; ///< the worker thread
+    std::thread thread;        ///< the worker thread
+    std::size_t index = 0;     ///< index into m_localQueues
 };
 
 /// The shared thread pool (MT1 §3.5). Owns the queue + workers.
@@ -159,7 +180,8 @@ public:
     /// pool is left permanently unusable (the queue is closed, workers that
     /// were already spawned are joined and exited) — same semantics as
     /// "restart not supported" (code-review SUGGEST).
-    void start(std::size_t n = 0);
+    void start(std::size_t n = 0,
+               CtSchedulingPolicy policy = CtSchedulingPolicy::kWorkStealing);
 
     /// True after start() and before shutdown().
     bool running() const noexcept { return m_running.load(std::memory_order_acquire); }
@@ -182,8 +204,13 @@ public:
     /// then join all workers. Idempotent.
     void shutdown();
 
-    /// Current number of queued (not yet started) tasks.
-    std::size_t queuedCount() const noexcept { return m_queue.size(); }
+    /// Current number of queued (not yet started) tasks, global + local.
+    std::size_t queuedCount() const noexcept {
+        std::size_t total = m_queue.size();
+        for (const auto& q : m_localQueues)
+            total += q->size();
+        return total;
+    }
 
     /// Number of live worker threads. Locked read (safe vs concurrent
     /// shutdown clearing the vector — audit WARN fix).
@@ -204,6 +231,13 @@ public:
     /// Direct access to the task trace ring (bridge failure records, audit
     /// W1: the bridge installs itself as a failure sink).
     CtTaskTrace& taskTrace() noexcept { return m_trace; }
+
+    /// Copy aggregate scheduling diagnostics. Null pointer is a no-op.
+    void copySchedulingStats(CtSchedulingStats* out) const noexcept;
+
+    /// Bump the work generation observed by polling workers. Called after a
+    /// global push and after a local batch attach (work-stealing only).
+    void notifyIdleWorkers() noexcept;
 
     /// Unlink a queued task (owner-handle destruction path, §3.2).
     /// Public: CtTaskHandle's destructor calls this via its pool pointer.
@@ -226,7 +260,7 @@ public:
 private:
     /// Worker main loop: pop -> CAS kSubmitted->kRunning -> runVoid ->
     /// finishCompleted/finishCancelled; records task trace segments.
-    void workerLoop();
+    void workerLoop(std::size_t selfIndex);
 
     /// Record a task-side trace entry (phase + timings). Aggregates the
     /// submit-side and worker-side segments by taskId (§3.4).
@@ -235,12 +269,34 @@ private:
                          std::uint64_t latencyUs, std::uint64_t runUs,
                          bool cancelByOwner);
 
-    static constexpr std::size_t kMaxQueued = 8192; ///< overflow reject cap
+    /// Pop from this worker's local queue (counts localPops).
+    std::shared_ptr<CtTaskBase> tryTakeLocal(std::size_t selfIndex) noexcept;
+    /// Scan peer local queues once starting from the rotating cursor.
+    std::shared_ptr<CtTaskBase> tryStealFromPeers(std::size_t selfIndex) noexcept;
+    /// Pool-level idle wait, batch detach from the global queue, local attach.
+    /// Returns false when closed with no work left.
+    bool refillLocalFromGlobal(std::size_t selfIndex);
+    /// Execute one claimed task: CAS, trace, run, finish, notifier.
+    void runOneTask(std::shared_ptr<CtTaskBase> task,
+                    crisp::event::CtThreadId self);
 
+    /// True if the global queue or any local queue holds work.
+    bool hasAnyWork() const noexcept;
+    /// Pool-level waiting (work-stealing policy only).
+    void waitForPoolWork();
+
+    static constexpr std::size_t kMaxQueued = 8192; ///< overflow reject cap
+    static constexpr std::size_t kBatchSize = 8;    ///< tasks per global detach
+
+    CtSchedulingPolicy m_policy = CtSchedulingPolicy::kWorkStealing;
     CtTaskQueue m_queue;                        ///< shared priority queue
+    std::vector<std::unique_ptr<CtTaskQueue>> m_localQueues; ///< per-worker queues
+    std::atomic<std::size_t> m_stealCursor{0};   ///< rotating victim cursor
     std::vector<CtWorker> m_workers;             ///< worker threads
     std::atomic<bool> m_running{false};         ///< accepting submits
-    mutable std::mutex m_submitMutex;           ///< guards start/shutdown/submit (mutable: workerCount is const)
+    mutable std::mutex m_submitMutex;           ///< guards start/shutdown/submit
+    std::atomic<std::uint64_t> m_workGeneration{0};
+    std::atomic<std::size_t> m_idleParked{0};
     CtTaskTrace m_trace;                        ///< task trace ring (MT1 §3.4)
 };
 
@@ -265,6 +321,12 @@ CtTaskHandle<T>::~CtTaskHandle() {
             // task->notifier->task cycle and delivering the kCancelled done
             // event to any wired future.
             m_task->fireCompletionFromOwnerCancel();
+            if (m_task->isPromiseTask()) {
+                try {
+                    m_task->recordPromiseSettle(CtTaskPhase::kCancelled);
+                } catch (...) {
+                }
+            }
             if (m_pool) {
                 m_pool->unlinkQueued(m_task.get());
                 m_pool->recordOwnerCancellation(m_task.get());
@@ -316,6 +378,12 @@ void CtTaskHandle<T>::cancel() noexcept {
         // the task, so this is the only chance to deliver kCancelled and
         // break the task->notifier->task cycle).
         m_task->fireCompletionFromOwnerCancel();
+        if (m_task->isPromiseTask()) {
+            try {
+                m_task->recordPromiseSettle(CtTaskPhase::kCancelled);
+            } catch (...) {
+            }
+        }
         if (m_pool) {
             m_pool->unlinkQueued(m_task.get());
             m_pool->recordOwnerCancellation(m_task.get());
@@ -366,6 +434,8 @@ CtTaskHandle<T> CtThreadPool::submit(Fn&& fn, std::uint64_t priority) {
                         crisp::event::currentThreadId(), 0, 0, false);
         return CtTaskHandle<T>{};
     }
+    if (m_policy == CtSchedulingPolicy::kWorkStealing)
+        notifyIdleWorkers();
     return CtTaskHandle<T>{task, this};
 }
 
@@ -389,6 +459,8 @@ CtTaskHandle<T> CtThreadPool::submit(Fn&& fn, std::uint64_t priority,
                         crisp::event::currentThreadId(), 0, 0, false);
         return CtTaskHandle<T>{};
     }
+    if (m_policy == CtSchedulingPolicy::kWorkStealing)
+        notifyIdleWorkers();
     return CtTaskHandle<T>{task, this};
 }
 

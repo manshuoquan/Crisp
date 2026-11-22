@@ -1,4 +1,4 @@
-# CRISP 现状总览（2026-11-21）
+# CRISP 现状总览（2026-11-22）
 
 > 本文档是 CRISP 项目的**现状快照**：当前改造的模块、各模块技术栈、对比 Qt 的提升。随里程碑推进持续更新。
 > 项目目标：用现代 C++（C++17）逐步替代 Qt 模块，摆脱 moc/qmake，保留 Qt 成熟设计思想。
@@ -9,12 +9,12 @@
 
 | 子系统 | 命名空间 | 替代的 Qt 模块 | 里程碑 | 状态 |
 |--------|---------|----------------|--------|------|
-| 事件系统 | `crisp::event` | `QCoreApplication` 事件分发 / `QEvent` / `QTimer` / `QAbstractEventDispatcher` | M1-M4 | ✅ 全部落地 |
-| 多线程 | `crisp::thread` | `QThread` / `QThreadPool` / `QFuture` / `QtConcurrent` | MT1-MT3 | ✅ 全部落地（MT4 可选未开始） |
+| 事件系统 | `crisp::event` | `QCoreApplication` 事件分发 / `QEvent` / `QTimer` / `QAbstractEventDispatcher` | M1-M4 + E1 | ✅ 全部落地（E1 flat-map 加固完成） |
+| 多线程 | `crisp::thread` | `QThread` / `QThreadPool` / `QFuture` / `QtConcurrent` | MT1-MT4 | ✅ 全部落地（MT4 work-stealing + `CtPromise<T>` rev.6 `DEPLOYED_OK`） |
 | UI 控件 | `crisp::ui` | `QWidget` / `QPainter` / `QStyle` / `QLayout` / QPA 平台窗口 | UI1-UI5 + O4 | ✅ 全部落地（含控件树级双跑） |
 | Qt 桥 | `crisp::event`（bridge 层） | 无（兼容层） | M3/M4 | ✅ 双跑验证通过 |
 
-**代码量**：`src/` 5 个库（event / thread / ui / rhi / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 39 个测试 TU + dual 后端；ctest **18/18** 全绿（2026-11-21 实测；含 RHI 核心 / D3D11 / OpenGL / OpenGL-present 四套测试目标）。
+**代码量**：`src/` 5 个库（event / thread / ui / rhi / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 41 个测试 TU + dual 后端；ctest **18/18** 全绿（2026-11-22 实测；含 RHI 核心 / D3D11 / OpenGL / OpenGL-present 四套测试目标，thread_tests 57 用例）。
 
 ---
 
@@ -58,7 +58,7 @@
 
 ---
 
-## 3. 多线程子系统（crisp::thread）— MT1-MT3 ✅
+## 3. 多线程子系统（crisp::thread）— MT1-MT4 ✅
 
 ### 3.1 技术栈
 
@@ -70,6 +70,8 @@
 | `std::chrono` | 超时 / 取消窗口 |
 | 模板 + 结构化绑定 | `CtParallel::map/filter/reduce` 确定性保序分块 |
 | `postTo` 路由表（复用事件系统） | 线程 → 事件回传桥（`CtTaskEventBridge`） |
+| per-worker 本地队列 + 尾端 steal（MT4） | 批 detach/attach 摊薄全局锁，空闲 worker 帮助繁忙 worker |
+| `CtPromise<T>` + generation 轮询（MT4） | 外部兑现结果接入 future；规避 MinGW-w64 8.1 winpthread CV 死锁 |
 
 ### 3.2 模块构成
 
@@ -80,6 +82,8 @@
 | `CtTask<T>` / `CtFuture<T>` | 强类型任务 + 可取消 Future | `QRunnable` / `QFuture` |
 | `CtParallel::map/filter/reduce` | 并行算法（确定性保序） | `QtConcurrent` |
 | `CtTaskEventBridge` | 任务完成 → 回投目标线程事件循环 | 无对应（Qt 需手动 queue） |
+| `CtSchedulingPolicy` / `CtSchedulingStats` | 共享队列 vs work-stealing 策略 + 可观测计数 | `QThreadPool` 无对应 |
+| `CtPromise<T>` | 任意线程兑现 value/exception/cancel 接入 future 管线 | `QPromise` / 外部 `QFutureInterface` |
 
 ### 3.3 对比 Qt 的提升
 
@@ -89,6 +93,7 @@
 | `QThreadPool` 生命周期手工管理 | RAII + 超时回收 + 显式 shutdown | **所有权明确** |
 | 线程完成回调跨线程投递繁琐 | `CtTaskEventBridge`：完成 → `postTo` 目标线程事件循环 | **线程规则显式**：回传桥一等公民 |
 | `QtConcurrent` 结果顺序不确定 | 自研分块 + 确定性保序 | **确定性**：结果序可预期 |
+| `QThreadPool` 单共享队列锁竞争 / 无外部兑现结果 | work-stealing 本地队列 + `CtPromise<T>` | **吞吐与表达力**：批 detach 摊薄锁，回调式结果可接入 future |
 
 ---
 
@@ -182,8 +187,8 @@
 
 | 套件 | 用例数 | 内容 |
 |------|--------|------|
-| `event_tests` | 49 | M1 同步 + M2 异步核心 |
-| `thread_tests` | 37 | MT1-MT3 |
+| `event_tests` | 55 | M1 同步 + M2 异步核心 + E1 flat-map 分发表（49 原有零修改 + 5 flat-map + 1 G3 COW） |
+| `thread_tests` | 57 | MT1-MT3 37 + MT4 20（work-stealing 8 + `CtPromise<T>` 12；含 21 轮配对性能对比，墙钟仅打印） |
 | `ui_tests` | 133 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式 + UI6 扩展控件（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比、combo 展开态几何/命中/焦点收起、checkbox 命中区=绘制框） |
 | `ui3_platform_tests` | 11 | Win32 消息映射 + 双击回归 + 平台窗口 + GDI 全链路 |
 | `ui3_qt_mapper_tests` | 7 | Qt 桥映射 + 跨模式一致性 + 零分配 |
@@ -197,7 +202,7 @@
 | `ui6_builder_tests` | 15 | 生成器三段（词法/语法/生成）+ U6-D8 确定性 + 非法 DSL 拒绝 + UTF-8 码点/引号内 #/递归深度/保留字 id + 黄金字节输出 |
 | `ui6_golden_tests` | 2 | 生成头编译 + 构建完整控件树（结构/id/文本/checked/items） |
 
-**ctest 总计：18/18 通过（100%，2026-11-21 实测）**（注册来源：`tests/{event,thread,ui,rhi,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 18 个 `add_test`，含 `rhi_gl_tests` 与 `rhi_gl_present_tests`）。
+**ctest 总计：18/18 通过（100%，2026-11-22 实测）**（注册来源：`tests/{event,thread,ui,rhi,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 18 个 `add_test`，含 `rhi_gl_tests` 与 `rhi_gl_present_tests`）。
 
 ---
 
@@ -207,8 +212,8 @@
 |--------|------|------|
 | UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ✅ 已落地（审计+审查修复完成） |
 | **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | ✅ **RHI1a/1b + RHI2/3/4/5 全部落地**（RHI4 OpenGL 3.3 core 离屏像素一致；RHI5 GL 窗口 present + 1-v 镜像真实窗口校验；ctest 18/18，`docs/ui/12` rev.8 + `docs/ui/13` rev.3 `DEPLOYED_OK`） |
-| MT4 | work-stealing / `CtPromise<T>` | ⬜ 可选 |
-| 事件系统加固 | 对象池、flat-map、`CtOpaqueEvent` | ⬜ |
+| MT4 | work-stealing / `CtPromise<T>` | ✅ 已落地（rev.6 `DEPLOYED_OK`；generation + 有界轮询规避 winpthread CV 死锁；20 次 thread_tests + 5 次全量 ctest 稳定） |
+| 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
 | 跨平台 | Qt 宿主模式完整双跑（非 Win32 环境验证） | ⬜ |
 | RHI 后续 | MSAA / sRGB framebuffer / D3D12 / Vulkan（RHI5 `docs/ui/13` §1.2 明确延后） | ⬜ 可选 |
 

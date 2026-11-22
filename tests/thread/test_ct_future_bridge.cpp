@@ -106,16 +106,17 @@ TEST_CASE(future_notifier_fires_on_completion) {
         auto handle = pool.submit<int>([] { return 42; });
         CtFuture<int> future(std::move(handle));
         future.setNotifier([&] {
-            fired.store(true);
-            seen.store(42);
+            seen.store(42, std::memory_order_relaxed);
+            fired.store(true, std::memory_order_release);
         });
         EXPECT_TRUE(future.waitReady(5000));
         // Notifier fires on the worker at terminal; poll for it (audit K3
         // fix: no hardcoded sleep — a slow worker may not have fired yet).
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (!fired.load() && std::chrono::steady_clock::now() < deadline)
+        while (!fired.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < deadline)
             std::this_thread::yield();
-        EXPECT_TRUE(fired.load());
+        EXPECT_TRUE(fired.load(std::memory_order_acquire));
         EXPECT_EQ(seen.load(), 42);
     }
     pool.shutdown();

@@ -15,14 +15,16 @@
 // (design §5 risk table). Tasks are owned via shared_ptr<CtTask<T>>.
 
 #include <atomic>
-#include <condition_variable>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <thread>
 #include <type_traits>
+#include <utility>
 #include <variant>
 
 #include "event/ct_thread_affinity.h" // crisp::event::CtThreadId (reused)
@@ -30,8 +32,11 @@
 
 namespace crisp::thread {
 
-// Forward: CtTaskNode stores a base pointer + shared holder.
+// Forward: CtTaskNode stores a base pointer + shared holder + owning queue.
 class CtTaskBase;
+class CtTaskQueue;
+template <typename T>
+class CtTask;
 
 /// Completion notifier registered by the event bridge: invoked ONCE when the
 /// task reaches a terminal state (completed or cancelled), on the WORKER
@@ -76,9 +81,10 @@ namespace detail {
 struct CtTaskNode {
     CtTaskNode* prev = nullptr;
     CtTaskNode* next = nullptr;
-    bool linked = false;              ///< true while the node is in the pool queue
+    bool linked = false;              ///< true while the node is in a queue list
     CtTaskBase* owner = nullptr;      ///< owning task (node -> task on pop/unlink)
     std::shared_ptr<CtTaskBase> holder; ///< queue-side reference (linked only)
+    std::atomic<CtTaskQueue*> ownerQueue{nullptr}; ///< owning queue (under its lock)
 };
 
 } // namespace detail
@@ -96,6 +102,9 @@ public:
     virtual bool cancelled() const noexcept = 0;
     virtual void requestCancel() noexcept = 0;
     virtual detail::CtTaskNode& node() noexcept = 0;
+
+    /// False for pool tasks; promise-mode CtTask<T> overrides to true.
+    virtual bool isPromiseTask() const noexcept { return false; }
 
     /// Run the body with a cooperative token and store the result.
     /// Worker-side only (asserted). Called AFTER tryStart() succeeded.
@@ -154,6 +163,45 @@ protected:
     bool m_completionFired = false;      ///< fired at most once
 };
 
+/// Tag selecting promise mode: the task has no body and its result is set
+/// externally by CtPromise<T> from any thread.
+struct CtPromiseInit {};
+
+namespace detail {
+
+/// Process-wide fallback result for catastrophic allocation failure while
+/// settling a promise. Built once before the winning CAS; copying an
+/// exception_ptr is noexcept and never touches T.
+template <typename T>
+const std::exception_ptr& promiseFailureFallback() {
+    static const std::exception_ptr s_ex =
+        std::make_exception_ptr(std::bad_alloc());
+    return s_ex;
+}
+
+/// Typed terminal guard: after tryStart() succeeded, every exit path settles
+/// exactly once. All possibly throwing calls are individually caught so a
+/// destructor can never terminate.
+template <typename T>
+class CtSettleGuard {
+public:
+    CtSettleGuard(CtTask<T>* task, CtTaskPhase phase) noexcept
+        : m_task(task), m_phase(phase) {}
+    ~CtSettleGuard() noexcept {
+        m_task->finishCompleted(); // noexcept
+        try { m_task->fireCompletion(); } catch (...) {}
+        try { m_task->recordPromiseSettle(m_phase); } catch (...) {}
+    }
+    CtSettleGuard(const CtSettleGuard&) = delete;
+    CtSettleGuard& operator=(const CtSettleGuard&) = delete;
+
+private:
+    CtTask<T>* m_task;
+    CtTaskPhase m_phase;
+};
+
+} // namespace detail
+
 /// A cancellable unit of work with strong-typed result. Non-movable,
 /// non-copyable; owned via shared_ptr (address == node address).
 template <typename T>
@@ -174,6 +222,9 @@ public:
               return CtResult<T>(fn(tok));
           }),
           m_priority(priority) {}
+
+    /// Promise mode: no body; result is supplied by fulfillFromPromise().
+    explicit CtTask(CtPromiseInit) noexcept : m_isPromise(true) {}
 
     CtTask(const CtTask&) = delete;
     CtTask& operator=(const CtTask&) = delete;
@@ -207,14 +258,55 @@ public:
         return m_node;
     }
 
+    bool isPromiseTask() const noexcept override { return m_isPromise; }
+
+    /// Settle a promise-mode task. First caller wins via the tryStart() CAS.
+    /// Guarantees kCompleted always has a result (three-layer fallback).
+    bool fulfillFromPromise(CtResult<T> result) {
+        const std::exception_ptr& fallback = detail::promiseFailureFallback<T>();
+        if (!tryStart())
+            return false;
+        detail::CtSettleGuard<T> guard(this, CtTaskPhase::kCompleted);
+        try {
+            m_result.emplace(std::move(result));
+        } catch (...) {
+            try {
+                m_result.emplace(std::in_place_index<1>, std::current_exception());
+            } catch (...) {
+                m_result.emplace(std::in_place_index<1>, fallback);
+            }
+        }
+        return true;
+    }
+
+    /// Attach the optional trace used for promise settlement records.
+    void setPromiseTrace(CtTaskTrace* trace) noexcept { m_promiseTrace = trace; }
+
+    /// Record one promise terminal trace record (no-op without a trace).
+    void recordPromiseSettle(CtTaskPhase phase) {
+        if (!m_promiseTrace)
+            return;
+        CtTaskRecord rec;
+        rec.phase = phase;
+        rec.taskId = id();
+        rec.submitThread = submitThreadId;
+        rec.workerThread = 0; // no worker executes a promise task
+        rec.settleThread = crisp::event::currentThreadId();
+        rec.queuedLatencyUs = 0;
+        rec.runDurationUs = 0;
+        rec.cancelByOwner = (phase == CtTaskPhase::kCancelled);
+        m_promiseTrace->record(rec);
+    }
+
     void runVoid() override {
         assert(phase() == CtTaskPhase::kRunning &&
                "CtTask::runVoid must be called only by the worker after CAS");
+        assert(!m_isPromise && "a promise task must never be run by a worker");
         CtCancelToken token(&m_cancelled);
         try {
-            m_result = m_fn(token); // fn returns CtResult<T> (variant)
+            m_result.emplace(m_fn(token)); // fn returns CtResult<T> (variant)
         } catch (...) {
-            m_result = CtResult<T>(std::current_exception());
+            m_result.emplace(std::in_place_index<1>, std::current_exception());
         }
     }
     bool tryStart() noexcept override {
@@ -230,31 +322,25 @@ public:
     }
 
     void finishCompleted() noexcept override {
-        {
-            std::lock_guard<std::mutex> lock(m_doneMutex);
-            m_phase.store(CtTaskPhase::kCompleted, std::memory_order_release);
-        }
-        m_doneCv.notify_all();
+        m_phase.store(CtTaskPhase::kCompleted, std::memory_order_release);
     }
 
     void finishCancelled() noexcept override {
-        {
-            std::lock_guard<std::mutex> lock(m_doneMutex);
-            m_phase.store(CtTaskPhase::kCancelled, std::memory_order_release);
-        }
-        m_doneCv.notify_all();
+        m_phase.store(CtTaskPhase::kCancelled, std::memory_order_release);
     }
 
     /// Block until a terminal state (kCompleted/kCancelled), with timeout.
-    /// Returns true if the task is done when the call returns. Uses the
-    /// done condition variable (no busy-wait, design §3.1 form-B discipline).
+    /// Returns true if the task is done when the call returns. A bounded
+    /// sleep loop avoids MinGW-w64 8.1 winpthread condition-variable deadlocks.
     bool waitForDone(std::uint32_t timeoutMs = UINT32_MAX) {
-        std::unique_lock<std::mutex> lock(m_doneMutex);
-        if (timeoutMs == UINT32_MAX) {
-            m_doneCv.wait(lock, [this] { return isDone(); });
-        } else {
-            m_doneCv.wait_for(lock, std::chrono::milliseconds(timeoutMs),
-                              [this] { return isDone(); });
+        auto deadline = std::chrono::steady_clock::time_point::max();
+        if (timeoutMs != UINT32_MAX)
+            deadline = std::chrono::steady_clock::now() +
+                       std::chrono::milliseconds(timeoutMs);
+        while (!isDone()) {
+            if (std::chrono::steady_clock::now() >= deadline)
+                break;
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
         return isDone();
     }
@@ -282,8 +368,8 @@ private:
     detail::CtTaskNode m_node; ///< intrusive node (address stable)
     std::uint64_t m_priority = 0;
     CtTaskId m_taskId = 0;
-    mutable std::mutex m_doneMutex;      ///< guards wait/notify (completion)
-    std::condition_variable m_doneCv;    ///< completion notification (§3.1 B)
+    bool m_isPromise = false;            ///< true for externally settled tasks
+    CtTaskTrace* m_promiseTrace = nullptr; ///< non-owning; may be null
 };
 
 } // namespace crisp::thread

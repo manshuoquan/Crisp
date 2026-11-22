@@ -13,7 +13,6 @@
 //
 // Type-erased: the queue stores CtTaskBase pointers (mixed task types).
 
-#include <condition_variable>
 #include <cstdint>
 #include <cstddef>
 #include <memory>
@@ -22,6 +21,14 @@
 #include "ct_task.h" // CtTaskBase, detail::CtTaskNode
 
 namespace crisp::thread {
+
+/// Diagnostics counters for one queue (guarded by that queue's mutex).
+struct CtQueueStats {
+    std::uint64_t push = 0;
+    std::uint64_t popCalls = 0;
+    std::uint64_t tasksTaken = 0;
+    std::uint64_t steals = 0;
+};
 
 /// Intrusive priority queue operating on CtTaskBase nodes. Thread-safe for
 /// push / tryPop / unlink; the mutex guards the list structure only.
@@ -61,20 +68,40 @@ public:
     /// True after close().
     bool closed() const noexcept;
 
-    /// Block until a task is available or the queue is closed.
-    /// Spurious wakeups allowed (caller re-checks).
+    /// Block until a task is available or the queue is closed. Uses bounded
+    /// timed polling (200us) to avoid MinGW-w64 8.1 winpthread CV deadlocks;
+    /// the caller re-checks the queue after this returns.
     void waitForTask();
 
-    /// Wake all waiters unconditionally (shutdown path).
+    /// Detach up to `max` highest-priority nodes from the front under one
+    /// lock. Returns the count; first/last delimit the transient chain.
+    /// holder and owner stay intact; linked is cleared; ownerQueue is reset.
+    std::size_t tryPopDetach(detail::CtTaskNode*& first,
+                             detail::CtTaskNode*& last,
+                             std::size_t max);
+
+    /// Attach a detached chain to the tail, preserving order, under one lock.
+    /// The caller is responsible for waking idle peers if needed.
+    void attachChain(detail::CtTaskNode* first, detail::CtTaskNode* last);
+
+    /// Pop the oldest (lowest-priority) node from the tail. Does not check
+    /// closed, so a closed local queue stays drainable by peers.
+    std::shared_ptr<CtTaskBase> trySteal();
+
+    /// Copy this queue's counters (diagnostics only).
+    void copyStats(CtQueueStats* out) const noexcept;
+
+    /// Compatibility no-op. MinGW-w64 8.1's winpthread condition variables
+    /// can deadlock between wait() and notify(); waiters use timed polling.
     void notifyAll();
 
 private:
     detail::CtTaskNode m_head{}; ///< sentinel head; next = first task
     detail::CtTaskNode m_tail{}; ///< sentinel tail; prev = last task
     mutable std::mutex m_mutex;
-    std::condition_variable m_cv;
     bool m_closed = false;
     std::size_t m_count = 0; ///< linked count (under m_mutex)
+    CtQueueStats m_stats{};  ///< counters (under m_mutex)
 };
 
 } // namespace crisp::thread

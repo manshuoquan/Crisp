@@ -2,7 +2,7 @@
 
 > 目标：设计一个**逐步替代 Qt 模块**的代码库中的**多线程子系统**——用现代 C++（C++17）重写，解决 Qt 多线程的核心痛点。
 > 本文为**调研与方案设计**，不含实现代码。后续再进入原型阶段。
-> **状态注记（2026-11-21）**：本文战略图反映写作时的规划；MT1-MT3 已实际落地，当前状态以 [`docs/status.md`](../status.md) 为准。
+> **状态注记（2026-11-22）**：本文战略图反映写作时的规划；MT1-MT4 已实际落地（MT4 见 `04-mt4-work-stealing-promise-architecture.md`），当前状态以 [`docs/status.md`](../status.md) 为准。
 > 前置阅读：`docs/threading/01`（Qt 架构调研）、`docs/threading/02`（痛点分析）、`docs/event-system/03`（事件系统重写方案，六原则同源）。
 
 ---
@@ -210,7 +210,7 @@ sequenceDiagram
 | MT1 | `CtThread` RAII + `CtThreadPool` + `CtTask<T>`（含侵入式队列 + 取消 + 任务轨迹 + `crisp::thread::CtTaskPhase` 独立枚举） | 单测：提交/优先级/取消（含"摘除 vs 执行"竞态用例）/shutdown/内嵌节点零分配（operator new 计数）/任务轨迹相位 kSubmitted→kRunning→kCompleted/kCancelled |
 | MT2 | `CtFuture<T>`（单结果 + 多结果存储双模式）+ 线程→事件回传桥（postTo 封装） | 单测：完成回调在目标线程执行；**跨线程违规调用在 release 下被拒绝（返回码/轨迹）**；无事件循环线程显式失败且轨迹有 kDropped；可取消；`resultAt(i)` 多结果 |
 | MT3 | `CtParallel::map/filter/reduce`（自研分块，**阻塞同步**返回；块序装配含拒绝回退） | 单测：与 std::for_each 结果一致；分块正确性（块边界）；按块索引装配（内部，含 pool 拒绝路径保序）；非结合 op 确定性；异常传播 |
-| MT4 | work-stealing 队列 / `CtPromise<T>`（可选） | 性能对比 + 单测 |
+| MT4 | work-stealing 队列 / `CtPromise<T>`（可选） | 性能对比 + 单测（rev.6 `DEPLOYED_OK`，见 `04-mt4-work-stealing-promise-architecture.md`） |
 
 > **类型定义**：`CtResult<T>` = `std::variant<T, std::exception_ptr>`（任务结果 + 异常通道，对齐 `CtTask<T>` §3.2）；`CtTask<T>` 强类型，替代 `QRunnable` 的 void* 类型擦除（§3.2 表）。此二类型在 MT1 定义、MT2 由 `CtFuture<T>` 暴露给消费者。
 

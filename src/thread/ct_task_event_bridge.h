@@ -155,6 +155,11 @@ CtFuture<T> CtTaskEventBridge<EventSet, T>::onThread(CtFuture<T> future,
             rec.taskId = task->id();
             rec.submitThread = task->submitThreadId;
             rec.workerThread = targetThread; // failed target (no sentinel)
+            // Promise tasks have no worker; record the settling/notifier thread
+            // so kDropped and kCompleted can be correlated by taskId.
+            rec.settleThread = task->isPromiseTask()
+                                   ? crisp::event::currentThreadId()
+                                   : 0;
             rec.queuedLatencyUs = 0;
             rec.runDurationUs = 0;
             rec.cancelByOwner = false; // not owner-cancelled: delivery failed
