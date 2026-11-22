@@ -40,7 +40,7 @@ GL 方案**不等价**，不应表述为"实现对齐"。
 | MSAA | 与 G1“逐像素一致”冲突（doc11 §1.2 / doc12 E5），采样数恒 1；`CtRhiFeature::kMsaa` 仍返回 false |
 | sRGB framebuffer | 同上，1-LSB 漂移会让 GL vs Ref 失配 |
 | D3D12 / Vulkan | 全新后端，需要独立的设备抽象扩展，不在“窗口 present”范畴 |
-| 多窗口 / 共享顶点缓冲 | doc11 开放问题，RHI5 后续裁决 |
+| 多窗口 / 共享顶点缓冲 | RHI6 已落地：一设备多目标 + 共享 VB（docs/ui/14，`DEPLOYED_OK`） |
 
 本规范**不修改任何既有虚方法签名**（R4-G2），不改变 RHI4 的离屏读回语义。
 

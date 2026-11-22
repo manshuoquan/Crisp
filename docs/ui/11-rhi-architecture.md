@@ -1263,7 +1263,7 @@ endif()
 | 4 | MSAA | 首版**否** | RHI5 |
 | 5 | D3D11 立即 vs 延迟上下文 | **立即上下文** | RHI2 |
 | 6 | `CtBackingStore` 与 RHI 边界 | 前者不感知 RHI；RHI 自持 present | ✅ 定案（RHI-D14） |
-| 7 | 多窗口顶点缓冲共享 | 首版每后端独立 | RHI5 若内存紧张再议 |
+| 7 | 多窗口顶点缓冲共享 | 首版每后端独立 | RHI6 已落地：一设备多目标 + 共享 VB（docs/ui/14，`DEPLOYED_OK`） |
 
 ---
 

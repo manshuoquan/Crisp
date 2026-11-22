@@ -110,6 +110,13 @@ struct CtRhiDrawCmd {
     CtRhiRect scissor;                     ///< = flush(damage)
 };
 
+/// Identifies one borrowed window target on a device. kPrimarySurfaceId is
+/// the legacy alias for the current primary target; kNoSurfaceId selects
+/// off-screen mode without unregistering any target (RHI6).
+using CtRhiSurfaceId = std::uint32_t;
+constexpr CtRhiSurfaceId kPrimarySurfaceId = 0;
+constexpr CtRhiSurfaceId kNoSurfaceId = 0xFFFFFFFFu;
+
 /// Off-screen readback view; the storage stays owned by the device.
 struct CtRhiReadback {
     const std::uint8_t* pixels = nullptr;
@@ -149,6 +156,26 @@ public:
     // --- surface / target -------------------------------------------------
     virtual CtRhiError attachSurface(const CtRhiSurfaceHandle& h) noexcept = 0;
     virtual void detachSurface() noexcept = 0;
+
+    /// RHI6: register a borrowed native window and return its real id.
+    /// The default implementation supports only the legacy primary target.
+    /// On failure outId is set to kNoSurfaceId.
+    virtual CtRhiError registerSurface(const CtRhiSurfaceHandle& h,
+                                       CtRhiSurfaceId& outId) noexcept;
+
+    /// RHI6: release one registered target. kPrimarySurfaceId resolves to the
+    /// current primary. The default implementation handles only the primary.
+    virtual CtRhiError unregisterSurface(CtRhiSurfaceId id) noexcept;
+
+    /// RHI6: select the target used by blit()/present(). kNoSurfaceId selects
+    /// off-screen mode without releasing registered targets.
+    virtual CtRhiError selectSurface(CtRhiSurfaceId id) noexcept;
+
+    /// RHI6: id of the current target for trace records. The default legacy
+    /// implementation reports kNoSurfaceId; concrete backends map the primary
+    /// target to kPrimarySurfaceId.
+    virtual CtRhiSurfaceId activeSurface() const noexcept;
+
     /// Recreates the swap chain (window) or the off-screen target.
     virtual CtRhiError resizeTarget(int w, int h) noexcept = 0;
 

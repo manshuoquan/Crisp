@@ -19,6 +19,37 @@
 
 namespace crisp::rhi {
 
+CtRhiError CtRenderDevice::registerSurface(const CtRhiSurfaceHandle& h,
+                                           CtRhiSurfaceId& outId) noexcept {
+    outId = kNoSurfaceId;
+    const CtRhiError err = attachSurface(h);
+    if (err != CtRhiError::kOk)
+        return err;
+    outId = kPrimarySurfaceId;
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDevice::unregisterSurface(CtRhiSurfaceId id) noexcept {
+    if (id != kPrimarySurfaceId)
+        return CtRhiError::kUnsupportedOperation;
+    detachSurface();
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDevice::selectSurface(CtRhiSurfaceId id) noexcept {
+    if (id == kPrimarySurfaceId)
+        return CtRhiError::kOk;
+    if (id == kNoSurfaceId) {
+        detachSurface();
+        return CtRhiError::kOk;
+    }
+    return CtRhiError::kUnsupportedOperation;
+}
+
+CtRhiSurfaceId CtRenderDevice::activeSurface() const noexcept {
+    return kNoSurfaceId;
+}
+
 std::unique_ptr<CtRenderDevice> createRenderDevice(
     const CtRhiDeviceDesc& desc, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;

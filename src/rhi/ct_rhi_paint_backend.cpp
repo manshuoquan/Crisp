@@ -442,14 +442,18 @@ bool CtRhiPaintBackend::present(const crisp::ui::CtRect& rect) noexcept {
         m_stats.lastError = blitErr;
         return false;
     }
+    const CtRhiSurfaceId rawSurface = m_device.activeSurface();
+    const std::uint32_t surfaceId =
+        (rawSurface == kNoSurfaceId) ? 0u : rawSurface;
     const CtRhiError presentErr = m_device.present();
     if (presentErr != CtRhiError::kOk) {
         m_stats.lastError = presentErr;
         m_trace.record(CtRhiPhase::kPresentFailed, m_stats.frameSeq,
-                       static_cast<std::uint32_t>(presentErr));
+                       static_cast<std::uint32_t>(presentErr), surfaceId);
         return false;
     }
-    m_trace.record(CtRhiPhase::kPresent, m_stats.frameSeq);
+    m_trace.record(CtRhiPhase::kPresent, m_stats.frameSeq, surfaceId,
+                   static_cast<std::uint32_t>(blitErr));
     return true;
 }
 

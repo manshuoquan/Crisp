@@ -26,6 +26,8 @@ using crisp::rhi::CtRhiFeature;
 using crisp::rhi::CtRhiPipelineDesc;
 using crisp::rhi::CtRhiRect;
 using crisp::rhi::CtRhiSize;
+using crisp::rhi::CtRhiSurfaceHandle;
+using crisp::rhi::CtRhiSurfaceId;
 using crisp::rhi::CtRhiTextureDesc;
 using crisp::rhi::CtRhiVertex;
 using crisp::rhi::createRenderDevice;
@@ -310,4 +312,24 @@ TEST_CASE(rhi_null_rejects_a_reentrant_frame)
               static_cast<int>(CtRhiError::kResourceLimit));
     EXPECT_EQ(static_cast<int>(dev.endFrame()),
               static_cast<int>(CtRhiError::kOk));
+}
+
+TEST_CASE(rhi6_null_multi_target_defaults)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    CtRhiSurfaceHandle handle{};
+    CtRhiSurfaceId id = crisp::rhi::kNoSurfaceId;
+    EXPECT_EQ(static_cast<int>(dev.registerSurface(handle, id)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_TRUE(id == crisp::rhi::kPrimarySurfaceId);
+    EXPECT_EQ(static_cast<int>(dev.selectSurface(id)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.selectSurface(crisp::rhi::kNoSurfaceId)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.unregisterSurface(id)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.unregisterSurface(7)),
+              static_cast<int>(CtRhiError::kUnsupportedOperation));
+    EXPECT_EQ(static_cast<int>(dev.selectSurface(7)),
+              static_cast<int>(CtRhiError::kUnsupportedOperation));
 }

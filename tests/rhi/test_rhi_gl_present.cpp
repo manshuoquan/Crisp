@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 #include "rhi/gl/ct_render_device_gl.h"
 #include "rhi_present_skip.h"
@@ -22,9 +23,11 @@ using crisp::rhi::CtRhiDeviceDesc;
 using crisp::rhi::CtRhiDrawCmd;
 using crisp::rhi::CtRhiError;
 using crisp::rhi::CtRhiPixelFormat;
+using crisp::rhi::CtRhiReadback;
 using crisp::rhi::CtRhiRect;
 using crisp::rhi::CtRhiSize;
 using crisp::rhi::CtRhiSurfaceHandle;
+using crisp::rhi::CtRhiSurfaceId;
 using crisp::rhi::CtRhiTextureDesc;
 using crisp::rhi::CtRhiVertex;
 using crisp::rhi::CtRenderDeviceGl;
@@ -75,6 +78,13 @@ CtRhiError attachWindow(CtRenderDeviceGl& dev, HWND hwnd) noexcept {
     CtRhiSurfaceHandle h;
     h.native = reinterpret_cast<void*>(hwnd);
     return dev.attachSurface(h);
+}
+
+CtRhiError registerWindow(CtRenderDeviceGl& dev, HWND hwnd,
+                          crisp::rhi::CtRhiSurfaceId& id) noexcept {
+    CtRhiSurfaceHandle h;
+    h.native = reinterpret_cast<void*>(hwnd);
+    return dev.registerSurface(h, id);
 }
 
 CtRhiDeviceDesc presentDesc(int w, int h) noexcept {
@@ -288,6 +298,142 @@ TEST_CASE(rhi_present_failed_attach_leaves_no_residue)
     // Off-screen path still functional after the failed attach.
     drawFrame(kit, 0, 0, 8, 8, packRgba(1, 2, 3, 255));
     EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
+}
+
+// --- RHI6 W2: two windows share one vertex upload ----------------------------
+TEST_CASE(rhi6_gl_two_windows_share_vertex_upload)
+{
+    HWND a = createPresentWindow(32, 32);
+    HWND b = createPresentWindow(32, 32);
+    if (!a || !b) { s_headless = true; if (a) DestroyWindow(a); if (b) DestroyWindow(b); return; }
+    int w = 0, h = 0, bw = 0, bh = 0;
+    clientSize(a, w, h);
+    clientSize(b, bw, bh);
+    FrameKit kit = makeFrame(w, h);
+    if (!kit.dev || w != bw || h != bh) {
+        kit.dev.reset(); DestroyWindow(a); DestroyWindow(b); return;
+    }
+    CtRhiSurfaceId idA = crisp::rhi::kNoSurfaceId;
+    CtRhiSurfaceId idB = crisp::rhi::kNoSurfaceId;
+    EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, a, idA)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, b, idB)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_TRUE(idA != idB);
+    EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 2u);
+
+    EXPECT_EQ(static_cast<int>(kit.dev->selectSurface(idA)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_TRUE(kit.dev->activeSurface() == crisp::rhi::kPrimarySurfaceId);
+    drawFrame(kit, 0, 0, w, h, packRgba(200, 100, 50, 255));
+    EXPECT_EQ(kit.dev->uploadVerticesCallCountForTest(), 1u);
+    CtRhiReadback rb;
+    EXPECT_EQ(static_cast<int>(kit.dev->readRenderTarget(rb)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(rb.width, w);
+    EXPECT_TRUE(rb.pixels != nullptr);
+    const std::size_t rbBytes = rb.bytesPerRow * static_cast<std::size_t>(rb.height);
+    const std::vector<std::uint8_t> baseline(rb.pixels, rb.pixels + rbBytes);
+    EXPECT_EQ(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{}), CtRhiError::kOk);
+    EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
+
+    EXPECT_EQ(static_cast<int>(kit.dev->selectSurface(idB)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_TRUE(kit.dev->activeSurface() == idB);
+    EXPECT_EQ(kit.dev->uploadVerticesCallCountForTest(), 1u);
+    CtRhiReadback again;
+    EXPECT_EQ(static_cast<int>(kit.dev->readRenderTarget(again)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(again.width, rb.width);
+    EXPECT_EQ(again.height, rb.height);
+    EXPECT_EQ(std::memcmp(again.pixels, baseline.data(), rbBytes), 0);
+    EXPECT_EQ(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{}), CtRhiError::kOk);
+    EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
+    kit.dev.reset();
+    DestroyWindow(a);
+    DestroyWindow(b);
+}
+
+// --- RHI6 W3: duplicate HWND reuses the existing target id ------------------
+TEST_CASE(rhi6_gl_duplicate_window_reuses_id)
+{
+    HWND hwnd = createPresentWindow(32, 32);
+    if (!hwnd) { s_headless = true; return; }
+    FrameKit kit = makeFrame(32, 32);
+    if (!kit.dev) { DestroyWindow(hwnd); return; }
+    CtRhiSurfaceId first = crisp::rhi::kNoSurfaceId;
+    CtRhiSurfaceId again = crisp::rhi::kNoSurfaceId;
+    EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, hwnd, first)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, hwnd, again)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_TRUE(first == again);
+    EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 1u);
+    kit.dev.reset();
+    DestroyWindow(hwnd);
+}
+
+// --- RHI6 W4: kNoSurfaceId is an off-screen selection, not a release ---------
+TEST_CASE(rhi6_gl_no_surface_selection)
+{
+    HWND hwnd = createPresentWindow(32, 32);
+    if (!hwnd) { s_headless = true; return; }
+    FrameKit kit = makeFrame(32, 32);
+    if (!kit.dev) { DestroyWindow(hwnd); return; }
+    CtRhiSurfaceId id = crisp::rhi::kNoSurfaceId;
+    EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, hwnd, id)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(kit.dev->selectSurface(id)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(kit.dev->selectSurface(crisp::rhi::kNoSurfaceId)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 1u);
+    EXPECT_EQ(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{}), CtRhiError::kOk);
+    EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
+    kit.dev.reset();
+    DestroyWindow(hwnd);
+}
+
+// --- RHI6 W6/W7: unregister, limit and failure rollback ----------------------
+TEST_CASE(rhi6_gl_unregister_and_limit)
+{
+    HWND windows[5] = {};
+    for (auto& hwnd : windows)
+        hwnd = createPresentWindow(16, 16);
+    if (!windows[0]) {
+        s_headless = true;
+        for (auto hwnd : windows) if (hwnd) DestroyWindow(hwnd);
+        return;
+    }
+    FrameKit kit = makeFrame(16, 16);
+    if (!kit.dev) {
+        for (auto hwnd : windows) if (hwnd) DestroyWindow(hwnd);
+        return;
+    }
+    CtRhiSurfaceId ids[5] = {};
+    for (int i = 0; i < 4; ++i)
+        EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, windows[i], ids[i])),
+                  static_cast<int>(CtRhiError::kOk));
+    CtRhiSurfaceId overflow = crisp::rhi::kPrimarySurfaceId;
+    EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, windows[4], overflow)),
+              static_cast<int>(CtRhiError::kResourceLimit));
+    EXPECT_TRUE(overflow == crisp::rhi::kNoSurfaceId);
+    CtRhiSurfaceId invalid = crisp::rhi::kPrimarySurfaceId;
+    CtRhiSurfaceHandle bad;
+    bad.native = reinterpret_cast<void*>(0x1234);
+    EXPECT_EQ(static_cast<int>(kit.dev->registerSurface(bad, invalid)),
+              static_cast<int>(CtRhiError::kSurfaceNotAttached));
+    EXPECT_TRUE(invalid == crisp::rhi::kNoSurfaceId);
+    EXPECT_EQ(static_cast<int>(kit.dev->unregisterSurface(ids[0])),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 3u);
+    for (int i = 1; i < 4; ++i)
+        EXPECT_EQ(static_cast<int>(kit.dev->unregisterSurface(ids[i])),
+                  static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 0u);
+    kit.dev.reset();
+    EXPECT_EQ(CtRenderDeviceGl::liveDeviceCountForTest(), 0);
+    for (auto hwnd : windows) if (hwnd) DestroyWindow(hwnd);
 }
 
 #endif // CRISP_RHI_OPENGL

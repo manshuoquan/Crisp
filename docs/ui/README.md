@@ -19,6 +19,7 @@
 | 11 | [11-rhi-architecture.md](./11-rhi-architecture.md) | RHI 架构规范：设备抽象 + Null/Ref/D3D11 后端 + 合批/atlas/trace（rev.8） |
 | 12 | [12-rhi4-opengl-architecture.md](./12-rhi4-opengl-architecture.md) | RHI4 架构规范：OpenGL 3.3 core 离屏后端（WGL 引导 + 自研 loader + 像素一致），rev.8（RHI4a 实现回写） |
 | 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.3 |
+| 14 | [14-rhi6-multi-window-and-shared-vb.md](./14-rhi6-multi-window-and-shared-vb.md) | RHI6 架构规范：一设备多窗口 present + 共享 streaming vertex buffer（additive API），rev.1 架构审查 PASS |
 
 ## 里程碑
 
@@ -37,6 +38,7 @@
 | RHI4a | OpenGL 3.3 core 离屏后端（loader/context/设备骨架/实心路径） | ✅ 已落地（审计+审查修复完成，ctest 17/17，GL vs Ref 像素一致） |
 | RHI4b | 纹理路径 + R8 行距零拷贝 + 端到端 | ✅ 已落地（审计+审查修复完成，24/24 GL 用例，端到端 GL vs PixelBuffer/D3D11 一致，RHI4 `DEPLOYED_OK`） |
 | RHI5 | GL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验） | ✅ 已落地（13 架构规范 rev.3 三轮审查 PASS，6/6 present 用例，ctest 18/18，`DEPLOYED_OK`） |
+| RHI6 | 一设备多窗口 present + 共享顶点缓冲 | ✅ 已落地（14 架构规范 rev.1 `DEPLOYED_OK`：多目标 API + 共享 VB + 诊断钩子，ctest 18/18） |
 
 ## 关键咬合点
 

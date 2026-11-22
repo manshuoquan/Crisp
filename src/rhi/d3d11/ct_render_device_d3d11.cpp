@@ -24,6 +24,7 @@
 #include "ct_render_device_d3d11.h"
 
 #include <cstring>
+#include <utility>
 #include <vector>
 #include <new>
 
@@ -34,6 +35,8 @@
 #include <windows.h> // HWND (the surface handle)
 
 namespace crisp::rhi {
+
+constexpr CtRhiSurfaceId kMaxRhiSurfaces = 4; ///< doc11 §12 four-window budget
 
 namespace {
 
@@ -84,6 +87,17 @@ public:
 private:
     T* m_p = nullptr;
 };
+
+/// Create an owning ComPtr from a borrowed raw interface pointer.
+template <class T>
+ComPtr<T> retainComPtr(T* p) noexcept {
+    ComPtr<T> out;
+    if (p != nullptr) {
+        p->AddRef();
+        *out.put() = p;
+    }
+    return out;
+}
 
 /// Solid path: emit the interpolated premultiplied colour.
 // Pixel -> NDC: cbuffer c0 carries (viewportW, viewportH, 0, 0). Without
@@ -204,10 +218,22 @@ private:
 // Device
 // ---------------------------------------------------------------------------
 
+/// One borrowed window target. DXGI allows exactly one chain per HWND, so
+/// duplicate registrations reuse the existing record.
+struct CtRenderDeviceD3D11::DxSurface {
+    CtRhiSurfaceId id = kNoSurfaceId;
+    HWND hwnd = nullptr;
+    ComPtr<IDXGISwapChain1> chain;
+    ComPtr<ID3D11Texture2D> backBuffer;
+    int swapW = 0;
+    int swapH = 0;
+};
+
 struct CtRenderDeviceD3D11::Impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<ID3D11Buffer> streamVb;      ///< internal streaming vertex buffer
+
     ComPtr<ID3D11Buffer> viewportCb;    ///< c0: (w, h, 0, 0) for pixel->NDC
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11BlendState> blend;
@@ -224,6 +250,13 @@ struct CtRenderDeviceD3D11::Impl {
     ComPtr<ID3D11Texture2D> backBuffer; ///< the CURRENT swap-chain image
     int swapW = 0;
     int swapH = 0;
+
+    // --- RHI6 multi-target state -----------------------------------------
+    std::vector<DxSurface> surfaces;
+    CtRhiSurfaceId activeRealId = kNoSurfaceId;
+    CtRhiSurfaceId primaryRealId = kNoSurfaceId;
+    CtRhiSurfaceId nextRealId = 1;
+    std::uint64_t uploadCount = 0;
 
     /// The swap interval requested at create() (CtRhiDeviceDesc::swapInterval,
     /// default 1 = vsync). Forwarded to Present.
@@ -256,6 +289,14 @@ CtRenderDeviceD3D11::CtRenderDeviceD3D11(Impl* impl) noexcept : m_impl(impl) {}
 
 CtRenderDeviceD3D11::~CtRenderDeviceD3D11() { delete m_impl; }
 
+std::uint64_t CtRenderDeviceD3D11::uploadVerticesCallCountForTest() const noexcept {
+    return m_impl ? m_impl->uploadCount : 0u;
+}
+
+std::size_t CtRenderDeviceD3D11::registeredSurfaceCountForTest() const noexcept {
+    return m_impl ? m_impl->surfaces.size() : 0u;
+}
+
 std::unique_ptr<CtRenderDeviceD3D11> CtRenderDeviceD3D11::create(
     const CtRhiDeviceDesc& desc, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;
@@ -266,6 +307,12 @@ std::unique_ptr<CtRenderDeviceD3D11> CtRenderDeviceD3D11::create(
 
     auto impl = std::unique_ptr<Impl>(new (std::nothrow) Impl());
     if (!impl) {
+        err = CtRhiError::kOutOfDeviceMemory;
+        return nullptr;
+    }
+    try {
+        impl->surfaces.reserve(kMaxRhiSurfaces); // no allocation on register
+    } catch (...) {
         err = CtRhiError::kOutOfDeviceMemory;
         return nullptr;
     }
@@ -388,8 +435,13 @@ std::unique_ptr<CtRenderDeviceD3D11> CtRenderDeviceD3D11::create(
         return nullptr;
     }
 
-    return std::unique_ptr<CtRenderDeviceD3D11>(
-        new (std::nothrow) CtRenderDeviceD3D11(impl.release()));
+    auto* created = new (std::nothrow) CtRenderDeviceD3D11(impl.get());
+    if (created == nullptr) {
+        err = CtRhiError::kOutOfDeviceMemory;
+        return nullptr;
+    }
+    impl.release();
+    return std::unique_ptr<CtRenderDeviceD3D11>(created);
 }
 
 bool CtRenderDeviceD3D11::supports(CtRhiFeature f) const noexcept {
@@ -399,27 +451,101 @@ bool CtRenderDeviceD3D11::supports(CtRhiFeature f) const noexcept {
     return !hasFeature(f, CtRhiFeature::kMsaa);
 }
 
-CtRhiError CtRenderDeviceD3D11::attachSurface(
-    const CtRhiSurfaceHandle& h) noexcept {
+CtRhiError CtRenderDeviceD3D11::registerSurface(const CtRhiSurfaceHandle& h,
+                                                CtRhiSurfaceId& outId) noexcept {
+    outId = kNoSurfaceId;
     if (!m_affinity.assertSameThread())
         return CtRhiError::kNotInitialized;
-    // RHI3: bind a window. The HWND is BORROWED from UI3's CtPlatformWindow
-    // - the RHI never owns it (section 6).
     auto* hwnd = static_cast<HWND>(h.native);
-    if (!hwnd || !IsWindow(hwnd))
+    if (hwnd == nullptr || !IsWindow(hwnd))
         return CtRhiError::kSurfaceNotAttached;
+    for (const DxSurface& s : m_impl->surfaces) {
+        if (s.hwnd == hwnd) {
+            outId = s.id;
+            return CtRhiError::kOk;
+        }
+    }
+    if (m_impl->surfaces.size() >= kMaxRhiSurfaces)
+        return CtRhiError::kResourceLimit;
 
-    // Commit the window binding only AFTER the swap chain exists: if
-    // creation fails the device keeps its previous state (no "bound but
-    // chainless" zombie that would report kSwapChainFailure forever).
-    // recreateSwapChain() reads m_impl->hwnd, so stage it, then roll back
-    // on failure.
-    HWND previous = m_impl->hwnd;
-    m_impl->hwnd = hwnd;
-    const CtRhiError err = recreateSwapChain();
+    DxSurface surface;
+    const CtRhiError err = createSurfaceChain(hwnd, surface);
     if (err != CtRhiError::kOk)
-        m_impl->hwnd = previous;
-    return err;
+        return err;
+    if (m_impl->nextRealId >= kNoSurfaceId)
+        return CtRhiError::kResourceLimit;
+    surface.id = m_impl->nextRealId++;
+    const CtRhiSurfaceId id = surface.id;
+    m_impl->surfaces.push_back(std::move(surface));
+    if (m_impl->primaryRealId == kNoSurfaceId)
+        m_impl->primaryRealId = id;
+    outId = id;
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDeviceD3D11::selectSurface(CtRhiSurfaceId id) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
+    if (id != kNoSurfaceId) {
+        const CtRhiSurfaceId realId = resolveSurfaceId(*m_impl, id);
+        DxSurface* surface = findSurface(*m_impl, realId);
+        if (surface == nullptr)
+            return CtRhiError::kSurfaceNotAttached;
+        syncActiveMirror(*m_impl, surface);
+        m_impl->activeRealId = realId;
+    } else {
+        syncActiveMirror(*m_impl, nullptr);
+        m_impl->activeRealId = kNoSurfaceId;
+    }
+    return CtRhiError::kOk;
+}
+
+CtRhiSurfaceId CtRenderDeviceD3D11::activeSurface() const noexcept {
+    if (m_impl == nullptr || m_impl->activeRealId == kNoSurfaceId)
+        return kNoSurfaceId;
+    if (m_impl->activeRealId == m_impl->primaryRealId)
+        return kPrimarySurfaceId;
+    return m_impl->activeRealId;
+}
+
+CtRhiError CtRenderDeviceD3D11::unregisterSurface(CtRhiSurfaceId id) noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiError::kNotInitialized;
+    const CtRhiSurfaceId realId = resolveSurfaceId(*m_impl, id);
+    if (realId == kNoSurfaceId || findSurface(*m_impl, realId) == nullptr)
+        return CtRhiError::kSurfaceNotAttached;
+    if (m_impl->activeRealId == realId)
+        (void)selectSurface(kNoSurfaceId);
+    auto& surfaces = m_impl->surfaces;
+    for (auto it = surfaces.begin(); it != surfaces.end(); ++it) {
+        if (it->id == realId) {
+            surfaces.erase(it);
+            break;
+        }
+    }
+    if (m_impl->primaryRealId == realId)
+        m_impl->primaryRealId = kNoSurfaceId;
+    return CtRhiError::kOk;
+}
+
+CtRhiError CtRenderDeviceD3D11::attachSurface(
+    const CtRhiSurfaceHandle& h) noexcept {
+    const CtRhiSurfaceId oldPrimary = m_impl->primaryRealId;
+    const std::size_t countBefore = m_impl->surfaces.size();
+    CtRhiSurfaceId id = kNoSurfaceId;
+    CtRhiError err = registerSurface(h, id);
+    if (err != CtRhiError::kOk)
+        return err;
+    err = selectSurface(id);
+    if (err != CtRhiError::kOk) {
+        if (m_impl->surfaces.size() > countBefore)
+            (void)unregisterSurface(id);
+        return err;
+    }
+    m_impl->primaryRealId = id;
+    if (oldPrimary != kNoSurfaceId && oldPrimary != id)
+        (void)unregisterSurface(oldPrimary);
+    return CtRhiError::kOk;
 }
 
 /// Fill `swapDesc` from the CURRENT client area of the attached window.
@@ -448,6 +574,83 @@ static bool getDxgiFactory(ID3D11Device* device,
         return false;
     return SUCCEEDED(adapter->GetParent(
         __uuidof(IDXGIFactory2), reinterpret_cast<void**>(factory.put())));
+}
+
+CtRhiSurfaceId CtRenderDeviceD3D11::resolveSurfaceId(
+    const Impl& impl, CtRhiSurfaceId id) const noexcept {
+    if (id == kPrimarySurfaceId)
+        return impl.primaryRealId;
+    if (id == kNoSurfaceId)
+        return kNoSurfaceId;
+    return id;
+}
+
+CtRenderDeviceD3D11::DxSurface* CtRenderDeviceD3D11::findSurface(
+    Impl& impl, CtRhiSurfaceId realId) noexcept {
+    if (realId == kNoSurfaceId)
+        return nullptr;
+    for (DxSurface& s : impl.surfaces)
+        if (s.id == realId)
+            return &s;
+    return nullptr;
+}
+
+void CtRenderDeviceD3D11::syncActiveMirror(Impl& impl, DxSurface* surface) noexcept {
+    if (surface == nullptr) {
+        impl.hwnd = nullptr;
+        impl.swapChain.reset();
+        impl.backBuffer.reset();
+        impl.swapW = 0;
+        impl.swapH = 0;
+        impl.size = CtRhiSize{};
+        return;
+    }
+    impl.hwnd = surface->hwnd;
+    impl.swapChain = retainComPtr(surface->chain.get());
+    impl.backBuffer = retainComPtr(surface->backBuffer.get());
+    impl.swapW = surface->swapW;
+    impl.swapH = surface->swapH;
+    impl.size = CtRhiSize{surface->swapW, surface->swapH};
+}
+
+CtRhiError CtRenderDeviceD3D11::createSurfaceChain(HWND hwnd,
+                                                   DxSurface& out) noexcept {
+    int w = 0;
+    int h = 0;
+    if (!swapChainSize(hwnd, w, h))
+        return CtRhiError::kTargetSizeInvalid;
+    ComPtr<IDXGIFactory2> factory;
+    if (!getDxgiFactory(m_impl->device.get(), factory))
+        return CtRhiError::kDeviceCreationFailed;
+
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    desc.Width = static_cast<UINT>(w);
+    desc.Height = static_cast<UINT>(h);
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    desc.Scaling = DXGI_SCALING_STRETCH;
+
+    ComPtr<IDXGISwapChain1> fresh;
+    if (FAILED(factory->CreateSwapChainForHwnd(
+            m_impl->device.get(), hwnd, &desc, nullptr, nullptr, fresh.put())))
+        return CtRhiError::kSwapChainFailure;
+    factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+
+    ComPtr<ID3D11Texture2D> image;
+    if (FAILED(fresh->GetBuffer(0, __uuidof(ID3D11Texture2D),
+                                reinterpret_cast<void**>(image.put()))))
+        return CtRhiError::kSwapChainFailure;
+
+    out.hwnd = hwnd;
+    out.chain = std::move(fresh);
+    out.backBuffer = std::move(image);
+    out.swapW = w;
+    out.swapH = h;
+    return CtRhiError::kOk;
 }
 
 CtRhiError CtRenderDeviceD3D11::recreateSwapChain() noexcept {
@@ -523,18 +726,10 @@ CtRhiError CtRenderDeviceD3D11::recreateSwapChain() noexcept {
 void CtRenderDeviceD3D11::detachSurface() noexcept {
     if (!m_affinity.assertSameThread())
         return; // void contract: fail silently off-thread
-    // Release the chain BEFORE forgetting the window (section 6: the RHI
-    // never owns the HWND, but it does own the chain).
-    m_impl->backBuffer.reset();
-    m_impl->swapChain.reset();
-    m_impl->hwnd = nullptr;
-    m_impl->swapW = 0;
-    m_impl->swapH = 0;
-    // The color target / lastTarget reference the CALLER's texture: they
-    // must not survive a detach, or the next frame could borrow a stale image.
-    m_impl->currentTarget = nullptr;
-    m_impl->lastTarget = nullptr;
-    m_impl->inFrame = false;
+    const CtRhiSurfaceId primary = resolveSurfaceId(*m_impl, kPrimarySurfaceId);
+    (void)selectSurface(kNoSurfaceId);
+    if (primary != kNoSurfaceId)
+        (void)unregisterSurface(primary);
 }
 
 CtRhiError CtRenderDeviceD3D11::resizeTarget(int w, int h) noexcept {
@@ -563,6 +758,11 @@ CtRhiError CtRenderDeviceD3D11::resizeTarget(int w, int h) noexcept {
             return CtRhiError::kSwapChainFailure;
         m_impl->swapW = cw;
         m_impl->swapH = ch;
+        if (DxSurface* s = findSurface(*m_impl, m_impl->activeRealId)) {
+            s->swapW = cw;
+            s->swapH = ch;
+            s->backBuffer.reset();
+        }
         m_impl->backBuffer.reset(); // re-acquired on the next blit
         m_impl->readback.reset();   // recreate lazily at the new size
         // With a window attached the REAL client area is the source of
@@ -794,6 +994,7 @@ CtRhiError CtRenderDeviceD3D11::uploadVertices(const CtRhiVertex* verts,
     ID3D11Buffer* vb = m_impl->streamVb.get();
     m_impl->ctx->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
     m_impl->ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ++m_impl->uploadCount;
     return CtRhiError::kOk;
 }
 
@@ -921,6 +1122,8 @@ CtRhiError CtRenderDeviceD3D11::blitColorTargetToBackbuffer(
                 0, __uuidof(ID3D11Texture2D),
                 reinterpret_cast<void**>(m_impl->backBuffer.put()))))
             return CtRhiError::kSwapChainFailure;
+        if (DxSurface* s = findSurface(*m_impl, m_impl->activeRealId))
+            s->backBuffer = retainComPtr(m_impl->backBuffer.get());
     }
 
     // The persistent target is the only copy source. It must match the swap
@@ -970,6 +1173,8 @@ CtRhiError CtRenderDeviceD3D11::present() noexcept {
         return CtRhiError::kSwapChainFailure;
     }
     // The next Present gets a fresh back buffer.
+    if (DxSurface* s = findSurface(*m_impl, m_impl->activeRealId))
+        s->backBuffer.reset();
     m_impl->backBuffer.reset();
     m_impl->presentDirtyValid = false;
     return CtRhiError::kOk;
@@ -978,16 +1183,23 @@ CtRhiError CtRenderDeviceD3D11::present() noexcept {
 CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
     if (!m_affinity.assertSameThread())
         return CtRhiError::kNotInitialized;
-    if (!m_impl->currentTarget && m_impl->size.width <= 0)
+    if (!m_impl->lastTarget || m_impl->targetW <= 0 || m_impl->targetH <= 0)
         return CtRhiError::kReadbackUnsupported;
-    if (m_impl->size.width <= 0 || m_impl->size.height <= 0)
-        return CtRhiError::kReadbackUnsupported;
+    const int rw = m_impl->targetW;
+    const int rh = m_impl->targetH;
 
-    // Reuse a STAGING texture: readback needs CPU-visible memory.
+    // The staging texture must match the color target, NOT the active surface.
+    if (m_impl->readback) {
+        D3D11_TEXTURE2D_DESC existing{};
+        m_impl->readback->GetDesc(&existing);
+        if (existing.Width != static_cast<UINT>(rw) ||
+            existing.Height != static_cast<UINT>(rh))
+            m_impl->readback.reset();
+    }
     if (!m_impl->readback) {
         D3D11_TEXTURE2D_DESC sd{};
-        sd.Width = static_cast<UINT>(m_impl->size.width);
-        sd.Height = static_cast<UINT>(m_impl->size.height);
+        sd.Width = static_cast<UINT>(rw);
+        sd.Height = static_cast<UINT>(rh);
         sd.MipLevels = 1;
         sd.ArraySize = 1;
         sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -998,9 +1210,6 @@ CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
                 &sd, nullptr, m_impl->readback.put())))
             return CtRhiError::kOutOfDeviceMemory;
     }
-    if (!m_impl->lastTarget) {
-        return CtRhiError::kReadbackUnsupported;
-    }
 
     m_impl->ctx->CopyResource(m_impl->readback.get(), m_impl->lastTarget);
 
@@ -1009,12 +1218,10 @@ CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
                                 &mapped)))
         return CtRhiError::kOutOfDeviceMemory;
 
-    const std::size_t rowBytes =
-        static_cast<std::size_t>(m_impl->size.width) * 4u;
-    m_impl->readbackPixels.resize(rowBytes *
-                                  static_cast<std::size_t>(m_impl->size.height));
+    const std::size_t rowBytes = static_cast<std::size_t>(rw) * 4u;
+    m_impl->readbackPixels.resize(rowBytes * static_cast<std::size_t>(rh));
     const auto* src = static_cast<const std::uint8_t*>(mapped.pData);
-    for (int y = 0; y < m_impl->size.height; ++y) {
+    for (int y = 0; y < rh; ++y) {
         std::memcpy(m_impl->readbackPixels.data() +
                         static_cast<std::size_t>(y) * rowBytes,
                     src + static_cast<std::size_t>(y) * mapped.RowPitch,
@@ -1023,8 +1230,8 @@ CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
     m_impl->ctx->Unmap(m_impl->readback.get(), 0);
 
     out.pixels = m_impl->readbackPixels.data();
-    out.width = m_impl->size.width;
-    out.height = m_impl->size.height;
+    out.width = rw;
+    out.height = rh;
     out.format = CtRhiPixelFormat::kRgba8Unorm;
     out.bytesPerRow = rowBytes;
     return CtRhiError::kOk;

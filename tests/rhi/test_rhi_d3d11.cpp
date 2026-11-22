@@ -49,6 +49,7 @@ using crisp::rhi::CtRhiReadback;
 using crisp::rhi::CtRhiRect;
 using crisp::rhi::CtRhiSize;
 using crisp::rhi::CtRhiSurfaceHandle;
+using crisp::rhi::CtRhiSurfaceId;
 using crisp::rhi::CtRhiTextureDesc;
 using crisp::rhi::CtRhiVertex;
 using crisp::rhi::kMaxVertices;
@@ -146,6 +147,66 @@ HWND createHiddenTestWindow(int width, int height) {
 } // namespace
 
 #ifdef CRISP_RHI_D3D11
+
+namespace {
+
+struct MultiWindowKit {
+    HWND a = nullptr;
+    HWND b = nullptr;
+    int w = 0;
+    int h = 0;
+    std::unique_ptr<crisp::rhi::CtRenderDeviceD3D11> dev;
+    std::unique_ptr<crisp::rhi::CtRhiTexture> target;
+    std::unique_ptr<crisp::rhi::CtRhiPipeline> pipe;
+
+    ~MultiWindowKit() {
+        dev.reset();
+        if (a) DestroyWindow(a);
+        if (b) DestroyWindow(b);
+    }
+};
+
+void makeMultiWindowKit(MultiWindowKit& kit) noexcept {
+    kit.a = createHiddenTestWindow(32, 32);
+    kit.b = createHiddenTestWindow(32, 32);
+    if (!kit.a || !kit.b)
+        return;
+    RECT ca{}, cb{};
+    GetClientRect(kit.a, &ca);
+    GetClientRect(kit.b, &cb);
+    kit.w = ca.right - ca.left;
+    kit.h = ca.bottom - ca.top;
+    if (kit.w <= 0 || kit.h <= 0 || kit.w != cb.right - cb.left ||
+        kit.h != cb.bottom - cb.top)
+        return;
+
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiDeviceDesc desc;
+    desc.api = CtRhiApi::kD3D11;
+    desc.surfaceSize = CtRhiSize{kit.w, kit.h};
+    kit.dev = crisp::rhi::CtRenderDeviceD3D11::create(desc, err);
+    if (!kit.dev)
+        return;
+    CtRhiTextureDesc td;
+    td.width = kit.w;
+    td.height = kit.h;
+    td.renderTarget = true;
+    kit.target = kit.dev->createTexture(td, err);
+    kit.pipe = kit.dev->createPipeline(CtRhiPipelineDesc{}, err);
+}
+
+bool captureRenderTargetBytes(
+    crisp::rhi::CtRenderDeviceD3D11& dev,
+    std::vector<std::uint8_t>& bytes) noexcept {
+    crisp::rhi::CtRhiReadback rb;
+    if (dev.readRenderTarget(rb) != CtRhiError::kOk || rb.pixels == nullptr)
+        return false;
+    const std::size_t n = rb.bytesPerRow * static_cast<std::size_t>(rb.height);
+    bytes.assign(rb.pixels, rb.pixels + n);
+    return true;
+}
+
+} // namespace
 
 TEST_CASE(rhi_d3d11_window_swapchain_lifecycle)
 {
@@ -678,6 +739,67 @@ TEST_CASE(rhi_d3d11_vertex_capacity_is_enforced)
     EXPECT_EQ(static_cast<int>(dev->uploadVertices(nullptr, 6)),
               static_cast<int>(CtRhiError::kResourceLimit));
     dev->endFrame();
+}
+
+TEST_CASE(rhi6_d3d11_two_windows_share_vertex_upload)
+{
+    MultiWindowKit kit;
+    makeMultiWindowKit(kit);
+    if (!kit.a || !kit.b || !kit.dev || !kit.target || !kit.pipe) {
+        std::printf("  SKIP: no D3D11 window/device available\n");
+        return;
+    }
+    CtRhiSurfaceHandle ha{reinterpret_cast<void*>(kit.a)};
+    CtRhiSurfaceHandle hb{reinterpret_cast<void*>(kit.b)};
+    CtRhiSurfaceId idA = crisp::rhi::kNoSurfaceId;
+    CtRhiSurfaceId idB = crisp::rhi::kNoSurfaceId;
+    const CtRhiError eA = kit.dev->registerSurface(ha, idA);
+    const CtRhiError eB = eA == CtRhiError::kOk
+                              ? kit.dev->registerSurface(hb, idB)
+                              : eA;
+    EXPECT_EQ(static_cast<int>(eA), static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(eB), static_cast<int>(CtRhiError::kOk));
+    if (eA != CtRhiError::kOk || eB != CtRhiError::kOk)
+        return;
+    EXPECT_TRUE(idA != idB);
+    EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 2u);
+
+    EXPECT_EQ(static_cast<int>(kit.dev->selectSurface(idA)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_TRUE(kit.dev->activeSurface() == crisp::rhi::kPrimarySurfaceId);
+    EXPECT_EQ(static_cast<int>(kit.dev->beginFrame(kit.target.get())),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiVertex quad[6];
+    makeQuad(quad, 4, 4, 8, 6, packRgba(10, 20, 30, 255));
+    EXPECT_EQ(static_cast<int>(kit.dev->uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = kit.pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, kit.w, kit.h};
+    kit.dev->draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(kit.dev->endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(kit.dev->uploadVerticesCallCountForTest(), 1u);
+    std::vector<std::uint8_t> first;
+    EXPECT_TRUE(captureRenderTargetBytes(*kit.dev, first));
+
+    EXPECT_EQ(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{0, 0, kit.w, kit.h}),
+              CtRhiError::kOk);
+    EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(kit.dev->selectSurface(idB)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(kit.dev->uploadVerticesCallCountForTest(), 1u);
+    std::vector<std::uint8_t> again;
+    EXPECT_TRUE(captureRenderTargetBytes(*kit.dev, again));
+    EXPECT_TRUE(first == again);
+    EXPECT_EQ(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{0, 0, kit.w, kit.h}),
+              CtRhiError::kOk);
+    EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
+
+    EXPECT_EQ(static_cast<int>(kit.dev->unregisterSurface(idA)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 1u);
 }
 
 #else

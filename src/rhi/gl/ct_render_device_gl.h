@@ -52,6 +52,11 @@ public:
 
     CtRhiError attachSurface(const CtRhiSurfaceHandle& h) noexcept override;
     void detachSurface() noexcept override;
+    CtRhiError registerSurface(const CtRhiSurfaceHandle& h,
+                               CtRhiSurfaceId& outId) noexcept override;
+    CtRhiError unregisterSurface(CtRhiSurfaceId id) noexcept override;
+    CtRhiError selectSurface(CtRhiSurfaceId id) noexcept override;
+    CtRhiSurfaceId activeSurface() const noexcept override;
     CtRhiError resizeTarget(int w, int h) noexcept override;
 
     std::unique_ptr<CtRhiTexture> createTexture(const CtRhiTextureDesc& d,
@@ -90,8 +95,13 @@ public:
     /// tests assert it after rollback (case 23) and a second create (24).
     static int liveDeviceCountForTest() noexcept;
 
+    /// RHI6 test hooks: count successful uploads and live target records.
+    std::uint64_t uploadVerticesCallCountForTest() const noexcept;
+    std::size_t registeredSurfaceCountForTest() const noexcept;
+
 private:
-    struct Impl; ///< keeps GL state out of this header
+    struct Impl;       ///< keeps GL state out of this header
+    struct GlSurface; ///< one borrowed window target (RHI6)
 
     /// Empty shell; create() runs bootstrap in place (CtGlContext is neither
     /// copyable nor movable). `impl` may be null, `m_ctx` may be invalid.
@@ -111,14 +121,14 @@ private:
     // --- RHI5 window present helpers (doc 13) ---
     /// Lazily build the present program + normalized full-screen quad.
     static bool ensurePresentObjects(Impl& impl) noexcept;
-    /// Switch the core context's drawable to the borrowed window DC: validate
-    /// pixel format, wglMakeCurrent. On failure, restore `rollbackDc` as
-    /// current (the OLD present DC on re-attach, helper DC on first attach)
-    /// so current state stays consistent with `presentHwnd` (audit WARN).
-    CtRhiError bindWindowDrawable(Impl& impl, HWND hwnd,
-                                  HDC rollbackDc) noexcept;
-    /// Restore the helper DC as current and release the borrowed window DC.
-    void releaseWindowDrawable(Impl& impl) noexcept;
+    // --- RHI6 multi-target helpers ---
+    CtRhiSurfaceId resolveSurfaceId(const Impl& impl,
+                                    CtRhiSurfaceId id) const noexcept;
+    GlSurface* findSurface(Impl& impl, CtRhiSurfaceId realId) noexcept;
+    CtRhiError switchSurfaceDrawable(Impl& impl, CtRhiSurfaceId realId,
+                                     HDC rollbackDc) noexcept;
+    void releaseAllSurfaces(Impl& impl) noexcept;
+    void syncActiveMirror(Impl& impl, GlSurface* surface) noexcept;
 
     crisp::event::CtThreadAffinity m_affinity;
     std::shared_ptr<bool> m_alive;

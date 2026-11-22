@@ -46,6 +46,11 @@ public:
 
     CtRhiError attachSurface(const CtRhiSurfaceHandle& h) noexcept override;
     void detachSurface() noexcept override;
+    CtRhiError registerSurface(const CtRhiSurfaceHandle& h,
+                               CtRhiSurfaceId& outId) noexcept override;
+    CtRhiError unregisterSurface(CtRhiSurfaceId id) noexcept override;
+    CtRhiError selectSurface(CtRhiSurfaceId id) noexcept override;
+    CtRhiSurfaceId activeSurface() const noexcept override;
     CtRhiError resizeTarget(int w, int h) noexcept override;
 
     std::unique_ptr<CtRhiTexture> createTexture(
@@ -71,7 +76,14 @@ public:
     /// True when a real device exists (tests skip the suite otherwise).
     bool valid() const noexcept { return m_impl != nullptr; }
 
+    /// RHI6 test hooks: count successful uploads and live target records.
+    std::uint64_t uploadVerticesCallCountForTest() const noexcept;
+    std::size_t registeredSurfaceCountForTest() const noexcept;
+
 private:
+    struct Impl;      ///< keeps the D3D types out of this header
+    struct DxSurface; ///< one borrowed window target (RHI6)
+
     /// (Re)create the swap chain for the attached HWND. Uses the BITBLT
     /// model (DXGI_SWAP_EFFECT_DISCARD): Intel Iris Xe drivers crash
     /// IDXGISwapChain1::Present1 in 32-bit processes, so the classic
@@ -83,7 +95,13 @@ private:
     /// this function's build-then-release ordering exists to prevent.
     CtRhiError recreateSwapChain() noexcept;
 
-    struct Impl; ///< keeps the D3D types out of this header
+    // --- RHI6 multi-target helpers ---
+    CtRhiSurfaceId resolveSurfaceId(const Impl& impl,
+                                    CtRhiSurfaceId id) const noexcept;
+    DxSurface* findSurface(Impl& impl, CtRhiSurfaceId realId) noexcept;
+    CtRhiError createSurfaceChain(HWND hwnd, DxSurface& out) noexcept;
+    void syncActiveMirror(Impl& impl, DxSurface* surface) noexcept;
+
     explicit CtRenderDeviceD3D11(Impl* impl) noexcept;
 
     /// Thread guard anchor (AGENTS.md principle 4): bound to the creating

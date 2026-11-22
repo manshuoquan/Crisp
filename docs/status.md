@@ -192,10 +192,10 @@
 | `ui_tests` | 133 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式 + UI6 扩展控件（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比、combo 展开态几何/命中/焦点收起、checkbox 命中区=绘制框） |
 | `ui3_platform_tests` | 11 | Win32 消息映射 + 双击回归 + 平台窗口 + GDI 全链路 |
 | `ui3_qt_mapper_tests` | 7 | Qt 桥映射 + 跨模式一致性 + 零分配 |
-| `rhi_tests` | 59 | RHI1a/1b Null 捕获 / Ref 参考光栅 / atlas / paint backend / 像素比对（GPU 无关） |
-| `rhi_d3d11_tests` | 8 | RHI2/3 D3D11 离屏像素一致 + 窗口交换链 present（无 GPU 时 skip） |
+| `rhi_tests` | 60 | RHI1a/1b Null 捕获 / Ref 参考光栅 / atlas / paint backend / 像素比对 + RHI6 Null 多目标默认语义（GPU 无关） |
+| `rhi_d3d11_tests` | 8 | RHI2/3 D3D11 离屏像素一致 + 窗口交换链 present + RHI6 双窗口共享上传（无 GPU 时 skip） |
 | `rhi_gl_tests` | 24 | RHI4a+4b OpenGL 3.3 core：引导/capabilities/GL vs Ref 像素一致/投影方向/scissor/帧严格性/资源校验/跨设备归属/零分配/引导零残留/I1；RHI4b 纹理路径/UV 象限/R8 行距零拷贝/持久目标/读回契约/GL vs PixelBuffer 端到端/GL vs D3D11（无 GL 3.3 时 skip） |
-| `rhi_gl_present_tests` | 6 | RHI5 GL 窗口 present：P1 离屏 no-op / P2 非法 handle / P3 真实窗口生命周期+resize+detach / P4 默认帧缓冲 glReadPixels 镜像方向校验（顶红底蓝）/ P5 尺寸不符 / P6 attach 失败零残留（无 GL/无桌面时 skip） |
+| `rhi_gl_present_tests` | 10 | RHI5 GL 窗口 present P1-P6（离屏/非法 handle/真实窗口生命周期/默认帧缓冲镜像方向/尺寸不符/attach 零残留）+ RHI6 W2 双窗口共享上传、W3 重复 HWND、W4 离屏选择、W6/W7 注销与限额（无 GL/无桌面时 skip） |
 | `qt_bridge_tests` | 30 | M3/M4 桥 + 翻译器 + 事件源 |
 | `dual_run_qt` / `dual_run_bridge` / `dual_compare` | 3 | M3/M4 双后端字节比对 |
 | `dual_run_ui_win32` / `dual_run_ui_qt` / `dual_ui_compare` | 3 | O4 控件树级双跑：同一控件树双模式字节一致（text/timestamp 排除） |
@@ -215,7 +215,8 @@
 | MT4 | work-stealing / `CtPromise<T>` | ✅ 已落地（rev.6 `DEPLOYED_OK`；generation + 有界轮询规避 winpthread CV 死锁；20 次 thread_tests + 5 次全量 ctest 稳定） |
 | 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
 | 跨平台 | Qt 宿主模式完整双跑（非 Win32 环境验证） | ⬜ |
-| RHI 后续 | MSAA / sRGB framebuffer / D3D12 / Vulkan（RHI5 `docs/ui/13` §1.2 明确延后） | ⬜ 可选 |
+| RHI 后续 | MSAA / sRGB framebuffer / D3D12 / Vulkan（RHI6 后仍延后；多窗口/共享 VB 已于 `docs/ui/14` 落地） | ⬜ 可选 |
+| RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |
 
 ---
 
