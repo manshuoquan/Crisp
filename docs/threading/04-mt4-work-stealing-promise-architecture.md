@@ -600,7 +600,7 @@ if (m_task->isPromiseTask()) {
 
 1. 架构审查 PASS（rev.5），rev.6 变更已按 W1-W5 回写并通过设计一致性审查。
 2. 编码 → 代码审计（无 MUST；过时注释 WARN 已修）→ 代码审查 → 测试部署。
-3. 全量构建 + `ctest` **18/18** 全绿：`thread_tests` 57（MT1-MT3 37 + MT4 20）、`event_tests` 55；20 次 `thread_tests` + 5 次全量 `ctest` 稳定性验证全绿，零 lint。
+3. 全量构建 + `ctest` **18/18** 全绿：`thread_tests` 58（MT1-MT3 37 + MT4 20 + P1 线程 ID 回归 1）、`event_tests` 55；20 次 `thread_tests` + 5 次全量 `ctest` 稳定性验证全绿，零 lint。
 4. 回写 `docs/threading/README.md`、`03-rewrite-proposal.md:213`、`docs/status.md`、`README.md`；标记 MT4 `DEPLOYED_OK`。
 5. E1 事件加固改动与本轮 MT4 代码**分开提交**。
 

@@ -188,7 +188,7 @@
 | 套件 | 用例数 | 内容 |
 |------|--------|------|
 | `event_tests` | 55 | M1 同步 + M2 异步核心 + E1 flat-map 分发表（49 原有零修改 + 5 flat-map + 1 G3 COW） |
-| `thread_tests` | 57 | MT1-MT3 37 + MT4 20（work-stealing 8 + `CtPromise<T>` 12；含 21 轮配对性能对比，墙钟仅打印） |
+| `thread_tests` | 58 | MT1-MT3 37 + MT4 20（work-stealing 8 + `CtPromise<T>` 12；含 21 轮配对性能对比，墙钟仅打印）+ P1 线程 ID 回归 1 |
 | `ui_tests` | 133 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式 + UI6 扩展控件（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比、combo 展开态几何/命中/焦点收起、checkbox 命中区=绘制框） |
 | `ui3_platform_tests` | 11 | Win32 消息映射 + 双击回归 + 平台窗口 + GDI 全链路 |
 | `ui3_qt_mapper_tests` | 7 | Qt 桥映射 + 跨模式一致性 + 零分配 |
@@ -214,7 +214,7 @@
 | **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | ✅ **RHI1a/1b + RHI2/3/4/5 全部落地**（RHI4 OpenGL 3.3 core 离屏像素一致；RHI5 GL 窗口 present + 1-v 镜像真实窗口校验；ctest 18/18，`docs/ui/12` rev.8 + `docs/ui/13` rev.3 `DEPLOYED_OK`） |
 | MT4 | work-stealing / `CtPromise<T>` | ✅ 已落地（rev.6 `DEPLOYED_OK`；generation + 有界轮询规避 winpthread CV 死锁；20 次 thread_tests + 5 次全量 ctest 稳定） |
 | 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
-| 跨平台 | Qt 宿主模式完整双跑（非 Win32 环境验证） | ⬜ |
+| 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；Win32 半边仍缺席，RHI GPU 目标不构建；Windows 本地 18/18） |
 | RHI 后续 | MSAA / sRGB framebuffer / D3D12 / Vulkan（RHI6 后仍延后；多窗口/共享 VB 已于 `docs/ui/14` 落地） | ⬜ 可选 |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |
 

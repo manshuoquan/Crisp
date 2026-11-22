@@ -1121,10 +1121,13 @@ public:
 ### 8.1 无 GPU 环境的 SKIP 机制（rev.1 只有文字 M10）
 
 ```cmake
-option(CRISP_GPU_TESTS "Register the D3D11/GL test targets" ON)
+option(CRISP_RHI_D3D11 "Register the D3D11 backend and test target" ON)
+option(CRISP_RHI_OPENGL "Register the OpenGL backend and test targets" ON)
 ```
 
-- `CRISP_GPU_TESTS=OFF` → **不注册** `rhi_d3d11_tests` / `rhi_gl_tests`（CI 默认不存在，不可能红）；
+- 两个选项受 `if(WIN32)` 守卫；非 Win32 上不注册 GPU 目标。CI 可显式传
+  `-DCRISP_RHI_D3D11=OFF -DCRISP_RHI_OPENGL=OFF` 让意图可判定（文档清理项：旧稿的
+  `CRISP_GPU_TESTS` 是漂移命名，按 §20-D11 不再使用）；
 - 注册时测试入口探测设备：失败打印 `SKIP: <reason>` 并 `return 77`；
 - ctest：`set_tests_properties(... SKIP_RETURN_CODE 77)` → 显示 Skipped 而非 Failed；
 - `rhi_tests`（Null + atlas + Ref）**永远注册**（无 GPU 依赖）。
@@ -1249,7 +1252,7 @@ endif()
 | GL loader 自研有遗漏 | 运行期空指针 | 只取 25 个入口，启动期逐个校验并 trace |
 | 顶点缓冲 1.25 MB × 窗口数 | 32 位内存 | 登记上限（4 窗口 = 5 MB）；演进按 surface 分级 |
 | 32 位地址空间 | atlas + 多窗口 | atlas 两页 512x512 x2 = 512 KB；总预算 < 8 MB |
-| 无 GPU CI | 测试红 | `CRISP_GPU_TESTS=OFF` 不注册 + 77 skip（§8.1） |
+| 无 GPU CI | 测试红 | `CRISP_RHI_D3D11=OFF` / `CRISP_RHI_OPENGL=OFF` 不注册 + 77 skip（§8.1） |
 
 ---
 
@@ -1297,7 +1300,7 @@ endif()
 | M7 | 无 resize/DPI 契约 | `resizeTarget` + §5.4 | §4.6, §5.4 |
 | M8 | 缺可观测性 | §7A `Stats` + 失败注入 | §7A |
 | M9 | RHI1 无可像素验证的中间产物 | 新增 **Ref 设备** + 1a/1b 拆分 | §11 |
-| M10 | CI 无 GPU skip 只有文字 | `CRISP_GPU_TESTS` + 77 | §8.1 |
+| M10 | CI 无 GPU skip 只有文字 | `CRISP_RHI_*` 选项 + 77 | §8.1 |
 | M11 | `noexcept` 返回 `unique_ptr`（terminate） | nullptr + `CtRhiError&` | §4.1 |
 | M12 | 无统一失败通道 | 统一 `CtRhiError` | §4.1, RHI-D9 |
 | M13 | 缺着色器来源与 GL 函数表策略 | §9A | §9A |
@@ -1414,7 +1417,7 @@ RHI1a 的代码审查发现 12 处"代码对、文档该改"的偏差，本节�
 | D8 | §8 "Ref 请求 R8 得 `kUnsupportedFormat`" | **改为 `createTexture` 格式校验** | `readRenderTarget` 无格式入参，原用例不可实现 |
 | D9 | §9 文件清单缺 `ct_rhi_trace.h` / `ct_rhi_types.cpp` / `ct_render_device_factory.cpp`；§4.7 方法名 `translateCommands` | **已补**；方法名以实现为准（`translateAndDraw` / `beginFrameFor` / `startDeviceFrame` / `endDeviceFrame`），成员补 `m_hasBatch` / `m_frameFailed` / `m_affinity` / `m_segmentCapacity` | 文档与代码同步 |
 | D10 | §4A.1 `kAtlasPageSize` / `kMaxGlyphPixels` | **代码名 `kPageSize` / `kMaxGlyphExtent` 为准** | 实现即事实；§15 S4 的"统一命名"以代码为准 |
-| D11 | §9 `CRISP_GPU_TESTS` 选项 | **实际为 `CRISP_RHI_D3D11`（默认 OFF）** | RHI2 前不存在 GPU 测试目标 |
+| D11 | §9 `CRISP_GPU_TESTS` 选项 | **实际为 `CRISP_RHI_D3D11` / `CRISP_RHI_OPENGL`（默认 ON，受 `if(WIN32)` 守卫）** | RHI2 前不存在 GPU 测试目标 |
 | D12 | §4.7/§19 "trivially constructible" | **改为 "noexcept + 零分配"** | C++ trait 层不成立（NSDMI + 用户声明 ctor 即非 trivial）；真正的不变量是"ctor 不分配、不抛" |
 
 **RHI1a 实际验收状态**（对应 §11）：几何级顶点断言 ✅、1000 矩形 1 draw ✅、

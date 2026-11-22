@@ -7,6 +7,10 @@
 # ---------------------------------------------------------------------------
 find_package(Qt6 COMPONENTS Core Gui Widgets QUIET)
 
+# The top-level guard only probes Core/Gui. Widgets may be absent on a partial
+# Qt installation; skip this whole directory instead of linking a missing target.
+if(Qt6_FOUND)
+
 add_executable(qt_bridge_tests
     main.cpp
     test_qt_payload.cpp
@@ -50,3 +54,5 @@ add_test(NAME dual_compare
 set_tests_properties(dual_compare PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     DEPENDS "dual_run_qt;dual_run_bridge")
+
+endif() # Qt6_FOUND (Widgets available)

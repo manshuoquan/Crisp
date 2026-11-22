@@ -40,6 +40,17 @@ endif()
 # Tests & demos
 # ---------------------------------------------------------------------------
 enable_testing()
+
+# On headless non-Windows hosts Qt needs the offscreen platform plugin. CTest
+# automatically loads CTestCustom.cmake from the build root; Windows keeps its
+# native QPA behavior.
+if(NOT WIN32)
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CTestCustom.cmake.in
+        ${CMAKE_BINARY_DIR}/CTestCustom.cmake
+        @ONLY)
+endif()
+
 add_subdirectory(tests/event)
 add_subdirectory(tests/thread)
 add_subdirectory(tests/ui)

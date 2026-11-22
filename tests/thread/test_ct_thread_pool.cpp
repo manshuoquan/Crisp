@@ -387,6 +387,17 @@ TEST_CASE(ct_thread_move_then_join) {
     EXPECT_EQ(t2.threadId(), tid.load()); // id survives join
 }
 
+TEST_CASE(current_thread_id_is_distinct_across_threads) {
+    // P1 V3: non-Windows IDs must not collapse to the "unset" sentinel.
+    const auto mainId = crisp::event::currentThreadId();
+    std::atomic<crisp::event::CtThreadId> childId{0};
+    std::thread worker([&] { childId.store(crisp::event::currentThreadId()); });
+    worker.join();
+    EXPECT_NE(mainId, 0u);
+    EXPECT_NE(childId.load(), 0u);
+    EXPECT_NE(childId.load(), mainId);
+}
+
 TEST_CASE(pool_start_twice_is_noop) {
     // Code-review MUST regression: a second start() while running must be a
     // no-op (the old code spawned workers then deadlocked joining them).

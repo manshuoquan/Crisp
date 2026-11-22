@@ -15,16 +15,17 @@ CRISP 的目标是用**纯标准 C++17** 逐步替代 Qt 的各个模块，摆�
 3. **UI 控件子系统**（`crisp::ui`）——替代 Qt 的 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 + 布局 + 焦点链 ✅、UI5 样式系统 ✅、UI6 扩展控件 + 声明式 UI 生成器 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
 4. **RHI 渲染层**（`crisp::rhi`）——GPU 后端抽象 + 实心/文本合批 + 字形 atlas + trace（RHI1a/1b 设备接口/Null 捕获/Ref 参考光栅/atlas ✅、RHI2 D3D11 离屏像素一致 ✅、RHI3 D3D11 窗口交换链 present ✅、RHI4 OpenGL 3.3 core 离屏后端含纹理路径 ✅、RHI5 GL 窗口 present ✅、RHI6 一设备多窗口 + 共享顶点缓冲 ✅）。
 
-设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present → 14 RHI6 多窗口架构）。
+设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present → 14 RHI6 多窗口架构）、`docs/portability/`（01 非 Win32 宿主 P1 规范）。
 
 ## 2. 环境要求
 
 | 工具 | 版本 | 说明 |
 |------|------|------|
-| 编译器 | MinGW-w64 **8.1.0**（32 位） | 工具链限制见 AGENTS.md；`__cplusplus == 201703L` |
+| 编译器（Windows） | MinGW-w64 **8.1.0**（32 位） | 工具链限制见 AGENTS.md；`__cplusplus == 201703L` |
+| 编译器（Linux CI） | GCC 11+ / Ninja | `ubuntu-22.04`，P1 headless 验证 |
 | CMake | ≥ 3.20 | 构建系统 |
 | C++ 标准 | C++17 | 全局强制 |
-| Qt（可选） | 6.2.4（`D:\Qt\6.2.4`） | 仅 M3 Qt 桥需要；M1/M2 不依赖 Qt |
+| Qt（可选） | 6.2.4（`D:\Qt\6.2.4`）/ 系统 Qt6 | Windows M3 Qt 桥 / Linux Qt 侧 dual-run |
 
 > ⚠️ **PATH 陷阱**：本机 PATH 中可能有多个 g++（如 Strawberry 4.9.2 太旧不支持 C++17）。务必让 CMake 使用 `C:\mingw64\bin\c++.exe`。
 
@@ -50,6 +51,18 @@ cmake --build build --parallel 2
 ```
 
 > `--parallel 2`：MinGW 8.1 是 32 位编译器，并行度 >2 可能 OOM（AGENTS.md 强制）。
+
+### 3.3 Linux headless（P1）
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCRISP_RHI_D3D11=OFF -DCRISP_RHI_OPENGL=OFF
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+```
+
+非 Windows 配置会自动生成 `build/CTestCustom.cmake`，把 Qt 设为 `offscreen` 平台插件；
+GPU 后端与 Win32 平台目标不注册。规范见 `docs/portability/01-non-win32-host-architecture.md`。
 
 构建产物：
 - `build/src/event/libcrisp_event.a` — 事件库（静态）
@@ -77,7 +90,7 @@ ctest --test-dir build --output-on-failure
 .\build\tests\bridge\bridge_tests.exe
 ```
 
-当前测试全绿（ctest **18/18**，2026-11-22 实测）：`event_tests` 55（M1-M4 + E1 flat-map）+ `thread_tests` 57（MT1-MT3 37 + MT4 20）+ `ui_tests` 133（UI1-UI6 全链路）+ `ui3_platform_tests` 11 + `ui3_qt_mapper_tests` 7 + `rhi_tests` 60 + `rhi_d3d11_tests` 8 + `rhi_gl_tests` 24（RHI4a+4b，无 GL 3.3 时 skip）+ `rhi_gl_present_tests` 10（RHI5 窗口 present + RHI6 多窗口共享，无 GL/无桌面时 skip）+ `qt_bridge_tests` 30 + `ui6_builder_tests` 15 + `ui6_golden_tests` 2 + O4 控件树级双跑 3 项 + M3/M4 dual 双跑 3 项。测试数量口径以本节与 `docs/status.md` 为准（共 18 个 `add_test` 目标）。
+当前测试全绿（ctest **18/18**，2026-11-22 实测）：`event_tests` 55（M1-M4 + E1 flat-map）+ `thread_tests` 58（MT1-MT3 37 + MT4 20 + P1 线程 ID 回归 1）+ `ui_tests` 133（UI1-UI6 全链路）+ `ui3_platform_tests` 11 + `ui3_qt_mapper_tests` 7 + `rhi_tests` 60 + `rhi_d3d11_tests` 8 + `rhi_gl_tests` 24（RHI4a+4b，无 GL 3.3 时 skip）+ `rhi_gl_present_tests` 10（RHI5 窗口 present + RHI6 多窗口共享，无 GL/无桌面时 skip）+ `qt_bridge_tests` 30 + `ui6_builder_tests` 15 + `ui6_golden_tests` 2 + O4 控件树级双跑 3 项 + M3/M4 dual 双跑 3 项。测试数量口径以本节与 `docs/status.md` 为准（共 18 个 `add_test` 目标）。
 
 ### 3.4 运行示例
 

@@ -11,6 +11,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <functional>
+#include <thread>
 #endif
 
 namespace crisp::event {
@@ -22,14 +25,16 @@ namespace crisp::event {
 using CtThreadId = std::uint64_t;
 
 /// Convert the current thread's OS id to a CtThreadId.
-/// (Rev 3/Rev 4) Platform API: Windows/MinGW uses GetCurrentThreadId()
-/// (stable, deterministic, O(1), no mapping table). Cross-platform builds
-/// keep the interface; the implementation switches per platform.
+/// Platform API: Windows/MinGW uses GetCurrentThreadId()
+/// (stable, deterministic, O(1), no mapping table). Other platforms hash
+/// std::thread::id; 0 is reserved as "unset" and mapped to 1.
 inline CtThreadId currentThreadId() noexcept {
 #ifdef _WIN32
     return static_cast<CtThreadId>(::GetCurrentThreadId());
 #else
-    return 0; // platform-specific mapping (M4)
+    const auto hashed = std::hash<std::thread::id>{}(std::this_thread::get_id());
+    const auto id = static_cast<CtThreadId>(hashed);
+    return id == 0 ? 1 : id;
 #endif
 }
 
