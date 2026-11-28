@@ -19,7 +19,8 @@
 | 11 | [11-rhi-architecture.md](./11-rhi-architecture.md) | RHI 架构规范：设备抽象 + Null/Ref/D3D11 后端 + 合批/atlas/trace（rev.8） |
 | 12 | [12-rhi4-opengl-architecture.md](./12-rhi4-opengl-architecture.md) | RHI4 架构规范：OpenGL 3.3 core 离屏后端（WGL 引导 + 自研 loader + 像素一致），rev.8（RHI4a 实现回写） |
 | 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.3 |
-| 14 | [14-rhi6-multi-window-and-shared-vb.md](./14-rhi6-multi-window-and-shared-vb.md) | RHI6 架构规范：一设备多窗口 present + 共享 streaming vertex buffer（additive API），rev.1 架构审查 PASS |
+| 14 | [14-rhi6-multi-window-and-shared-vb.md](./14-rhi6-multi-window-and-shared-vb.md) | RHI6 架构规范：一设备多窗口 present + 共享 streaming vertex buffer（additive API），rev.1 `DEPLOYED_OK` |
+| 15 | [15-rhi7-srgb-framebuffer.md](./15-rhi7-srgb-framebuffer.md) | RHI7 架构规范：additive sRGB 编码 framebuffer（确定性 CPU 编码 + G1-sRGB），rev.1 架构审查 PASS，待编码 |
 
 ## 里程碑
 

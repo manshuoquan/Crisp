@@ -216,7 +216,7 @@
 | 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
 | 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；Win32 半边仍缺席，RHI GPU 目标不构建；Windows 本地 18/18） |
 | 质量硬化 | ASan/UBSan + GCC/Clang × Debug/Release + 重复测试（P2，`docs/quality/01`） | ✅ 已落地（`8c7724c` 上 CI#11 / Portable#11 / Quality#11 全绿；本地 Release/Debug 18/18，`DEPLOYED_OK`） |
-| RHI 后续 | MSAA / sRGB framebuffer / D3D12 / Vulkan（RHI6 后仍延后；多窗口/共享 VB 已于 `docs/ui/14` 落地） | ⬜ 可选 |
+| RHI 后续 | sRGB framebuffer（RHI7，`docs/ui/15` 架构 PASS，待编码）；MSAA / D3D12 / Vulkan 仍延后 | 🟡 sRGB 架构就绪；其余可选 |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |
 
 ---
