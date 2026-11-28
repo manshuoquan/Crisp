@@ -140,6 +140,19 @@ float4 psMain(VSOut i) : SV_Target {
 }
 )hlsl";
 
+/// RHI7/D5: only UNORM solid, R8 glyph-atlas and sRGB solid pipelines exist.
+/// An sRGB color target is never sampled; an R8 pipeline is atlas-only.
+bool pipelineFormatValid(const CtRhiPipelineDesc& d) noexcept {
+    const bool known = d.colorFormat == CtRhiPixelFormat::kRgba8Unorm ||
+                       d.colorFormat == CtRhiPixelFormat::kR8Unorm ||
+                       d.colorFormat == CtRhiPixelFormat::kRgba8UnormSrgb;
+    const bool srgbSampling =
+        d.colorFormat == CtRhiPixelFormat::kRgba8UnormSrgb && d.sampleTexture;
+    const bool r8Solid =
+        d.colorFormat == CtRhiPixelFormat::kR8Unorm && !d.sampleTexture;
+    return known && !srgbSampling && !r8Solid;
+}
+
 /// Compile one shader stage. Returns nullptr on failure.
 bool compile(const char* src, const char* entry, const char* target,
              ComPtr<ID3DBlob>& out) noexcept {
@@ -280,6 +293,12 @@ struct CtRenderDeviceD3D11::Impl {
     /// dimensions fail, audit WARN-1 rev.1).
     int targetW = 0;
     int targetH = 0;
+    /// RHI7: format of the current/last color target. All storage stays
+    /// R8G8B8A8_UNORM; only the explicit encode step and the readback tag
+    /// depend on it (docs/ui/15 D5).
+    CtRhiPixelFormat targetFormat = CtRhiPixelFormat::kRgba8Unorm;
+    /// Format the reusable staging texture was created for.
+    CtRhiPixelFormat readbackFormat = CtRhiPixelFormat::kRgba8Unorm;
     /// The target of the LAST frame: readRenderTarget copies from it
     /// (beginFrame/endFrame only borrow the caller's texture).
     ID3D11Texture2D* lastTarget = nullptr; ///< NOT owned
@@ -295,6 +314,12 @@ std::uint64_t CtRenderDeviceD3D11::uploadVerticesCallCountForTest() const noexce
 
 std::size_t CtRenderDeviceD3D11::registeredSurfaceCountForTest() const noexcept {
     return m_impl ? m_impl->surfaces.size() : 0u;
+}
+
+CtRhiPixelFormat CtRenderDeviceD3D11::capturedFormatForTest() const noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiPixelFormat::kRgba8Unorm;
+    return m_impl ? m_impl->targetFormat : CtRhiPixelFormat::kRgba8Unorm;
 }
 
 std::unique_ptr<CtRenderDeviceD3D11> CtRenderDeviceD3D11::create(
@@ -793,6 +818,13 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceD3D11::createTexture(
         err = CtRhiError::kTargetSizeInvalid;
         return nullptr;
     }
+    // RHI7: unknown formats must fail before any D3D resource is created.
+    if (d.format != CtRhiPixelFormat::kRgba8Unorm &&
+        d.format != CtRhiPixelFormat::kR8Unorm &&
+        d.format != CtRhiPixelFormat::kRgba8UnormSrgb) {
+        err = CtRhiError::kUnsupportedFormat;
+        return nullptr;
+    }
     const bool r8 = d.format == CtRhiPixelFormat::kR8Unorm;
     D3D11_TEXTURE2D_DESC td{};
     td.Width = static_cast<UINT>(d.width);
@@ -802,7 +834,10 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceD3D11::createTexture(
     td.Format = r8 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    // RHI7/D5: an sRGB target is write-only; do not advertise an SRV binding.
+    td.BindFlags = 0u;
+    if (d.format != CtRhiPixelFormat::kRgba8UnormSrgb)
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     if (d.renderTarget)
         td.BindFlags |= D3D11_BIND_RENDER_TARGET;
 
@@ -813,7 +848,9 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceD3D11::createTexture(
     }
 
     ComPtr<ID3D11ShaderResourceView> srv;
-    if (FAILED(m_impl->device->CreateShaderResourceView(tex.get(), nullptr,
+    // RHI7/D5: an sRGB target is write-only; no sRGB SRV is created.
+    if (d.format != CtRhiPixelFormat::kRgba8UnormSrgb &&
+        FAILED(m_impl->device->CreateShaderResourceView(tex.get(), nullptr,
                                                         srv.put()))) {
         err = CtRhiError::kDeviceCreationFailed;
         return nullptr;
@@ -866,8 +903,7 @@ std::unique_ptr<CtRhiPipeline> CtRenderDeviceD3D11::createPipeline(
         err = CtRhiError::kNotInitialized;
         return nullptr;
     }
-    if (d.colorFormat != CtRhiPixelFormat::kRgba8Unorm &&
-        !d.sampleTexture) {
+    if (!pipelineFormatValid(d)) {
         err = CtRhiError::kUnsupportedFormat;
         return nullptr;
     }
@@ -895,24 +931,12 @@ std::unique_ptr<CtRhiPipeline> CtRenderDeviceD3D11::createPipeline(
         return nullptr;
     }
 
-    // Reuse the shaders compiled at creation (same source).
-    ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> ps;
-    // Clone the shared shader pointers by AddRef.
-    if (d.sampleTexture) {
-        vs.reset();
-        ps.reset();
-        m_impl->glyphVs.get()->AddRef();
-        m_impl->glyphPs.get()->AddRef();
-        // ComPtr::putReplace cannot adopt; take ownership explicitly.
-        *vs.putReplace() = m_impl->glyphVs.get();
-        *ps.putReplace() = m_impl->glyphPs.get();
-    } else {
-        m_impl->solidVs.get()->AddRef();
-        m_impl->solidPs.get()->AddRef();
-        *vs.putReplace() = m_impl->solidVs.get();
-        *ps.putReplace() = m_impl->solidPs.get();
-    }
+    // Reuse the shaders compiled at creation (same source). retainComPtr()
+    // AddRefs them so the pipeline owns an independent reference.
+    auto vs = retainComPtr(d.sampleTexture ? m_impl->glyphVs.get()
+                                           : m_impl->solidVs.get());
+    auto ps = retainComPtr(d.sampleTexture ? m_impl->glyphPs.get()
+                                           : m_impl->solidPs.get());
 
     auto out = std::unique_ptr<CtRhiPipeline>(
         new (std::nothrow) CtD3D11Pipeline(d, std::move(vs), std::move(ps),
@@ -935,6 +959,7 @@ CtRhiError CtRenderDeviceD3D11::beginFrame(CtRhiTexture* colorTarget) noexcept {
     m_impl->lastTarget = tex->texture(); // readback after endFrame
     m_impl->targetW = tex->desc().width;
     m_impl->targetH = tex->desc().height;
+    m_impl->targetFormat = tex->desc().format;
     m_impl->inFrame = true;
 
     // Bind the persistent target and DO NOT clear: the whole point of the
@@ -985,8 +1010,15 @@ CtRhiError CtRenderDeviceD3D11::uploadVertices(const CtRhiVertex* verts,
     if (FAILED(m_impl->ctx->Map(m_impl->streamVb.get(), 0, D3D11_MAP_WRITE_DISCARD,
                                 0, &mapped)))
         return CtRhiError::kOutOfDeviceMemory;
-    std::memcpy(mapped.pData, verts,
+    // RHI7/D5: encode in the mapped buffer (zero heap allocation). The target
+    // storage stays UNORM, so the driver performs no hidden conversion.
+    auto* dst = static_cast<CtRhiVertex*>(mapped.pData);
+    std::memcpy(dst, verts,
                 static_cast<std::size_t>(count) * sizeof(CtRhiVertex));
+    if (m_impl->targetFormat == CtRhiPixelFormat::kRgba8UnormSrgb) {
+        for (std::uint32_t i = 0; i < count; ++i)
+            dst[i].rgba = encodePremultiplied(dst[i].rgba);
+    }
     m_impl->ctx->Unmap(m_impl->streamVb.get(), 0);
 
     const UINT stride = sizeof(CtRhiVertex);
@@ -1193,7 +1225,8 @@ CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
         D3D11_TEXTURE2D_DESC existing{};
         m_impl->readback->GetDesc(&existing);
         if (existing.Width != static_cast<UINT>(rw) ||
-            existing.Height != static_cast<UINT>(rh))
+            existing.Height != static_cast<UINT>(rh) ||
+            m_impl->readbackFormat != m_impl->targetFormat)
             m_impl->readback.reset();
     }
     if (!m_impl->readback) {
@@ -1209,6 +1242,7 @@ CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
         if (FAILED(m_impl->device->CreateTexture2D(
                 &sd, nullptr, m_impl->readback.put())))
             return CtRhiError::kOutOfDeviceMemory;
+        m_impl->readbackFormat = m_impl->targetFormat;
     }
 
     m_impl->ctx->CopyResource(m_impl->readback.get(), m_impl->lastTarget);
@@ -1219,7 +1253,13 @@ CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
         return CtRhiError::kOutOfDeviceMemory;
 
     const std::size_t rowBytes = static_cast<std::size_t>(rw) * 4u;
-    m_impl->readbackPixels.resize(rowBytes * static_cast<std::size_t>(rh));
+    // resize() may throw; this noexcept API must degrade, not terminate.
+    try {
+        m_impl->readbackPixels.resize(rowBytes * static_cast<std::size_t>(rh));
+    } catch (...) {
+        m_impl->ctx->Unmap(m_impl->readback.get(), 0);
+        return CtRhiError::kOutOfDeviceMemory;
+    }
     const auto* src = static_cast<const std::uint8_t*>(mapped.pData);
     for (int y = 0; y < rh; ++y) {
         std::memcpy(m_impl->readbackPixels.data() +
@@ -1232,7 +1272,9 @@ CtRhiError CtRenderDeviceD3D11::readRenderTarget(CtRhiReadback& out) noexcept {
     out.pixels = m_impl->readbackPixels.data();
     out.width = rw;
     out.height = rh;
-    out.format = CtRhiPixelFormat::kRgba8Unorm;
+    out.format = m_impl->targetFormat == CtRhiPixelFormat::kRgba8UnormSrgb
+                     ? CtRhiPixelFormat::kRgba8UnormSrgb
+                     : CtRhiPixelFormat::kRgba8Unorm;
     out.bytesPerRow = rowBytes;
     return CtRhiError::kOk;
 }

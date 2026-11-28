@@ -37,12 +37,14 @@
 
 #include "test_harness.h"
 
+using crisp::rhi::CtRenderDevice;
 using crisp::rhi::CtRenderDeviceRef;
 using crisp::rhi::CtRhiApi;
 using crisp::rhi::CtRhiDeviceDesc;
 using crisp::rhi::CtRhiDrawCmd;
 using crisp::rhi::CtRhiError;
 using crisp::rhi::CtRhiFeature;
+using crisp::rhi::CtRhiPipeline;
 using crisp::rhi::CtRhiPipelineDesc;
 using crisp::rhi::CtRhiPixelFormat;
 using crisp::rhi::CtRhiReadback;
@@ -50,6 +52,7 @@ using crisp::rhi::CtRhiRect;
 using crisp::rhi::CtRhiSize;
 using crisp::rhi::CtRhiSurfaceHandle;
 using crisp::rhi::CtRhiSurfaceId;
+using crisp::rhi::CtRhiTexture;
 using crisp::rhi::CtRhiTextureDesc;
 using crisp::rhi::CtRhiVertex;
 using crisp::rhi::kMaxVertices;
@@ -204,6 +207,60 @@ bool captureRenderTargetBytes(
     const std::size_t n = rb.bytesPerRow * static_cast<std::size_t>(rb.height);
     bytes.assign(rb.pixels, rb.pixels + n);
     return true;
+}
+
+struct Fill {
+    int x, y, w, h;
+    std::uint32_t rgba;
+};
+
+/// Render one opaque fill stream through any RHI device (RHI7 T4).
+void renderFillStream(CtRenderDevice& dev, CtRhiTexture* target,
+                      CtRhiPipeline* pipe, const Fill* fills,
+                      std::size_t count, int width, int height) noexcept {
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(target)),
+              static_cast<int>(CtRhiError::kOk));
+    for (std::size_t i = 0; i < count; ++i) {
+        CtRhiVertex quad[6];
+        makeQuad(quad, fills[i].x, fills[i].y, fills[i].w, fills[i].h,
+                 fills[i].rgba);
+        EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+                  static_cast<int>(CtRhiError::kOk));
+        CtRhiDrawCmd cmd;
+        cmd.pipeline = pipe;
+        cmd.vertexCount = 6;
+        cmd.scissor = CtRhiRect{0, 0, width, height};
+        dev.draw(&cmd, 1);
+    }
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+}
+
+/// One RGBA pixel from a readback view.
+void readbackPixel(const CtRhiReadback& rb, int x, int y,
+                   std::uint8_t out[4]) noexcept {
+    const std::size_t idx = static_cast<std::size_t>(y) * rb.bytesPerRow +
+                            static_cast<std::size_t>(x) * 4u;
+    std::memcpy(out, rb.pixels + idx, 4);
+}
+
+/// Byte-for-byte difference count between GPU readback and CPU reference.
+int countPixelMismatches(const CtRhiReadback& rb, const std::uint8_t* cpu,
+                         int width, int height) noexcept {
+    int mismatches = 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const std::size_t gpuIdx =
+                static_cast<std::size_t>(y) * rb.bytesPerRow +
+                static_cast<std::size_t>(x) * 4u;
+            const std::size_t cpuIdx =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                 static_cast<std::size_t>(x)) * 4u;
+            if (std::memcmp(rb.pixels + gpuIdx, cpu + cpuIdx, 4) != 0)
+                ++mismatches;
+        }
+    }
+    return mismatches;
 }
 
 } // namespace
@@ -800,6 +857,153 @@ TEST_CASE(rhi6_d3d11_two_windows_share_vertex_upload)
     EXPECT_EQ(static_cast<int>(kit.dev->unregisterSurface(idA)),
               static_cast<int>(CtRhiError::kOk));
     EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 1u);
+}
+
+TEST_CASE(rhi7_d3d11_matches_reference_for_srgb_target)
+{
+    // T4: G1-sRGB compares the FINAL ENCODED BYTES, not linear values.
+    const int W = 32;
+    const int H = 24;
+    const Fill fills[] = {
+        {0, 0, W, H, packRgba(0, 0, 0, 255)},
+        {4, 4, 8, 6, packRgba(64, 100, 128, 255)},
+        {12, 8, 6, 4, packRgba(200, 40, 60, 255)},
+        {18, 14, 10, 6, packRgba(255, 255, 255, 255)},
+    };
+
+    CtRhiTextureDesc td;
+    td.width = W;
+    td.height = H;
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    td.renderTarget = true;
+    CtRhiPipelineDesc pd;
+    pd.colorFormat = CtRhiPixelFormat::kRgba8UnormSrgb;
+
+    CtRhiError refErr = CtRhiError::kOk;
+    CtRenderDeviceRef ref(CtRhiSize{W, H});
+    auto refTarget = ref.createTexture(td, refErr);
+    auto refPipe = ref.createPipeline(pd, refErr);
+    if (!refTarget || !refPipe)
+        return;
+    renderFillStream(ref, refTarget.get(), refPipe.get(), fills, 4, W, H);
+
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiDeviceDesc desc;
+    desc.api = CtRhiApi::kD3D11;
+    desc.surfaceSize = CtRhiSize{W, H};
+    auto dev = crisp::rhi::CtRenderDeviceD3D11::create(desc, err);
+    if (!dev)
+        return;
+    auto target = dev->createTexture(td, err);
+    auto pipe = dev->createPipeline(pd, err);
+    if (!target || !pipe)
+        return;
+    renderFillStream(*dev, target.get(), pipe.get(), fills, 4, W, H);
+
+    CtRhiReadback rb;
+    EXPECT_EQ(static_cast<int>(dev->readRenderTarget(rb)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(rb.format),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
+    EXPECT_EQ(static_cast<int>(dev->capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
+    if (!rb.pixels || !ref.pixels())
+        return;
+    EXPECT_EQ(countPixelMismatches(rb, ref.pixels(), W, H), 0);
+
+    std::uint8_t px[4] = {};
+    readbackPixel(rb, 5, 5, px);
+    EXPECT_EQ(px[0], 137);
+    EXPECT_EQ(px[1], 168);
+    EXPECT_EQ(px[2], 188);
+    EXPECT_EQ(px[3], 255);
+}
+
+TEST_CASE(rhi7_d3d11_staging_cache_follows_target_format)
+{
+    // The staging texture is reused, so a format switch MUST invalidate it.
+    const int W = 16;
+    const int H = 16;
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiDeviceDesc desc;
+    desc.api = CtRhiApi::kD3D11;
+    desc.surfaceSize = CtRhiSize{W, H};
+    auto dev = crisp::rhi::CtRenderDeviceD3D11::create(desc, err);
+    if (!dev)
+        return;
+
+    CtRhiTextureDesc td;
+    td.width = W;
+    td.height = H;
+    td.renderTarget = true;
+    auto plainTarget = dev->createTexture(td, err);
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    auto srgbTarget = dev->createTexture(td, err);
+    CtRhiPipelineDesc pd;
+    auto plainPipe = dev->createPipeline(pd, err);
+    pd.colorFormat = CtRhiPixelFormat::kRgba8UnormSrgb;
+    auto srgbPipe = dev->createPipeline(pd, err);
+    if (!plainTarget || !srgbTarget || !plainPipe || !srgbPipe)
+        return;
+
+    const Fill fills[] = {{4, 4, 8, 8, packRgba(64, 100, 128, 255)}};
+    CtRhiReadback rb;
+    std::uint8_t px[4] = {};
+
+    renderFillStream(*dev, plainTarget.get(), plainPipe.get(), fills, 1, W, H);
+    EXPECT_EQ(static_cast<int>(dev->readRenderTarget(rb)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(rb.format),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+    readbackPixel(rb, 5, 5, px);
+    EXPECT_EQ(px[0], 64);
+
+    renderFillStream(*dev, srgbTarget.get(), srgbPipe.get(), fills, 1, W, H);
+    EXPECT_EQ(static_cast<int>(dev->readRenderTarget(rb)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(rb.format),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
+    readbackPixel(rb, 5, 5, px);
+    EXPECT_EQ(px[0], 137);
+
+    renderFillStream(*dev, plainTarget.get(), plainPipe.get(), fills, 1, W, H);
+    EXPECT_EQ(static_cast<int>(dev->readRenderTarget(rb)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(rb.format),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+    readbackPixel(rb, 5, 5, px);
+    EXPECT_EQ(px[0], 64);
+    EXPECT_EQ(static_cast<int>(dev->capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+}
+
+TEST_CASE(rhi7_d3d11_rejects_invalid_rhi7_formats)
+{
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiDeviceDesc desc;
+    desc.api = CtRhiApi::kD3D11;
+    desc.surfaceSize = CtRhiSize{8, 8};
+    auto dev = crisp::rhi::CtRenderDeviceD3D11::create(desc, err);
+    if (!dev)
+        return;
+
+    CtRhiTextureDesc td;
+    td.width = 8;
+    td.height = 8;
+    td.format = static_cast<CtRhiPixelFormat>(99);
+    EXPECT_TRUE(dev->createTexture(td, err) == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kUnsupportedFormat));
+
+    CtRhiPipelineDesc pd;
+    pd.colorFormat = CtRhiPixelFormat::kRgba8UnormSrgb;
+    pd.sampleTexture = true; // an sRGB color target is never sampled
+    EXPECT_TRUE(dev->createPipeline(pd, err) == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kUnsupportedFormat));
+
+    pd.sampleTexture = false;
+    EXPECT_TRUE(dev->createPipeline(pd, err) != nullptr);
 }
 
 #else
