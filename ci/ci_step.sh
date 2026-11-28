@@ -23,6 +23,11 @@ fi
 if [ "$status" -ne 0 ]; then
     detail="$(grep -n -E 'error:|FAILED:|undefined reference|collect2:' "$logfile" \
         | head -n 20 | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-2500)"
+    test_detail="$(grep -A 12 -E 'The following tests FAILED|Errors while running CTest|AddressSanitizer|runtime error:' "$logfile" \
+        | head -n 40 | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1200)"
+    if [ -n "$test_detail" ]; then
+        detail="$detail $test_detail"
+    fi
     if [ -z "$detail" ]; then
         detail="$(tail -n 20 "$logfile" | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1500)"
     fi
