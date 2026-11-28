@@ -99,6 +99,10 @@ public:
     std::uint64_t uploadVerticesCallCountForTest() const noexcept;
     std::size_t registeredSurfaceCountForTest() const noexcept;
 
+    /// Format of the color target used by the most recent beginFrame.
+    /// Owner-thread only; a foreign call is refused by the device affinity.
+    CtRhiPixelFormat capturedFormatForTest() const noexcept;
+
 private:
     struct Impl;       ///< keeps GL state out of this header
     struct GlSurface; ///< one borrowed window target (RHI6)

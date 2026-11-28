@@ -132,15 +132,19 @@ struct FrameKit {
     std::unique_ptr<crisp::rhi::CtRhiPipeline> pipe;
 };
 
-FrameKit makeFrame(int w, int h) noexcept {
+FrameKit makeFrame(int w, int h,
+                   CtRhiPixelFormat format =
+                       CtRhiPixelFormat::kRgba8Unorm) noexcept {
     FrameKit kit;
     CtRhiError err = CtRhiError::kOk;
     kit.dev = CtRenderDeviceGl::create(presentDesc(w, h), err);
     if (!kit.dev) return kit;
     CtRhiTextureDesc td;
-    td.width = w; td.height = h; td.renderTarget = true;
+    td.width = w; td.height = h; td.format = format; td.renderTarget = true;
     kit.target = kit.dev->createTexture(td, err);
-    kit.pipe = kit.dev->createPipeline(crisp::rhi::CtRhiPipelineDesc{}, err);
+    crisp::rhi::CtRhiPipelineDesc pd;
+    pd.colorFormat = format;
+    kit.pipe = kit.dev->createPipeline(pd, err);
     return kit;
 }
 
@@ -250,6 +254,34 @@ TEST_CASE(rhi_present_mirror_direction)
     // Screen top (last GL row) must be red; screen bottom (GL row 0) blue.
     EXPECT_GE(top[0], 200u);
     EXPECT_GE(bottom[2], 200u);
+    EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
+    kit.dev.reset();
+    DestroyWindow(hwnd);
+}
+
+// --- RHI7/T5: an sRGB target keeps the exact same 1-v present mirror --------
+TEST_CASE(rhi7_present_mirror_direction_srgb)
+{
+    HWND hwnd = createPresentWindow(32, 32);
+    if (!hwnd) { s_headless = true; return; }
+    int W = 0, H = 0;
+    clientSize(hwnd, W, H);
+
+    FrameKit kit = makeFrame(W, H, CtRhiPixelFormat::kRgba8UnormSrgb);
+    if (!kit.dev) { DestroyWindow(hwnd); return; }
+    EXPECT_EQ(static_cast<int>(attachWindow(*kit.dev, hwnd)),
+              static_cast<int>(CtRhiError::kOk));
+    drawFrame(kit, 0, 0, W, 1, packRgba(255, 0, 0, 255));
+    drawFrame(kit, 0, H - 1, W, 1, packRgba(0, 0, 255, 255));
+    EXPECT_EQ(static_cast<int>(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{})),
+              static_cast<int>(CtRhiError::kOk));
+    std::uint8_t top[4] = {}, bottom[4] = {};
+    EXPECT_TRUE(kit.dev->readDefaultFramebufferForTest(top, bottom, W, H));
+    // Encoding preserves 0/255 endpoints, so the mirror check is unchanged.
+    EXPECT_GE(top[0], 200u);
+    EXPECT_LE(top[2], 55u);
+    EXPECT_GE(bottom[2], 200u);
+    EXPECT_LE(bottom[0], 55u);
     EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
     kit.dev.reset();
     DestroyWindow(hwnd);

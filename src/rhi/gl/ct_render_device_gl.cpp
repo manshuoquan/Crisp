@@ -156,6 +156,9 @@ struct CtRenderDeviceGl::Impl {
     int height = 0;
     bool inFrame = false;
     bool debugLayer = false;
+    /// RHI7: format of the color target used by the last beginFrame. Storage
+    /// stays GL_RGBA8; encoding is done on the CPU before glBufferSubData.
+    CtRhiPixelFormat targetFormat = CtRhiPixelFormat::kRgba8Unorm;
     CtRhiTexture* lastTarget = nullptr; ///< borrowed from the last beginFrame
     std::unique_ptr<std::uint8_t[]> readback;
     std::size_t readbackCapacity = 0;
@@ -523,6 +526,12 @@ std::uint64_t CtRenderDeviceGl::uploadVerticesCallCountForTest() const noexcept 
     return m_impl ? m_impl->uploadCount : 0u;
 }
 
+CtRhiPixelFormat CtRenderDeviceGl::capturedFormatForTest() const noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiPixelFormat::kRgba8Unorm;
+    return m_impl ? m_impl->targetFormat : CtRhiPixelFormat::kRgba8Unorm;
+}
+
 std::size_t CtRenderDeviceGl::registeredSurfaceCountForTest() const noexcept {
     return m_impl ? m_impl->surfaces.size() : 0u;
 }
@@ -711,6 +720,13 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceGl::createTexture(
         err = CtRhiError::kTargetSizeInvalid;
         return nullptr;
     }
+    // RHI7: reject unknown formats before creating any GL object.
+    if (d.format != CtRhiPixelFormat::kRgba8Unorm &&
+        d.format != CtRhiPixelFormat::kR8Unorm &&
+        d.format != CtRhiPixelFormat::kRgba8UnormSrgb) {
+        err = CtRhiError::kUnsupportedFormat;
+        return nullptr;
+    }
     if (d.format == CtRhiPixelFormat::kR8Unorm && d.renderTarget) {
         err = CtRhiError::kUnsupportedFormat; // doc E11
         return nullptr;
@@ -720,10 +736,10 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceGl::createTexture(
         return nullptr;
     }
 
-    const GLenum internal = d.format == CtRhiPixelFormat::kRgba8Unorm
-                                ? kGlRgba8 : kGlR8;
-    const GLenum format = d.format == CtRhiPixelFormat::kRgba8Unorm
-                              ? kGlRgba : kGlRed;
+    // RHI7/D6: an sRGB target uses GL_RGBA8 too; encoding is done on the CPU.
+    const bool rgba = d.format != CtRhiPixelFormat::kR8Unorm;
+    const GLenum internal = rgba ? kGlRgba8 : kGlR8;
+    const GLenum format = rgba ? kGlRgba : kGlRed;
     CtGlApi& api = m_impl->api;
     GLuint name = 0;
     api.glGenTextures(1, &name);
@@ -794,7 +810,15 @@ std::unique_ptr<CtRhiPipeline> CtRenderDeviceGl::createPipeline(
         err = CtRhiError::kNotInitialized;
         return nullptr;
     }
-    if (d.colorFormat != CtRhiPixelFormat::kRgba8Unorm && !d.sampleTexture) {
+    // RHI7/D6: R8 is atlas-only; an sRGB target is never sampled.
+    const bool known = d.colorFormat == CtRhiPixelFormat::kRgba8Unorm ||
+                       d.colorFormat == CtRhiPixelFormat::kR8Unorm ||
+                       d.colorFormat == CtRhiPixelFormat::kRgba8UnormSrgb;
+    const bool r8Solid =
+        d.colorFormat == CtRhiPixelFormat::kR8Unorm && !d.sampleTexture;
+    const bool srgbSampling =
+        d.colorFormat == CtRhiPixelFormat::kRgba8UnormSrgb && d.sampleTexture;
+    if (!known || r8Solid || srgbSampling) {
         err = CtRhiError::kUnsupportedFormat; // same rule as D3D11 (doc 5.2)
         return nullptr;
     }
@@ -842,6 +866,7 @@ CtRhiError CtRenderDeviceGl::beginFrame(CtRhiTexture* colorTarget) noexcept {
                     static_cast<GLfloat>(tex->desc().height));
     api.glBindVertexArray(m_impl->vao);
     m_impl->lastTarget = tex;
+    m_impl->targetFormat = tex->desc().format;
     m_impl->inFrame = true;
     return CtRhiError::kOk; // persistent target: never clear
 }
@@ -859,9 +884,35 @@ CtRhiError CtRenderDeviceGl::uploadVertices(const CtRhiVertex* verts,
     api.glBindBuffer(kGlArrayBuffer, m_impl->vbo);
     api.glBufferData(kGlArrayBuffer, kMaxVertexBufferBytes, nullptr,
                      kGlStreamDraw); // orphaning: GL's WRITE_DISCARD analogue
-    api.glBufferSubData(kGlArrayBuffer, 0,
-                        static_cast<GLsizeiptr>(count * sizeof(CtRhiVertex)),
-                        verts);
+    if (m_impl->targetFormat != CtRhiPixelFormat::kRgba8UnormSrgb) {
+        api.glBufferSubData(kGlArrayBuffer, 0,
+                            static_cast<GLsizeiptr>(
+                                static_cast<std::size_t>(count) *
+                                sizeof(CtRhiVertex)),
+                            verts);
+    } else {
+        // RHI7/D6: encode on the CPU in bounded stack chunks (zero heap
+        // allocation). GL_FRAMEBUFFER_SRGB stays disabled in the state
+        // baseline, so no driver-side second gamma conversion occurs.
+        constexpr std::uint32_t kChunk = 256;
+        CtRhiVertex chunk[kChunk];
+        std::uint32_t done = 0;
+        while (done < count) {
+            const std::uint32_t n = std::min(kChunk, count - done);
+            std::memcpy(chunk, verts + done,
+                        static_cast<std::size_t>(n) * sizeof(CtRhiVertex));
+            for (std::uint32_t i = 0; i < n; ++i)
+                chunk[i].rgba = encodePremultiplied(chunk[i].rgba);
+            api.glBufferSubData(
+                kGlArrayBuffer,
+                static_cast<GLintptr>(static_cast<std::size_t>(done) *
+                                      sizeof(CtRhiVertex)),
+                static_cast<GLsizeiptr>(static_cast<std::size_t>(n) *
+                                        sizeof(CtRhiVertex)),
+                chunk);
+            done += n;
+        }
+    }
     const CtRhiError result = m_impl->checkEntry();
     if (result == CtRhiError::kOk)
         ++m_impl->uploadCount;
@@ -883,7 +934,8 @@ CtRhiError CtRenderDeviceGl::uploadTexture(CtRhiTexture& tex,
         return CtRhiError::kUnsupportedFormat;
 
     const auto& d = glTex->desc();
-    const std::size_t bpp = d.format == CtRhiPixelFormat::kRgba8Unorm ? 4u : 1u;
+    const std::size_t bpp =
+        d.format == CtRhiPixelFormat::kR8Unorm ? 1u : 4u;
     if (bytesPerRow % bpp != 0)
         return CtRhiError::kUnsupportedFormat; // doc E14
     if (bytesPerRow / bpp < static_cast<std::size_t>(region.width))
@@ -893,8 +945,8 @@ CtRhiError CtRenderDeviceGl::uploadTexture(CtRhiTexture& tex,
         region.x > d.width - region.width || region.y > d.height - region.height)
         return CtRhiError::kResourceLimit;
 
-    const GLenum format = d.format == CtRhiPixelFormat::kRgba8Unorm
-                              ? kGlRgba : kGlRed;
+    const GLenum format =
+        d.format == CtRhiPixelFormat::kR8Unorm ? kGlRed : kGlRgba;
     CtGlApi& api = m_impl->api;
     api.glBindTexture(kGlTexture2D, glTex->name());
     api.glPixelStorei(kGlUnpackRowLength,
@@ -1029,7 +1081,10 @@ CtRhiError CtRenderDeviceGl::readRenderTarget(CtRhiReadback& out) noexcept {
     out.pixels = m_impl->readback.get();
     out.width = w;
     out.height = h;
-    out.format = CtRhiPixelFormat::kRgba8Unorm;
+    // RHI7/D6: glReadPixels returns the stored encoded bytes verbatim.
+    out.format = target->desc().format == CtRhiPixelFormat::kRgba8UnormSrgb
+                     ? CtRhiPixelFormat::kRgba8UnormSrgb
+                     : CtRhiPixelFormat::kRgba8Unorm;
     out.bytesPerRow = static_cast<std::size_t>(w) * 4u;
     return CtRhiError::kOk;
 }
