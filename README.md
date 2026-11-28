@@ -1,7 +1,7 @@
 # CRISP
 
 > 用现代 C++（C++17）逐步替代 Qt 模块的自研 GUI/应用框架。
-> 当前阶段：**事件系统**（M1-M4 + E1 ✅）+ **多线程子系统**（MT1-MT4 ✅）+ **UI 控件子系统**（UI1-UI6 + O4 双跑 ✅）+ **RHI 渲染层**（RHI1a/1b/2/3/4/5/6 ✅）。
+> 当前阶段：**事件系统**（M1-M4 + E1 ✅）+ **多线程子系统**（MT1-MT4 ✅）+ **UI 控件子系统**（UI1-UI6 + O4 双跑 ✅）+ **RHI 渲染层**（RHI1a/1b/2/3/4/5/6/7 ✅）。
 > 现状总览：[docs/status.md](docs/status.md)
 
 ---
@@ -13,9 +13,9 @@ CRISP 的目标是用**纯标准 C++17** 逐步替代 Qt 的各个模块，摆�
 1. **事件系统**（`crisp::event`）——替代 Qt 的 `QCoreApplication` 事件分发部分（M1-M4 完成，含 Qt 桥与双跑验证）。
 2. **多线程子系统**（`crisp::thread`）——替代 Qt 的 `QThread`/`QThreadPool`/`QFuture`/`QtConcurrent`（MT1-MT4 完成：线程生命周期、线程池、强类型任务、可取消 Future、线程→事件回传桥、并行算法、work-stealing 与 `CtPromise<T>`）。
 3. **UI 控件子系统**（`crisp::ui`）——替代 Qt 的 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 + 布局 + 焦点链 ✅、UI5 样式系统 ✅、UI6 扩展控件 + 声明式 UI 生成器 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
-4. **RHI 渲染层**（`crisp::rhi`）——GPU 后端抽象 + 实心/文本合批 + 字形 atlas + trace（RHI1a/1b 设备接口/Null 捕获/Ref 参考光栅/atlas ✅、RHI2 D3D11 离屏像素一致 ✅、RHI3 D3D11 窗口交换链 present ✅、RHI4 OpenGL 3.3 core 离屏后端含纹理路径 ✅、RHI5 GL 窗口 present ✅、RHI6 一设备多窗口 + 共享顶点缓冲 ✅）。
+4. **RHI 渲染层**（`crisp::rhi`）——GPU 后端抽象 + 实心/文本合批 + 字形 atlas + trace（RHI1a/1b 设备接口/Null 捕获/Ref 参考光栅/atlas ✅、RHI2 D3D11 离屏像素一致 ✅、RHI3 D3D11 窗口交换链 present ✅、RHI4 OpenGL 3.3 core 离屏后端含纹理路径 ✅、RHI5 GL 窗口 present ✅、RHI6 一设备多窗口 + 共享顶点缓冲 ✅、RHI7 sRGB framebuffer ✅）。
 
-设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present → 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范）、`docs/quality/`（01 P2 质量硬化规范）。
+设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present → 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范）、`docs/quality/`（01 P2 质量硬化规范 → 02 P3 GPU CI 实机覆盖规范）。
 
 ## 2. 环境要求
 
@@ -67,6 +67,11 @@ GPU 后端与 Win32 平台目标不注册。规范见 `docs/portability/01-non-w
 
 质量 CI：`.github/workflows/quality.yml` 提供 ASan/UBSan、GCC/Clang × Debug/Release
 矩阵和 5 次重复测试；结果以 GitHub Actions 日志为准。规范见 `docs/quality/01-p2-quality-hardening.md`。
+
+GPU CI：`.github/workflows/ci.yml` 在 core-only `build` job 之外新增 `gpu-d3d11`
+（HARDWARE→WARP 回退）与 `gpu-opengl` 两个独立 job，分别构建并运行 D3D11 / GL
+像素与 present 目标；无设备时按 77-skip，跳过目标由 `ci/ci_step.sh` 以 `::notice::`
+输出。规范见 `docs/quality/02-p3-gpu-ci-coverage.md`。
 
 构建产物：
 - `build/src/event/libcrisp_event.a` — 事件库（静态）

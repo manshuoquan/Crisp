@@ -34,3 +34,15 @@ if [ "$status" -ne 0 ]; then
     printf '::error::%s failed (exit %s): %s\n' "$label" "$status" "$detail"
     exit "$status"
 fi
+
+# Surface CTest skips so a GPU-less runner cannot silently look fully green.
+if [ "$status" -eq 0 ] && { [ "$label" = "Test" ] || [ "$label" = "Repeat" ]; }; then
+    skipped="$(grep -E 'Test +#[0-9]+:.*\*\*\*Skipped' "$logfile" \
+        | sed -E 's/.*Test +#[0-9]+: *([^ ]+).*/\1/' \
+        | sort -u | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-500)"
+    if [ -n "$skipped" ]; then
+        printf '::notice::%s skipped target(s): %s\n' "$label" "$skipped"
+    fi
+fi
+
+exit "$status"

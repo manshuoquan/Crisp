@@ -11,7 +11,7 @@
 |--------|---------|----------------|--------|------|
 | 事件系统 | `crisp::event` | `QCoreApplication` 事件分发 / `QEvent` / `QTimer` / `QAbstractEventDispatcher` | M1-M4 + E1 | ✅ 全部落地（E1 flat-map 加固完成） |
 | 多线程 | `crisp::thread` | `QThread` / `QThreadPool` / `QFuture` / `QtConcurrent` | MT1-MT4 | ✅ 全部落地（MT4 work-stealing + `CtPromise<T>` rev.6 `DEPLOYED_OK`） |
-| UI 控件 | `crisp::ui` | `QWidget` / `QPainter` / `QStyle` / `QLayout` / QPA 平台窗口 | UI1-UI5 + O4 | ✅ 全部落地（含控件树级双跑） |
+| UI 控件 | `crisp::ui` | `QWidget` / `QPainter` / `QStyle` / `QLayout` / QPA 平台窗口 | UI1-UI6 + O4 | ✅ 全部落地（含控件树级双跑） |
 | Qt 桥 | `crisp::event`（bridge 层） | 无（兼容层） | M3/M4 | ✅ 双跑验证通过 |
 
 **代码量**：`src/` 5 个库（event / thread / ui / rhi / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 41 个测试 TU + dual 后端；ctest **18/18** 全绿（2026-11-28 RHI7 回写实测；含 RHI 核心 / D3D11 / OpenGL / OpenGL-present 四套测试目标，thread_tests 58 用例）。
@@ -214,8 +214,9 @@
 | **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | ✅ **RHI1a/1b + RHI2/3/4/5/6/7 全部落地**（RHI4 OpenGL 3.3 core 离屏像素一致；RHI5 GL 窗口 present + 1-v 镜像；RHI6 多窗口 + 共享 VB；RHI7 sRGB 编码 framebuffer；ctest 18/18，`docs/ui/12/13/14/15` `DEPLOYED_OK`） |
 | MT4 | work-stealing / `CtPromise<T>` | ✅ 已落地（rev.6 `DEPLOYED_OK`；generation + 有界轮询规避 winpthread CV 死锁；20 次 thread_tests + 5 次全量 ctest 稳定） |
 | 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
-| 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；Win32 半边仍缺席，RHI GPU 目标不构建；Windows 本地 18/18） |
+| 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；core-only job 不构建 GPU 目标，GPU 目标改由 P3 独立 job 覆盖；Windows 本地 18/18） |
 | 质量硬化 | ASan/UBSan + GCC/Clang × Debug/Release + 重复测试（P2，`docs/quality/01`） | ✅ 已落地（`8c7724c` 上 CI#11 / Portable#11 / Quality#11 全绿；本地 Release/Debug 18/18，`DEPLOYED_OK`） |
+| GPU CI 覆盖 | Windows `gpu-d3d11` / `gpu-opengl` 独立 job + 跳过目标注解（P3，`docs/quality/02`） | 🟡 本地验证通过（等价配置 1/1 + 2/2 全绿，目标注册检查 + 77-skip 契约保留）；`LOCAL_OK_AWAITING_CI` |
 | RHI7 | sRGB framebuffer（`docs/ui/15` rev.2：`kRgba8UnormSrgb=2` + 确定性 CPU 编码 + 四端 format 钩子 + G1-sRGB） | ✅ 已落地（审计/审查全闭合；`rhi_tests` 71 / `rhi_d3d11_tests` 11 / `rhi_gl_tests` 27 / `rhi_gl_present_tests` 11；ctest 18/18，`DEPLOYED_OK`） |
 | RHI 后续 | MSAA / D3D12 / Vulkan 仍延后 | ⬜ 可选 |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |

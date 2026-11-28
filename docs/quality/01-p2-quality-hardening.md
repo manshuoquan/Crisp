@@ -5,7 +5,8 @@
 > 当前本地 Windows `ctest 18/18`，`thread_tests 58`。
 > 目标：把已落地的跨平台能力持续化，并用 sanitizer / 多配置 CI / 重复测试捕获回归。
 > 状态：架构审查 rev.2 PASS；实现/审计/审查闭合，GitHub Actions CI/Portable/Quality
-> 三个 workflow 在 `8c7724c` 全绿，**DEPLOYED_OK**。
+> 三个 workflow 在 `8c7724c` 全绿，**DEPLOYED_OK**；后续 GPU 实机覆盖见
+> `docs/quality/02-p3-gpu-ci-coverage.md`。
 
 ---
 
@@ -41,7 +42,7 @@ P2 只做质量硬化，不新增业务功能，不更改 RHI/事件/线程的�
 | T3 | GCC / Clang 双编译器矩阵 | ubuntu-22.04 | 必需 |
 | T4 | 重复运行核心并发测试 | ubuntu-22.04 | 必需 |
 | T5 | `-Werror` 严格告警 | ubuntu-22.04 | 可选 / 视噪声决定 |
-| T6 | Windows CI（MSYS2 MINGW64，Qt/GPU off）+ 本地 MinGW 全量回归 | windows-latest / 本地 MinGW 8.1 | 必需 |
+| T6 | Windows CI（MSYS2 MINGW64）：core-only job + P3 独立 GPU job；本地 MinGW 全量回归 | windows-latest / 本地 MinGW 8.1 | 必需 |
 | T7 | TSan | Linux | 可选 / 单独评估 |
 
 > T1 只覆盖 `event_tests` / `thread_tests` / `ui_tests` / `rhi_tests` /
@@ -138,16 +139,18 @@ UI 与生成器测试是确定性的，不重复，避免浪费 CI 时间。
 
 ### D6：Windows 回归
 
-区分两条独立回归线：
+区分三条独立回归线：
 
-- **Windows CI**：`.github/workflows/ci.yml` 在 `windows-latest` 上通过
-  `msys2/setup-msys2` 建立 MINGW64 环境，使用 Ninja + `g++`，显式关闭 Qt 探测
-  (`CMAKE_DISABLE_FIND_PACKAGE_Qt6=ON`) 与两个 `CRISP_RHI_*` 选项，只做核心测试补充回归。
-  默认生成器/MSVC、GPU-on/MINGW64 与 Qt-on/MINGW64 前几轮均在 build job 失败，
-  故收敛到最小工具链面。本地仍按 AGENTS.md 的 MinGW-w64 8.1 32 位工具链执行
-  GPU-on + Qt-on 全量 `ctest 18/18`。
+- **Windows core-only CI**：`.github/workflows/ci.yml` 的 `build` job 在
+  `windows-latest` 上通过 `msys2/setup-msys2` 建立 MINGW64 环境，使用 Ninja +
+  `g++`，显式关闭 Qt 探测 (`CMAKE_DISABLE_FIND_PACKAGE_Qt6=ON`) 与两个
+  `CRISP_RHI_*` 选项，只做核心测试补充回归。默认生成器/MSVC 与 Qt-on/MINGW64
+  前几轮均失败，故 build job 保持最小工具链面。
+- **Windows GPU CI（P3）**：同一 workflow 的 `gpu-d3d11` / `gpu-opengl` job 分别
+  打开单个 `CRISP_RHI_*` 选项，构建并运行对应 GPU 目标（77-skip 仍允许），
+  详见 `docs/quality/02-p3-gpu-ci-coverage.md`。
 - **本地 MinGW 8.1**：按 `README.md` 的 `MinGW Makefiles` 命令执行 `ctest 18/18`；
-  这是项目 AGENTS.md 指定的主工具链回归，不通过 CI workflow 复现。
+  这是项目 AGENTS.md 指定的主工具链回归，GPU-on 全量同样在本地执行。
 
 任一 Windows 回归失败均视为 P2 阻塞。
 

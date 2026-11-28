@@ -212,8 +212,8 @@ GPU 目标 skip 是 `docs/ui/11` §8.1 的既有契约，不算失败也不降�
 2. 全量构建通过；`ctest` **18/18** 全绿。用例数：`rhi_tests` 71、
    `rhi_d3d11_tests` 11、`rhi_gl_tests` 27、`rhi_gl_present_tests` 11；T1-T7
    全部纳入既有目标，没有新增 `add_test`。
-3. `ci.yml` / `portable.yml` / `quality.yml` 未改动；GPU 目标在 CI 中按既有
-   开关与 77-skip 契约处理。本地全量验证通过，远端 workflow 结果由既有 CI 复核。
+3. RHI7 落地当时未改动 CI workflow；GPU 目标按既有开关与 77-skip 契约处理。
+   本地全量验证通过。后续 P3 已在 `ci.yml` 新增独立 GPU job（见 `docs/quality/02`）。
 4. `kRgba8Unorm` 既有 G1 用例零修改且全绿；新增 G1-sRGB 只比较最终编码字节。
 5. 代码审计分轮执行（核心 / C2-C3 / C4 / C5）：无 [MUST]，[WARN] 全部修复；
    代码审查逐轮 PASS。
