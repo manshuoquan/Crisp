@@ -6,6 +6,7 @@
 //
 // Hand-written test doubles, no mock framework (project rule).
 
+#include <climits>
 #include <memory>
 
 #include "ui/ct_scroll_bar.h"
