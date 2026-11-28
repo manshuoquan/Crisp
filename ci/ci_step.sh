@@ -21,7 +21,11 @@ if [ "$tee_status" -ne 0 ]; then
 fi
 
 if [ "$status" -ne 0 ]; then
-    detail="$(tail -n 80 "$logfile" | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-4000)"
+    detail="$(grep -n -E 'error:|FAILED:|undefined reference|collect2:' "$logfile" \
+        | head -n 20 | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-2500)"
+    if [ -z "$detail" ]; then
+        detail="$(tail -n 20 "$logfile" | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1500)"
+    fi
     printf '::error::%s failed (exit %s): %s\n' "$label" "$status" "$detail"
     exit "$status"
 fi
