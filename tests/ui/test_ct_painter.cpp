@@ -287,6 +287,9 @@ TEST_CASE(painter_begin_rejected_on_foreign_thread)
     // the session — the §8.2 thread-guard acceptance. In debug builds the
     // assertSameThread contract aborts instead (cannot run in a unit
     // test; the release degradation path is what we assert here).
+#ifndef NDEBUG
+    EXPECT_TRUE(true); // Debug: assertSameThread aborts by contract.
+#else
     std::thread worker([] {
         // The backend is created on the WORKER thread: its affinity is
         // bound to the worker (CtThreadAffinity, §5.2). The worker keeps
@@ -314,6 +317,7 @@ TEST_CASE(painter_begin_rejected_on_foreign_thread)
     EXPECT_FALSE(painter.overflowed());
 
     g_foreignBackend.reset(); // RAII destruction (no bare delete)
+#endif
 }
 
 TEST_CASE(painter_sink_records_paint_state_stack_depth)

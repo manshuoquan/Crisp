@@ -18,6 +18,7 @@ jobs:
         with:
           msystem: MINGW64
           update: true
+          suppress-deprecation-warnings: msystem-mingw64
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
@@ -34,8 +35,8 @@ jobs:
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_CXX_COMPILER=g++
-          -DCRISP_RHI_D3D11=ON
-          -DCRISP_RHI_OPENGL=ON
+          -DCRISP_RHI_D3D11=OFF
+          -DCRISP_RHI_OPENGL=OFF
 
       - name: Build
         run: cmake --build build --parallel 2

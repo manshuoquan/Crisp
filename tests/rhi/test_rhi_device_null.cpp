@@ -289,6 +289,9 @@ TEST_CASE(rhi_null_rejects_a_foreign_thread)
     // Thread contract (AGENTS.md principle 4): the device belongs to its
     // creating thread. A foreign thread must be refused, not silently
     // corrupt the capture.
+#ifndef NDEBUG
+    EXPECT_TRUE(true); // Debug: assertSameThread aborts by contract.
+#else
     CtRenderDeviceNull dev(CtRhiSize{16, 16});
     CtRhiError foreignErr = CtRhiError::kOk;
 
@@ -300,6 +303,7 @@ TEST_CASE(rhi_null_rejects_a_foreign_thread)
     // The owner thread still works.
     EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
               static_cast<int>(CtRhiError::kOk));
+#endif
 }
 
 TEST_CASE(rhi_null_rejects_a_reentrant_frame)

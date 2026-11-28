@@ -40,7 +40,7 @@ P2 只做质量硬化，不新增业务功能，不更改 RHI/事件/线程的�
 | T3 | GCC / Clang 双编译器矩阵 | ubuntu-22.04 | 必需 |
 | T4 | 重复运行核心并发测试 | ubuntu-22.04 | 必需 |
 | T5 | `-Werror` 严格告警 | ubuntu-22.04 | 可选 / 视噪声决定 |
-| T6 | Windows CI（默认生成器）+ 本地 MinGW 回归 | windows-latest / 本地 MinGW 8.1 | 必需 |
+| T6 | Windows CI（MSYS2 MINGW64 core-only）+ 本地 MinGW 全量回归 | windows-latest / 本地 MinGW 8.1 | 必需 |
 | T7 | TSan | Linux | 可选 / 单独评估 |
 
 > T1 只覆盖 `event_tests` / `thread_tests` / `ui_tests` / `rhi_tests` /
@@ -140,9 +140,10 @@ UI 与生成器测试是确定性的，不重复，避免浪费 CI 时间。
 区分两条独立回归线：
 
 - **Windows CI**：`.github/workflows/ci.yml` 在 `windows-latest` 上通过
-  `msys2/setup-msys2` 建立 MINGW64 环境，使用 Ninja + `g++` 并显式开启两个
-  `CRISP_RHI_*` 选项；首轮默认生成器/MSVC 运行失败后改为 MinGW 口径。本地仍按
-  AGENTS.md 的 MinGW-w64 8.1 32 位工具链验收，CI 使用 MINGW64 属补充回归。
+  `msys2/setup-msys2` 建立 MINGW64 环境，使用 Ninja + `g++`，并显式关闭两个
+  `CRISP_RHI_*` 选项（降低新工具链的失败面）。首轮默认生成器/MSVC 与第二轮
+  GPU-on/MINGW64 均在 build step 失败后改为 core-only 补充回归。本地仍按
+  AGENTS.md 的 MinGW-w64 8.1 32 位工具链执行 GPU-on 全量 `ctest 18/18`。
 - **本地 MinGW 8.1**：按 `README.md` 的 `MinGW Makefiles` 命令执行 `ctest 18/18`；
   这是项目 AGENTS.md 指定的主工具链回归，不通过 CI workflow 复现。
 
@@ -180,6 +181,13 @@ P2 只做可行性评估，不纳入必需 job。若未来 MT5 调度改造需�
 | V5 | repeat job 连续 5 次无 flaky |
 | V6 | Windows 本地 `ctest 18/18` 保持全绿 |
 | V7 | 无新增 Qt/RHI 平台依赖 |
+
+本地证据：Windows 重新 configure/build 后 Release `ctest` **18/18**、Debug `ctest`
+**18/18**，`thread_tests` **58**（Debug 重复 10 次稳定）。Debug 的 4 个 affinity 用例为
+`NDEBUG` 占位（Debug 下裸 `assert` 会 abort，项目禁用 mock/death-test 框架），
+Release 覆盖降级路径；Debug 18/18 不可解读为这些契约的双份覆盖。
+Linux 侧由 `.github/workflows/portable.yml` 与 `quality.yml` 在 GitHub Actions 验证；
+本环境为 Windows，无法本地执行 ubuntu job，CI 结果以 Actions 日志为准。
 
 ---
 

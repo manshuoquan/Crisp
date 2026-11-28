@@ -59,7 +59,7 @@
 | E4 | §5.4 曾写"OpenGL 在投影里翻转" | **定案（11 §5.4 已同步本结论）**：GL 的投影取 `ndc.y = 2y/h - 1`（D3D 的反号形式），使 UI y 与 GL 窗口 y 恒等；因此 `glScissor` 与读回行序都无需翻转（§6.1） | 照抄 D3D 的 `ndc.y = 1 - 2y/h` 会让读回缓冲区上下颠倒，必须再翻一次行；反过来写投影可一次性消掉两个转换点。这是本文件对 11 号最关键的技术修正。**残留代价**（窗口坐标中整幅镜像）已在 §6.1 显式登记给 RHI5 |
 | E5 | §8 "OpenGL 离屏：像素一致（同 D3D11）" 只有一句 | **补可判据 + 状态基线清单**（§6.3） | 像素一致不是"调 API"能保证的：`GL_DITHER` / `GL_MULTISAMPLE` / sRGB / 采样过滤 / `PACK_ALIGNMENT` 任一未固定都会静默偏移 1 个 LSB |
 | E6 | §8.1 `CRISP_GPU_TESTS` | 实际选项名 **`CRISP_RHI_OPENGL`**（与已落地的 `CRISP_RHI_D3D11` 对齐） | 11 §20-D11 已为 D3D11 登记过同类文档漂移；GL 沿用同一命名法，避免第三个名字 |
-| E7 | §9A 只说"不引入 GLEW/glad" | **加强为"不 include 任何 `<GL/*>` 头"**：GL 类型/常量/PFN 全部本地最小声明（§4.1） | CI 是 `windows-latest`（MSVC + Windows SDK），**没有** `GL/glcorearb.h` / `GL/wglext.h`；MinGW 的 `GL/gl.h` 又只有 1.1。只有自研声明才能双工具链编译 |
+| E7 | §9A 只说"不引入 GLEW/glad" | **加强为"不 include 任何 `<GL/*>` 头"**：GL 类型/常量/PFN 全部本地最小声明（§4.1） | 原审查时 `windows-latest` 为 MSVC + Windows SDK（无 `GL/glcorearb.h` / `GL/wglext.h`）；P2 后 Windows CI 改为 MSYS2 MINGW64 core-only，自研声明仍成立且不依赖系统 GL 头 |
 | E8 | §5.2 只描述 D3D11 的 DISCARD 上传 | **补 GL 等价物**：每段 `glBufferData(size, nullptr, GL_STREAM_DRAW)`（orphaning）+ `glBufferSubData`（§8.2） | GL 没有 Map/DISCARD；orphaning 是等价语义，必须写明，否则实现者会用 `glBufferSubData` 直接覆盖而引入管线停顿 |
 | E9 | §9A 未说明 R8 atlas 在 GLSL 里怎么采样 | **补**：GLSL 330 `sampler2D` 采样 R8 → 取 `.r` 通道（§6.4） | D3D11 用 `Texture2D<float>` 直接返回单通道；GL 无单通道采样器类型，取错通道会画出全黑字形 |
 | E10 | §4.4 `uploadTexture` 未规定行距处理 | **GL 用 `GL_UNPACK_ROW_LENGTH` 零拷贝**（D3D11 是重排缓冲） | atlas 暂存行距 = `kMaxGlyphExtent`（64），在 GL 上可直接声明行距，省掉一次分配与一次 memcpy。**该路径由用例 7 专门覆盖**（R8 + 64 B 行距），否则本条只是文字承诺 |
@@ -378,7 +378,7 @@ src/rhi/gl/ 下唯一允许的**平台**头：
 
 两条理由**都要**成立：
 
-1. **CI 工具链**：`windows-latest` 用 MSVC，SDK 只有 `GL/gl.h`（1.1），没有 `glcorearb.h` / `wglext.h`；
+1. **CI 工具链**：原审查时 `windows-latest` 默认 MSVC + Windows SDK（无 `glcorearb.h` / `wglext.h`）；P2 后 Windows CI 改为 MSYS2 MINGW64 core-only，仍不依赖系统 GL 头；
 2. **MinGW 8.1**：只有 `gl.h`（1.1）+ 现成的 `glcorearb.h`，但两者不能共存，混用会出现重复定义。
 
 因此**自己声明**用到的类型、常量与 PFN。声明规则：
