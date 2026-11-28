@@ -139,8 +139,10 @@ UI 与生成器测试是确定性的，不重复，避免浪费 CI 时间。
 
 区分两条独立回归线：
 
-- **Windows CI**：`.github/workflows/ci.yml` 使用 `windows-latest` 默认生成器（非显式
-  MinGW），已补 `main` 分支与 `--config Release`；P2 只观察结果，不在本版切换生成器。
+- **Windows CI**：`.github/workflows/ci.yml` 在 `windows-latest` 上通过
+  `msys2/setup-msys2` 建立 MINGW64 环境，使用 Ninja + `g++` 并显式开启两个
+  `CRISP_RHI_*` 选项；首轮默认生成器/MSVC 运行失败后改为 MinGW 口径。本地仍按
+  AGENTS.md 的 MinGW-w64 8.1 32 位工具链验收，CI 使用 MINGW64 属补充回归。
 - **本地 MinGW 8.1**：按 `README.md` 的 `MinGW Makefiles` 命令执行 `ctest 18/18`；
   这是项目 AGENTS.md 指定的主工具链回归，不通过 CI workflow 复现。
 

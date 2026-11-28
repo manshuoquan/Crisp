@@ -23,6 +23,7 @@ CRISP 的目标是用**纯标准 C++17** 逐步替代 Qt 的各个模块，摆�
 |------|------|------|
 | 编译器（Windows） | MinGW-w64 **8.1.0**（32 位） | 工具链限制见 AGENTS.md；`__cplusplus == 201703L` |
 | 编译器（Linux CI） | GCC 11+ / Ninja | `ubuntu-22.04`，P1 headless 验证 |
+| 编译器（Windows CI） | MSYS2 MINGW64 / Ninja | `windows-latest`，补充回归；本地仍按 MinGW 8.1 32 位验收 |
 | CMake | ≥ 3.20 | 构建系统 |
 | C++ 标准 | C++17 | 全局强制 |
 | Qt（可选） | 6.2.4（`D:\Qt\6.2.4`）/ 系统 Qt6 | Windows M3 Qt 桥 / Linux Qt 侧 dual-run |
