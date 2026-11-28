@@ -211,10 +211,11 @@
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
 | UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ✅ 已落地（审计+审查修复完成） |
-| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | ✅ **RHI1a/1b + RHI2/3/4/5 全部落地**（RHI4 OpenGL 3.3 core 离屏像素一致；RHI5 GL 窗口 present + 1-v 镜像真实窗口校验；ctest 18/18，`docs/ui/12` rev.8 + `docs/ui/13` rev.3 `DEPLOYED_OK`） |
+| **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | ✅ **RHI1a/1b + RHI2/3/4/5/6 全部落地**（RHI4 OpenGL 3.3 core 离屏像素一致；RHI5 GL 窗口 present + 1-v 镜像；RHI6 多窗口 + 共享 VB；ctest 18/18，`docs/ui/12/13/14` `DEPLOYED_OK`） |
 | MT4 | work-stealing / `CtPromise<T>` | ✅ 已落地（rev.6 `DEPLOYED_OK`；generation + 有界轮询规避 winpthread CV 死锁；20 次 thread_tests + 5 次全量 ctest 稳定） |
 | 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
 | 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；Win32 半边仍缺席，RHI GPU 目标不构建；Windows 本地 18/18） |
+| 质量硬化 | ASan/UBSan + GCC/Clang × Debug/Release + 重复测试（P2，`docs/quality/01`） | 🟡 架构 PASS，`quality.yml` 已实现，待 GitHub Actions 验证 |
 | RHI 后续 | MSAA / sRGB framebuffer / D3D12 / Vulkan（RHI6 后仍延后；多窗口/共享 VB 已于 `docs/ui/14` 落地） | ⬜ 可选 |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |
 
