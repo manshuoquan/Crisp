@@ -21,7 +21,7 @@ if [ "$tee_status" -ne 0 ]; then
 fi
 
 if [ "$status" -ne 0 ]; then
-    detail="$(tail -n 40 "$logfile" | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1200)"
+    detail="$(tail -n 80 "$logfile" | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-4000)"
     printf '::error::%s failed (exit %s): %s\n' "$label" "$status" "$detail"
     exit "$status"
 fi
