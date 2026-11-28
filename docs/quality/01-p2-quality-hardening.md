@@ -40,7 +40,7 @@ P2 只做质量硬化，不新增业务功能，不更改 RHI/事件/线程的�
 | T3 | GCC / Clang 双编译器矩阵 | ubuntu-22.04 | 必需 |
 | T4 | 重复运行核心并发测试 | ubuntu-22.04 | 必需 |
 | T5 | `-Werror` 严格告警 | ubuntu-22.04 | 可选 / 视噪声决定 |
-| T6 | Windows CI（MSYS2 MINGW64 core-only）+ 本地 MinGW 全量回归 | windows-latest / 本地 MinGW 8.1 | 必需 |
+| T6 | Windows CI（MSYS2 MINGW64，Qt/GPU off）+ 本地 MinGW 全量回归 | windows-latest / 本地 MinGW 8.1 | 必需 |
 | T7 | TSan | Linux | 可选 / 单独评估 |
 
 > T1 只覆盖 `event_tests` / `thread_tests` / `ui_tests` / `rhi_tests` /
@@ -140,10 +140,11 @@ UI 与生成器测试是确定性的，不重复，避免浪费 CI 时间。
 区分两条独立回归线：
 
 - **Windows CI**：`.github/workflows/ci.yml` 在 `windows-latest` 上通过
-  `msys2/setup-msys2` 建立 MINGW64 环境，使用 Ninja + `g++`，并显式关闭两个
-  `CRISP_RHI_*` 选项（降低新工具链的失败面）。首轮默认生成器/MSVC 与第二轮
-  GPU-on/MINGW64 均在 build step 失败后改为 core-only 补充回归。本地仍按
-  AGENTS.md 的 MinGW-w64 8.1 32 位工具链执行 GPU-on 全量 `ctest 18/18`。
+  `msys2/setup-msys2` 建立 MINGW64 环境，使用 Ninja + `g++`，显式关闭 Qt 探测
+  (`CMAKE_DISABLE_FIND_PACKAGE_Qt6=ON`) 与两个 `CRISP_RHI_*` 选项，只做核心测试补充回归。
+  默认生成器/MSVC、GPU-on/MINGW64 与 Qt-on/MINGW64 前几轮均在 build job 失败，
+  故收敛到最小工具链面。本地仍按 AGENTS.md 的 MinGW-w64 8.1 32 位工具链执行
+  GPU-on + Qt-on 全量 `ctest 18/18`。
 - **本地 MinGW 8.1**：按 `README.md` 的 `MinGW Makefiles` 命令执行 `ctest 18/18`；
   这是项目 AGENTS.md 指定的主工具链回归，不通过 CI workflow 复现。
 
