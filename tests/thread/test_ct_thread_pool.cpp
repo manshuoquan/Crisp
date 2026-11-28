@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -220,7 +221,7 @@ TEST_CASE(pool_submit_zero_heap_for_node) {
         // Trivial capture lambda: with libstdc++ SBO the std::function holds
         // the lambda inline, so the only unavoidable allocation on submit is
         // the task object itself (shared_ptr control block + CtTask are
-        // allocated together in make_shared — a single new call).
+        // allocated together in make_shared -- a single new call).
         auto handle = pool.submit<int>([] { return 1; });
         EXPECT_TRUE(handle.valid());
         EXPECT_TRUE(handle.waitForDone(5000));
