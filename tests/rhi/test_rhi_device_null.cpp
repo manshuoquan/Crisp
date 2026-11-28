@@ -337,3 +337,40 @@ TEST_CASE(rhi6_null_multi_target_defaults)
     EXPECT_EQ(static_cast<int>(dev.selectSurface(7)),
               static_cast<int>(CtRhiError::kUnsupportedOperation));
 }
+
+TEST_CASE(rhi7_linear_to_srgb_golden_table)
+{
+    const std::uint8_t linear[] = {
+        0, 1, 2, 12, 16, 47, 48, 63, 64, 100, 127, 128, 188, 200, 254, 255};
+    const std::uint8_t expected[] = {
+        0, 13, 22, 61, 71, 119, 120, 136, 137, 168, 187, 188, 223, 229, 255, 255};
+    for (std::size_t i = 0; i < 16; ++i) {
+        EXPECT_EQ(static_cast<int>(crisp::rhi::linearToSrgb8(linear[i])),
+                  static_cast<int>(expected[i]));
+    }
+    for (int i = 1; i <= 255; ++i) {
+        const auto prev = crisp::rhi::linearToSrgb8(
+            static_cast<std::uint8_t>(i - 1));
+        const auto curr = crisp::rhi::linearToSrgb8(static_cast<std::uint8_t>(i));
+        EXPECT_TRUE(curr >= prev);
+    }
+}
+
+TEST_CASE(rhi7_srgb_round_trip_within_one)
+{
+    for (int i = 0; i <= 255; ++i) {
+        const auto encoded = crisp::rhi::linearToSrgb8(static_cast<std::uint8_t>(i));
+        const auto decoded = crisp::rhi::srgbToLinear8(encoded);
+        const int delta = static_cast<int>(decoded) - i;
+        EXPECT_TRUE(delta <= 1 && delta >= -1);
+    }
+}
+
+TEST_CASE(rhi7_encode_premultiplied_golden)
+{
+    EXPECT_EQ(crisp::rhi::encodePremultiplied(0u), 0u);
+    EXPECT_EQ(crisp::rhi::encodePremultiplied(0xFF0000FFu), 0xFF0000FFu);
+    EXPECT_EQ(crisp::rhi::encodePremultiplied(0x80000080u), 0x80000080u);
+    EXPECT_EQ(crisp::rhi::encodePremultiplied(0x40202020u), 0x402F2F2Fu);
+    EXPECT_EQ(crisp::rhi::encodePremultiplied(0x40808080u), 0x40404040u);
+}

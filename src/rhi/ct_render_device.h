@@ -30,11 +30,23 @@ namespace crisp::rhi {
 // Formats, resources, pipelines
 // ---------------------------------------------------------------------------
 
-/// Only two formats exist in v1 (see the architecture doc section 4.2).
+/// Core pixel formats. Values 0/1 are the original RHI1 formats; value 2 is
+/// the RHI7 deterministic sRGB-encoded target (docs/ui/15).
 enum class CtRhiPixelFormat : std::uint8_t {
     kRgba8Unorm = 0, ///< matches crisp::ui::CtPixelFormat::kRgba8888
     kR8Unorm = 1,    ///< glyph atlas coverage
+    kRgba8UnormSrgb = 2, ///< explicitly encoded sRGB byte target
 };
+
+/// Convert one linear 8-bit channel to sRGB encoding with half-up rounding.
+std::uint8_t linearToSrgb8(std::uint8_t linear) noexcept;
+
+/// Convert one sRGB-encoded 8-bit channel back to linear with half-up rounding.
+std::uint8_t srgbToLinear8(std::uint8_t srgb) noexcept;
+
+/// Encode a premultiplied RGBA word for an sRGB target. Alpha is preserved;
+/// RGB is un-premultiplied, encoded, then re-premultiplied.
+std::uint32_t encodePremultiplied(std::uint32_t rgba) noexcept;
 
 struct CtRhiTextureDesc {
     int width = 0;

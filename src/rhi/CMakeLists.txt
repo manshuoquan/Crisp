@@ -8,6 +8,7 @@
 # ---------------------------------------------------------------------------
 add_library(crisp_rhi STATIC
     ct_rhi_types.cpp
+    ct_render_device.cpp
     ct_render_device_factory.cpp
     ct_render_device_ref.cpp
     ct_glyph_atlas.cpp
@@ -17,6 +18,7 @@ add_library(crisp_rhi STATIC
 
 set_source_files_properties(
     ct_rhi_types.cpp
+    ct_render_device.cpp
     ct_render_device_factory.cpp
     ct_render_device_ref.cpp
     ct_glyph_atlas.cpp
