@@ -35,7 +35,8 @@ swap chain。当前 `CtRenderDevice::attachSurface()` 只接受一个原生窗�
 
 | 候选 | 延后理由 |
 |------|----------|
-| MSAA / sRGB framebuffer | 与 G1“逐像素一致”冲突，`kMsaa` 仍返回 false |
+| MSAA | 与 G1“逐像素一致”冲突，`kMsaa` 仍返回 false |
+| 硬件 sRGB attachment | RHI7 已以 additive format 落地（docs/ui/15 `DEPLOYED_OK`）：CPU 编码 + UNORM 存储，G1-sRGB 独立；不启用硬件 sRGB |
 | D3D12 / Vulkan | 新后端，需独立设备抽象扩展 |
 | 跨设备共享顶点缓冲 | 跨后端/跨上下文所有权复杂；本版先解决“每窗口一设备”的内存放大 |
 | 窗口 owns 设备 | 仍由调用方拥有 HWND，RHI 只借用 |

@@ -16,11 +16,11 @@
 | 08 | [08-ui5-architecture.md](./08-ui5-architecture.md) | UI5 架构规范：样式系统 + 绘制委托 |
 | 09 | [09-ui3-o4-dual-run.md](./09-ui3-o4-dual-run.md) | UI3 O4 收尾：控件树级完整双跑（本文档，新建） |
 | 10 | [10-ui6-architecture.md](./10-ui6-architecture.md) | UI6 架构规范：扩展控件（复选框/滚动条/组合框）+ 声明式 UI 生成器 |
-| 11 | [11-rhi-architecture.md](./11-rhi-architecture.md) | RHI 架构规范：设备抽象 + Null/Ref/D3D11 后端 + 合批/atlas/trace（rev.8） |
-| 12 | [12-rhi4-opengl-architecture.md](./12-rhi4-opengl-architecture.md) | RHI4 架构规范：OpenGL 3.3 core 离屏后端（WGL 引导 + 自研 loader + 像素一致），rev.8（RHI4a 实现回写） |
-| 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.3 |
+| 11 | [11-rhi-architecture.md](./11-rhi-architecture.md) | RHI 架构规范：设备抽象 + Null/Ref/D3D11 后端 + 合批/atlas/trace（rev.9，RHI7 回写） |
+| 12 | [12-rhi4-opengl-architecture.md](./12-rhi4-opengl-architecture.md) | RHI4 架构规范：OpenGL 3.3 core 离屏后端（WGL 引导 + 自研 loader + 像素一致），rev.9（RHI7 sRGB 回写） |
+| 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.4（RHI7 present 镜像回写） |
 | 14 | [14-rhi6-multi-window-and-shared-vb.md](./14-rhi6-multi-window-and-shared-vb.md) | RHI6 架构规范：一设备多窗口 present + 共享 streaming vertex buffer（additive API），rev.1 `DEPLOYED_OK` |
-| 15 | [15-rhi7-srgb-framebuffer.md](./15-rhi7-srgb-framebuffer.md) | RHI7 架构规范：additive sRGB 编码 framebuffer（确定性 CPU 编码 + G1-sRGB），rev.1 架构审查 PASS，待编码 |
+| 15 | [15-rhi7-srgb-framebuffer.md](./15-rhi7-srgb-framebuffer.md) | RHI7 架构规范：additive sRGB 编码 framebuffer（确定性 CPU 编码 + G1-sRGB），rev.2 `DEPLOYED_OK` |
 
 ## 里程碑
 
@@ -34,12 +34,13 @@
 | UI5 | 样式系统：`CtStyle` 纯接口 + `CtBasicStyle` 三原色集 + 控件绘制委托 | ✅ 已落地（08 架构规范） |
 | O4 | 控件树级完整双跑（Win32 vs Qt 宿主字节一致，09 收尾） | ✅ 已落地 |
 | UI6 | 扩展控件 + 声明式 UI 工具（10 架构规范） | ✅ 已落地（审计+审查修复完成，测试全绿） |
-| RHI1a/1b | 设备接口 + Null 捕获 + Ref 参考光栅 + 实心路径合批 + 字形 atlas | ✅ 已落地（11 架构规范 rev.8） |
+| RHI1a/1b | 设备接口 + Null 捕获 + Ref 参考光栅 + 实心路径合批 + 字形 atlas | ✅ 已落地（11 架构规范 rev.9） |
 | RHI2/RHI3 | D3D11 离屏像素一致 + 窗口交换链 present | ✅ 已落地 |
 | RHI4a | OpenGL 3.3 core 离屏后端（loader/context/设备骨架/实心路径） | ✅ 已落地（审计+审查修复完成，ctest 17/17，GL vs Ref 像素一致） |
 | RHI4b | 纹理路径 + R8 行距零拷贝 + 端到端 | ✅ 已落地（审计+审查修复完成，24/24 GL 用例，端到端 GL vs PixelBuffer/D3D11 一致，RHI4 `DEPLOYED_OK`） |
-| RHI5 | GL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验） | ✅ 已落地（13 架构规范 rev.3 三轮审查 PASS，6/6 present 用例，ctest 18/18，`DEPLOYED_OK`） |
+| RHI5 | GL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验） | ✅ 已落地（13 架构规范 rev.4 三轮审查 PASS，ctest 18/18，`DEPLOYED_OK`） |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲 | ✅ 已落地（14 架构规范 rev.1 `DEPLOYED_OK`：多目标 API + 共享 VB + 诊断钩子，ctest 18/18） |
+| RHI7 | sRGB framebuffer（确定性 CPU 编码 + G1-sRGB） | ✅ 已落地（15 架构规范 rev.2 `DEPLOYED_OK`：四端 format 钩子 + 编码写入路径，旧 G1 UNORM 零修改，ctest 18/18） |
 
 ## 关键咬合点
 

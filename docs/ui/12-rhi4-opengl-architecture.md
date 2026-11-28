@@ -2,7 +2,7 @@
 
 > 权威依据：[11-rhi-architecture.md](./11-rhi-architecture.md) §4.6（`CtRenderDevice` 接口）/ §5.0（持久颜色目标 + 整目标拷贝）/ §5.2（分段上传、单批）/ §5.4（坐标契约）/ §9A（着色器与 GL 函数表）/ §11（RHI4 里程碑：OpenGL 设备，验收"同 RHI2"）、`AGENTS.md` 六项设计原则。
 > 前置：RHI1a / RHI1b / RHI2 / RHI3 全部 `DEPLOYED_OK`（Null + Ref + D3D11 设备；ctest 16/16）。
-> 版本：**rev.8**（rev.7 经第七次架构审查 PASS，`READY_FOR_IMPLEMENTATION`；rev.8 为 RHI4a 实现回写，记录与实现的偏差，见 §17.8）。审查闭环见 §17.1–§17.8。
+> 版本：**rev.9**（rev.7 经第七次架构审查 PASS，`READY_FOR_IMPLEMENTATION`；rev.8 为 RHI4a 实现回写，见 §17.8；rev.9 为 RHI7 sRGB 回写，见 §1.2 / E8）。审查闭环见 §17.1–§17.8。
 > 本文是 RHI4 的**权威实现依据**：与 11 号文档冲突时以本文为准，偏差见 §2 登记。
 
 ---
@@ -26,7 +26,8 @@
 |------|-------------|
 | **窗口 swap chain 与 `present`**（`wglSwapBuffers`） | **RHI4 不做**。GL 后端是**离屏**设备：`attachSurface(非空句柄)` 返回 `kUnsupportedOperation`；`blitColorTargetToBackbuffer` / `present` 为 `kOk` no-op（离屏时"目标即图像"，与 D3D11 未绑窗口时一致）。窗口路径留 RHI5（§16），与 RHI2→RHI3 的拆分同构 |
 | OpenGL 2.1 / ES / 兼容 profile 回退 | 只有 **`>= 3.3 core`** 一条路径（§3.3）；拿不到即 `kDeviceCreationFailed` |
-| MSAA / sRGB framebuffer / 深度 / 模板 / 计算 | 与 G1 冲突或非目标（11 §1.2）；特性位 `kMsaa` 恒 false |
+| MSAA / 深度 / 模板 / 计算 | 与 G1 冲突或非目标（11 §1.2）；特性位 `kMsaa` 恒 false |
+| sRGB framebuffer | **已由 RHI7 以 additive format 落地**（docs/ui/15 `DEPLOYED_OK`）：仍是 `GL_RGBA8` 且 `GL_FRAMEBUFFER_SRGB` 保持关闭，编码在 CPU 写入路径完成；本规范的 GL 状态基线不变 |
 | 跨 context / 跨设备资源共享 | 每设备私有 context，资源不共享（§7.4）；需要共享时要显式设计，首版不做 |
 | 纹理 mipmap / 各向异性过滤 | NEAREST + CLAMP_TO_EDGE 是像素一致的前提（11 §9A） |
 | 多线程渲染 / 延迟 context | 11 §6：绘制固定 UI 线程，无 DDL |
@@ -60,7 +61,7 @@
 | E5 | §8 "OpenGL 离屏：像素一致（同 D3D11）" 只有一句 | **补可判据 + 状态基线清单**（§6.3） | 像素一致不是"调 API"能保证的：`GL_DITHER` / `GL_MULTISAMPLE` / sRGB / 采样过滤 / `PACK_ALIGNMENT` 任一未固定都会静默偏移 1 个 LSB |
 | E6 | §8.1 `CRISP_GPU_TESTS` | 实际选项名 **`CRISP_RHI_OPENGL`**（与已落地的 `CRISP_RHI_D3D11` 对齐） | 11 §20-D11 已为 D3D11 登记过同类文档漂移；GL 沿用同一命名法，避免第三个名字 |
 | E7 | §9A 只说"不引入 GLEW/glad" | **加强为"不 include 任何 `<GL/*>` 头"**：GL 类型/常量/PFN 全部本地最小声明（§4.1） | 原审查时 `windows-latest` 为 MSVC + Windows SDK（无 `GL/glcorearb.h` / `GL/wglext.h`）；P2 后 Windows CI 改为 MSYS2 MINGW64 core-only，自研声明仍成立且不依赖系统 GL 头 |
-| E8 | §5.2 只描述 D3D11 的 DISCARD 上传 | **补 GL 等价物**：每段 `glBufferData(size, nullptr, GL_STREAM_DRAW)`（orphaning）+ `glBufferSubData`（§8.2） | GL 没有 Map/DISCARD；orphaning 是等价语义，必须写明，否则实现者会用 `glBufferSubData` 直接覆盖而引入管线停顿 |
+| E8 | §5.2 只描述 D3D11 的 DISCARD 上传 | **补 GL 等价物**：每段 `glBufferData(size, nullptr, GL_STREAM_DRAW)`（orphaning）+ `glBufferSubData`（§8.2）。RHI7 对 sRGB 目标在这段路径上追加 256 顶点栈缓冲的 CPU 编码，仍保持零堆分配（docs/ui/15 rev.2） | GL 没有 Map/DISCARD；orphaning 是等价语义，必须写明，否则实现者会用 `glBufferSubData` 直接覆盖而引入管线停顿 |
 | E9 | §9A 未说明 R8 atlas 在 GLSL 里怎么采样 | **补**：GLSL 330 `sampler2D` 采样 R8 → 取 `.r` 通道（§6.4） | D3D11 用 `Texture2D<float>` 直接返回单通道；GL 无单通道采样器类型，取错通道会画出全黑字形 |
 | E10 | §4.4 `uploadTexture` 未规定行距处理 | **GL 用 `GL_UNPACK_ROW_LENGTH` 零拷贝**（D3D11 是重排缓冲） | atlas 暂存行距 = `kMaxGlyphExtent`（64），在 GL 上可直接声明行距，省掉一次分配与一次 memcpy。**该路径由用例 7 专门覆盖**（R8 + 64 B 行距），否则本条只是文字承诺 |
 | E11 | §4.2 `createTexture` 未约束"R8 + renderTarget" | **GL 拒绝 `kR8Unorm` + `renderTarget = true`**（`kUnsupportedFormat`）——这是 GL **新增**的拒绝条件 | 上游从不这么用（atlas 页只采样，`initPages` 建页时 `renderTarget = false`）。**注意这是范围决策不是能力限制**（GL 3.0 起 R8 本就可做颜色附件）：一旦允许，`readRenderTarget` 就要按附件格式分叉出 `GL_RED` 读路径，而没有任何调用方需要它。**不宣称"唯一差异"**——另有 E16 的**四条**登记、以及本后端新增的 `GL_MAX_TEXTURE_SIZE` 校验（§5.2），都是真实差异 |
@@ -1355,7 +1356,7 @@ set_source_files_properties(ct_render_device_factory.cpp
 
 - **RHI5（可选）**：窗口 present（`wglSwapBuffers` + 第二条 context 或共享 context 方案；**必须处理 §6.1 的整幅镜像**）／MSAA／D3D12 / Vulkan。
 - `docs/status.md` 在 `DEPLOYED_OK` 后增列"OpenGL 后端"与新的 ctest 计数。
-- 若实现发现本文件与代码不一致，按 11 §20/§21 的先例**回写本节**并升 rev.8，而不是让文档继续充当错误来源。
+- 若实现发现本文件与代码不一致，按 11 §20/§21 的先例**回写本节**并升 rev.9（当前），而不是让文档继续充当错误来源。
 
 ---
 
@@ -1529,4 +1530,4 @@ set_source_files_properties(ct_render_device_factory.cpp
 
 ---
 
-READY_FOR_IMPLEMENTATION
+DEPLOYED_OK

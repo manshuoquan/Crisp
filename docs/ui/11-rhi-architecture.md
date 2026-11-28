@@ -2,7 +2,7 @@
 
 > 权威依据：`docs/ui/03-rewrite-proposal.md` §2.3（平台层例外条款）、`docs/ui/05-ui2-architecture.md` §4.2（`CtPaintBackend` 契约）/ §10（D1 记录式批、D2 脏区、D3 clip 记录期消解）、`docs/ui/06-ui3-architecture.md` §4.1（`CtPlatformWindow` 边界）、`AGENTS.md` 六项设计原则。
 > 前置：UI1-UI6 + O4 全部 DEPLOYED_OK。
-> 版本：**rev.8**（rev.1-5 经架构审查打回；rev.7 为 RHI1a 实现回写，rev.8 为 RHI2/RHI3 实现回写。修订见 §15-§21）。
+> 版本：**rev.9**（rev.1-5 经架构审查打回；rev.7 为 RHI1a 实现回写，rev.8 为 RHI2/RHI3 实现回写，rev.9 为 RHI7 sRGB 实现回写。修订见 §15-§21）。
 
 ---
 
@@ -38,6 +38,7 @@
 | `alpha < 255` 的填充 | GPU 走预乘 + 混合；PixelBuffer **无混合**，直接覆盖并写 `a` | 两后端语义**本就不同**（UI2 §3.1 明确无 alpha 混合）。登记 RHI-D13 |
 | 文本绘制 | PixelBuffer 的 `kDrawText` 是**每字符填满 `8×16` 实心色块**（`ct_paint_backend_pixel.cpp`），**不存在字形光栅器**；RHI 走 glyph atlas | 基线不同源（C3）。文本单独验收（§8） |
 | 抗锯齿 / MSAA | 首版关闭 | 与逐像素对齐冲突 |
+| sRGB framebuffer（RHI7） | `kRgba8UnormSrgb = 2`，确定性 CPU 编码 + UNORM 存储；G1-sRGB 只比较编码字节 | 与硬件 sRGB attachment 的驱动差异隔离；旧 G1 仍只约束 `kRgba8Unorm`（docs/ui/15 `DEPLOYED_OK`） |
 
 ---
 
@@ -1210,7 +1211,7 @@ endif()
 | RHI-D9 | 错误模型 | **`CtRhiError` + 返回值**，异常不跨边界；不复用 `CtResult<T>` | 与事件/线程一致 |
 | RHI-D10 | 跨线程录制 | **不做**（无 DDL） | 线程规则显式 |
 | RHI-D11 | 与 `CtPaintBackend` 关系 | **新增实现**，5 个虚方法签名零改动 | G4 |
-| RHI-D12 | sRGB | 首版 `kRgba8Unorm`（无 sRGB 转换） | 逐像素对齐 |
+| RHI-D12 | sRGB | **RHI7 已落地**：`kRgba8UnormSrgb = 2`，写入前显式 CPU 编码 + UNORM 存储/readback；旧 G1 仍只约束 `kRgba8Unorm`，G1-sRGB 独立（docs/ui/15 `DEPLOYED_OK`） | 逐像素对齐，且不把混合语义交给驱动 |
 | RHI-D13 | `alpha < 255` | **RHI 语义扩展**，不参与 G1 | PixelBuffer 无混合（C9） |
 | RHI-D14 | present 归属 | **`present()` 唯一 Present 点**；`endFrame` 不碰交换链 | J2 依赖返回值（C1） |
 | RHI-D15 | 上传时序 | **翻译边分段上传（uploadVertices / uploadTexture）-> draw -> endFrame**；无 batch 对象 | 分段上传 + 单一通道（§5.2） |
@@ -1451,4 +1452,4 @@ RHI2（D3D11 离屏）与 RHI3（D3D11 真实窗口交换链）实现后的文�
 
 ---
 
-READY_FOR_REVIEW
+DEPLOYED_OK

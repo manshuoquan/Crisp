@@ -1,7 +1,8 @@
 # RHI5：OpenGL 窗口 present（架构规范）
 
-> 版本：**rev.3（最终，可实施）**（rev.0 REJECT→rev.1 闭合 B1-B5；rev.1
-> REJECT→rev.2 闭合 BLOCK-1/2/3；rev.2 终审 REJECT→rev.3 闭合 B-NEW-1，见 §13）。
+> 版本：**rev.4**（rev.0 REJECT→rev.1 闭合 B1-B5；rev.1 REJECT→rev.2 闭合
+> BLOCK-1/2/3；rev.2 终审 REJECT→rev.3 闭合 B-NEW-1，见 §13；rev.4 为 RHI7
+> sRGB present 镜像回写）。
 > 定位：`docs/ui/11` 把 RHI5 登记为“可选”且验收列为 `—`；本文件首次为
 > **GL 窗口 present** 给出可验收的边界。RHI5 其它候选（MSAA / D3D12 /
 > Vulkan）**明确不在范围**，见 §1.2。
@@ -38,7 +39,7 @@ GL 方案**不等价**，不应表述为"实现对齐"。
 | 候选 | 延后理由 |
 |------|----------|
 | MSAA | 与 G1“逐像素一致”冲突（doc11 §1.2 / doc12 E5），采样数恒 1；`CtRhiFeature::kMsaa` 仍返回 false |
-| sRGB framebuffer | 同上，1-LSB 漂移会让 GL vs Ref 失配 |
+| sRGB framebuffer（硬件 attachment） | **RHI7 已以 additive format 落地**（docs/ui/15 `DEPLOYED_OK`）：`GL_RGBA8` + CPU 编码，不启用硬件 sRGB；present shader 仍只做 1-v 镜像，无 gamma，T5 已验证镜像不变 |
 | D3D12 / Vulkan | 全新后端，需要独立的设备抽象扩展，不在“窗口 present”范畴 |
 | 多窗口 / 共享顶点缓冲 | RHI6 已落地：一设备多目标 + 共享 VB（docs/ui/14，`DEPLOYED_OK`） |
 

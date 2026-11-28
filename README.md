@@ -94,7 +94,7 @@ ctest --test-dir build --output-on-failure
 .\build\tests\bridge\bridge_tests.exe
 ```
 
-当前测试全绿（ctest **18/18**，2026-11-22 实测）：`event_tests` 55（M1-M4 + E1 flat-map）+ `thread_tests` 58（MT1-MT3 37 + MT4 20 + P1 线程 ID 回归 1）+ `ui_tests` 133（UI1-UI6 全链路）+ `ui3_platform_tests` 11 + `ui3_qt_mapper_tests` 7 + `rhi_tests` 60 + `rhi_d3d11_tests` 8 + `rhi_gl_tests` 24（RHI4a+4b，无 GL 3.3 时 skip）+ `rhi_gl_present_tests` 10（RHI5 窗口 present + RHI6 多窗口共享，无 GL/无桌面时 skip）+ `qt_bridge_tests` 30 + `ui6_builder_tests` 15 + `ui6_golden_tests` 2 + O4 控件树级双跑 3 项 + M3/M4 dual 双跑 3 项。测试数量口径以本节与 `docs/status.md` 为准（共 18 个 `add_test` 目标）。
+当前测试全绿（ctest **18/18**，2026-11-28 RHI7 回写实测，连续 3 轮）：`event_tests` 55（M1-M4 + E1 flat-map）+ `thread_tests` 58（MT1-MT3 37 + MT4 20 + P1 线程 ID 回归 1）+ `ui_tests` 133（UI1-UI6 全链路）+ `ui3_platform_tests` 11 + `ui3_qt_mapper_tests` 7 + `rhi_tests` 71（含 RHI7 黄金表 / G1-sRGB）+ `rhi_d3d11_tests` 11（含 D3D11 sRGB G1 对照）+ `rhi_gl_tests` 27（含 GL sRGB G1 对照，无 GL 3.3 时 skip）+ `rhi_gl_present_tests` 11（含 RHI7 sRGB 镜像，无 GL/无桌面时 skip）+ `qt_bridge_tests` 30 + `ui6_builder_tests` 15 + `ui6_golden_tests` 2 + O4 控件树级双跑 3 项 + M3/M4 dual 双跑 3 项。测试数量口径以本节与 `docs/status.md` 为准（共 18 个 `add_test` 目标）。
 
 ### 3.4 运行示例
 
@@ -226,9 +226,10 @@ Qt 事件系统（`QEvent` + `QCoreApplication::notify`）的痛点（详见 `do
 | RHI4a | OpenGL 3.3 core 离屏后端：loader/context/设备骨架/实心路径 | ✅ 已落地（审计+审查修复完成，GL vs Ref 像素一致） |
 | RHI4b | 纹理路径 + R8 行距零拷贝 + 端到端 | ✅ 已落地（端到端 GL vs PixelBuffer/D3D11 一致，RHI4 `DEPLOYED_OK`） |
 | RHI5 | GL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口校验） | ✅ 已落地（`docs/ui/13` rev.3，`DEPLOYED_OK`） |
-| RHI 后续 | MSAA / sRGB / D3D12 / Vulkan | ⬜ 可选（RHI5 规范 §1.2 延后） |
+| RHI7 | sRGB framebuffer（确定性 CPU 编码 + G1-sRGB，`docs/ui/15`） | ✅ 已落地（`DEPLOYED_OK`；旧 G1 UNORM 用例零修改仍全绿） |
+| RHI 后续 | MSAA / D3D12 / Vulkan | ⬜ 可选（sRGB 已由 RHI7 落地） |
 
-> RHI 架构规范：`docs/ui/11-rhi-architecture.md`（rev.8）、`docs/ui/12-rhi4-opengl-architecture.md`（rev.8）与 `docs/ui/13-rhi5-window-presentation.md`（rev.3）。
+> RHI 架构规范：`docs/ui/11-rhi-architecture.md`（rev.9）、`docs/ui/12-rhi4-opengl-architecture.md`（rev.9）、`docs/ui/13-rhi5-window-presentation.md`（rev.4）、`docs/ui/14-rhi6-multi-window-and-shared-vb.md`（rev.1）与 `docs/ui/15-rhi7-srgb-framebuffer.md`（rev.2）。
 
 ## 5. 目录结构
 

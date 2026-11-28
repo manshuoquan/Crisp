@@ -1,11 +1,11 @@
 # RHI7：sRGB framebuffer 架构规范
 
-> 版本：**rev.1**（rev.0 架构审查 REJECT：基线引用、错误码、混合语义、后端映射、钩子位置与测试判据逐条闭合）
-> 基线：`docs/ui/11-rhi-architecture.md` §1.2 / RHI-D12（sRGB 延后项）与 `docs/ui/12` E8、
+> 版本：**rev.2**（rev.0 架构审查 REJECT：基线引用、错误码、混合语义、后端映射、钩子位置与测试判据逐条闭合；rev.1 PASS；rev.2 实现回写）
+> 基线：`docs/ui/11-rhi-architecture.md` §1.3 / RHI-D12（sRGB 延后项）与 `docs/ui/12` E8、
 > `docs/ui/13` §1.2。MSAA 仍单独延后。
 > 目标：以 additive color format 方式引入 sRGB 编码 framebuffer，定义独立的 G1-sRGB
 > 判据，不削弱现有 `kRgba8Unorm` 逐像素一致契约。
-> 状态：架构审查 rev.1 **PASS（READY_FOR_IMPLEMENTATION）**；实现与验收状态待回写。
+> 状态：架构审查 rev.1 PASS；实现、代码审计、代码审查与本地全量验证闭合，**DEPLOYED_OK**。
 
 ---
 
@@ -189,8 +189,8 @@ GPU 目标 skip 是 `docs/ui/11` §8.1 的既有契约，不算失败也不降�
 3. CI/Portable/Quality 在 sRGB 改动后保持全绿。
 4. `kRgba8Unorm` 既有 G1 用例零修改且全绿。
 5. 无 [MUST] 审计项；[WARN] 修复或注明豁免。
-6. 回写 `docs/ui/11` §1.2 / RHI-D12、`docs/ui/12` E8、`docs/ui/13` §1.2：
-   sRGB 落地，MSAA 继续延后。
+6. 回写 `docs/ui/11` RHI-D12 与 §1.3、`docs/ui/12` E8 与 §1.2、
+   `docs/ui/13` §1.2：sRGB 落地，MSAA 继续延后。
 
 ---
 
@@ -205,4 +205,21 @@ GPU 目标 skip 是 `docs/ui/11` §8.1 的既有契约，不算失败也不降�
 
 ---
 
-ARCH_REVIEW_PASS_READY_FOR_IMPLEMENTATION
+## 7. 实现回写（2026-11-28）
+
+1. C1-C6 全部落地：核心转换函数 / Null+Ref（`af50462`）/ D3D11（`e551840`）/
+   GL（`4a904cb`）四端使用同一份 `encodePremultiplied()` 与同一批黄金判据。
+2. 全量构建通过；`ctest` **18/18** 全绿。用例数：`rhi_tests` 71、
+   `rhi_d3d11_tests` 11、`rhi_gl_tests` 27、`rhi_gl_present_tests` 11；T1-T7
+   全部纳入既有目标，没有新增 `add_test`。
+3. `ci.yml` / `portable.yml` / `quality.yml` 未改动；GPU 目标在 CI 中按既有
+   开关与 77-skip 契约处理。本地全量验证通过，远端 workflow 结果由既有 CI 复核。
+4. `kRgba8Unorm` 既有 G1 用例零修改且全绿；新增 G1-sRGB 只比较最终编码字节。
+5. 代码审计分轮执行（核心 / C2-C3 / C4 / C5）：无 [MUST]，[WARN] 全部修复；
+   代码审查逐轮 PASS。
+6. 回写 `docs/ui/11` RHI-D12 与 §1.3、`docs/ui/12` §1.2/E8、`docs/ui/13` §1.2、
+   `docs/status.md`、`README.md`、`docs/ui/README.md`：sRGB 落地，MSAA 继续延后。
+
+---
+
+DEPLOYED_OK
