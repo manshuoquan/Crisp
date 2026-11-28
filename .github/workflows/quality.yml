@@ -29,7 +29,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build-sanitize -G Ninja \
+          bash ci/ci_step.sh Configure cmake -S . -B build-sanitize -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF
@@ -38,11 +38,11 @@ jobs:
         run: grep -q 'fsanitize' build-sanitize/CMakeCache.txt
 
       - name: Build
-        run: cmake --build build-sanitize --parallel 2
+        run: bash ci/ci_step.sh Build cmake --build build-sanitize --parallel 2
 
       - name: Test core targets only
         run: |
-          ctest --test-dir build-sanitize --output-on-failure \
+          bash ci/ci_step.sh Test ctest --test-dir build-sanitize --output-on-failure \
             -R '^(event_tests|thread_tests|ui_tests|rhi_tests|ui6_builder_tests|ui6_golden_tests)$'
 
   matrix:
@@ -67,17 +67,18 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build-matrix-${{ matrix.compiler }}-${{ matrix.build_type }} -G Ninja \
+          bash ci/ci_step.sh Configure cmake -S . -B build-matrix-${{ matrix.compiler }}-${{ matrix.build_type }} -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF
 
       - name: Build
-        run: cmake --build build-matrix-${{ matrix.compiler }}-${{ matrix.build_type }} --parallel 2
+        run: |
+          bash ci/ci_step.sh Build cmake --build build-matrix-${{ matrix.compiler }}-${{ matrix.build_type }} --parallel 2
 
       - name: Test
         run: |
-          ctest --test-dir build-matrix-${{ matrix.compiler }}-${{ matrix.build_type }} --output-on-failure
+          bash ci/ci_step.sh Test ctest --test-dir build-matrix-${{ matrix.compiler }}-${{ matrix.build_type }} --output-on-failure
 
   repeat:
     name: Repeat flaky-sensitive targets
@@ -93,17 +94,17 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build-repeat -G Ninja \
+          bash ci/ci_step.sh Configure cmake -S . -B build-repeat -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF
 
       - name: Build
-        run: cmake --build build-repeat --parallel 2
+        run: bash ci/ci_step.sh Build cmake --build build-repeat --parallel 2
 
       - name: Repeat tests
         run: |
           cmake --version
-          ctest --test-dir build-repeat --output-on-failure \
+          bash ci/ci_step.sh Repeat ctest --test-dir build-repeat --output-on-failure \
             --repeat until-fail:5 \
             -R '^(event_tests|thread_tests|rhi_tests)$'

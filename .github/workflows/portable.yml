@@ -17,17 +17,17 @@ jobs:
           sudo apt-get install -y cmake ninja-build g++ qt6-base-dev
 
       - name: Configure
-        run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DCRISP_RHI_D3D11=OFF
-          -DCRISP_RHI_OPENGL=OFF
+        run: |
+          bash ci/ci_step.sh Configure cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCRISP_RHI_D3D11=OFF \
+            -DCRISP_RHI_OPENGL=OFF
 
       - name: Build
-        run: cmake --build build --parallel 2
+        run: bash ci/ci_step.sh Build cmake --build build --parallel 2
 
       - name: Verify offscreen CTest config
         run: grep -q 'QT_QPA_PLATFORM.*offscreen' build/CTestCustom.cmake
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: bash ci/ci_step.sh Test ctest --test-dir build --output-on-failure

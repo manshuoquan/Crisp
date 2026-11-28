@@ -162,6 +162,7 @@ P2 只做可行性评估，不纳入必需 job。若未来 MT5 调度改造需�
 | 阶段 | 文件 | 内容 |
 |------|------|------|
 | B1 | `.github/workflows/quality.yml` | 新增 sanitizers / matrix / repeat 三个 job |
+| B1a | `ci/ci_step.sh` | 包装 Configure/Build/Test，失败时把日志尾部写成 `::error::` 注解，便于匿名读取失败细节 |
 | B2 | `docs/quality/01-p2-quality-hardening.md` | 本规范，回写审查状态 |
 | B3 | `docs/status.md` | 新增 P2 路线状态 |
 | B4 | `README.md` | 补质量 CI 说明与 badge（可选） |
