@@ -4,7 +4,8 @@
 > 基线：P1 `docs/portability/01-non-win32-host-architecture.md` 已 `DEPLOYED_OK`；
 > 当前本地 Windows `ctest 18/18`，`thread_tests 58`。
 > 目标：把已落地的跨平台能力持续化，并用 sanitizer / 多配置 CI / 重复测试捕获回归。
-> 状态：架构审查 rev.2 PASS；`quality.yml` 已实现，**IMPLEMENTED_AWAITING_CI**（待 GitHub Actions 验证）。
+> 状态：架构审查 rev.2 PASS；实现/审计/审查闭合，GitHub Actions CI/Portable/Quality
+> 三个 workflow 在 `8c7724c` 全绿，**DEPLOYED_OK**。
 
 ---
 
@@ -188,8 +189,12 @@ P2 只做可行性评估，不纳入必需 job。若未来 MT5 调度改造需�
 **18/18**，`thread_tests` **58**（Debug 重复 10 次稳定）。Debug 的 4 个 affinity 用例为
 `NDEBUG` 占位（Debug 下裸 `assert` 会 abort，项目禁用 mock/death-test 框架），
 Release 覆盖降级路径；Debug 18/18 不可解读为这些契约的双份覆盖。
-Linux 侧由 `.github/workflows/portable.yml` 与 `quality.yml` 在 GitHub Actions 验证；
-本环境为 Windows，无法本地执行 ubuntu job，CI 结果以 Actions 日志为准。
+CI 证据：提交 `8c7724c` 上 `CI#11`（2m57s）、`Portable#11`（5m46s）、
+`Quality#11`（14m22s）三个 workflow 均 `completed successfully`；本环境为 Windows，
+ubuntu job 由 GitHub Actions 执行，结果以 Actions 日志为准。
+修复链：MSVC 默认生成器 → MSYS2 MINGW64；Debug `assert` 用例 → `NDEBUG` 守卫；
+缺失 `<stdexcept>` / `<climits>` → 显式 include；ASan `alloc-dealloc-mismatch`
+→ RHI core 工厂改用 `make_unique` + noexcept guard。
 
 ---
 
@@ -205,4 +210,4 @@ Linux 侧由 `.github/workflows/portable.yml` 与 `quality.yml` 在 GitHub Actio
 
 ---
 
-IMPLEMENTED_AWAITING_CI
+DEPLOYED_OK
