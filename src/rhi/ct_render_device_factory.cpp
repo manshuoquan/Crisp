@@ -4,7 +4,8 @@
 // no exception crosses the RHI boundary, including allocation failure.
 // See docs/ui/11-rhi-architecture.md section 4.1.
 
-#include <new>
+#include <memory>
+#include <utility>
 
 #include "ct_render_device.h"
 #include "ct_render_device_ref.h"
@@ -18,6 +19,21 @@
 #include "null/ct_render_device_null.h"
 
 namespace crisp::rhi {
+
+namespace {
+
+/// Allocate with matched new/delete so sanitizers do not report mismatches.
+/// No exception may cross the noexcept factory boundary.
+template <typename T, typename... Args>
+std::unique_ptr<T> makeNoThrow(Args&&... args) noexcept {
+    try {
+        return std::make_unique<T>(std::forward<Args>(args)...);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+} // namespace
 
 CtRhiError CtRenderDevice::registerSurface(const CtRhiSurfaceHandle& h,
                                            CtRhiSurfaceId& outId) noexcept {
@@ -59,18 +75,14 @@ std::unique_ptr<CtRenderDevice> createRenderDevice(
     }
 
     if (desc.api == CtRhiApi::kNull) {
-        // nothrow can still yield nullptr: report it, otherwise the caller
-        // receives "success with an empty pointer" (section 4.1 contract).
-        std::unique_ptr<CtRenderDevice> dev(
-            new (std::nothrow) CtRenderDeviceNull(desc.surfaceSize));
+        auto dev = makeNoThrow<CtRenderDeviceNull>(desc.surfaceSize);
         if (!dev)
             err = CtRhiError::kOutOfDeviceMemory;
         return dev;
     }
 
     if (desc.api == CtRhiApi::kRef) {
-        auto dev = std::unique_ptr<CtRenderDevice>(
-            new (std::nothrow) CtRenderDeviceRef(desc.surfaceSize));
+        auto dev = makeNoThrow<CtRenderDeviceRef>(desc.surfaceSize);
         if (!dev) {
             err = CtRhiError::kOutOfDeviceMemory;
             return nullptr;

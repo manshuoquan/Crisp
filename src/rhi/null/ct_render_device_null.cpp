@@ -5,11 +5,23 @@
 
 #include "ct_render_device_null.h"
 
+#include <memory>
 #include <utility>
 
 namespace crisp::rhi {
 
 namespace {
+
+/// Allocate with regular new/delete pairing so ASan sees a matched pair.
+/// Returns nullptr on allocation failure instead of propagating out of noexcept APIs.
+template <typename T, typename... Args>
+std::unique_ptr<T> makeNoThrow(Args&&... args) noexcept {
+    try {
+        return std::make_unique<T>(std::forward<Args>(args)...);
+    } catch (...) {
+        return nullptr;
+    }
+}
 
 /// Minimal CRC32 (IEEE 802.3) over the vertex stream. Deterministic, no
 /// allocation - it is a test fingerprint, not a security primitive.
@@ -99,9 +111,9 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceNull::createTexture(
         return nullptr;
     }
     err = CtRhiError::kOk;
-    // nothrow allocation can still fail: report it instead of handing back a
-    // null pointer with kOk (the factory contract is "nullptr + err").
-    auto tex = std::unique_ptr<CtRhiTexture>(new (std::nothrow) CtNullTexture(d));
+    // Allocation can still fail: report it instead of handing back a null
+    // pointer with kOk (the factory contract is "nullptr + err").
+    auto tex = makeNoThrow<CtNullTexture>(d);
     if (!tex)
         err = CtRhiError::kOutOfDeviceMemory;
     return tex;
@@ -110,7 +122,7 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceNull::createTexture(
 std::unique_ptr<CtRhiBuffer> CtRenderDeviceNull::createBuffer(
     const CtRhiBufferDesc& d, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;
-    auto buf = std::unique_ptr<CtRhiBuffer>(new (std::nothrow) CtNullBuffer(d));
+    auto buf = makeNoThrow<CtNullBuffer>(d);
     if (!buf)
         err = CtRhiError::kOutOfDeviceMemory;
     return buf;
@@ -119,7 +131,7 @@ std::unique_ptr<CtRhiBuffer> CtRenderDeviceNull::createBuffer(
 std::unique_ptr<CtRhiPipeline> CtRenderDeviceNull::createPipeline(
     const CtRhiPipelineDesc& /*d*/, CtRhiError& err) noexcept {
     err = CtRhiError::kOk;
-    auto pipe = std::unique_ptr<CtRhiPipeline>(new (std::nothrow) CtNullPipeline());
+    auto pipe = makeNoThrow<CtNullPipeline>();
     if (!pipe)
         err = CtRhiError::kOutOfDeviceMemory;
     return pipe;
