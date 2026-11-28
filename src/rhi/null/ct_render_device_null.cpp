@@ -110,6 +110,12 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceNull::createTexture(
         err = CtRhiError::kTargetSizeInvalid;
         return nullptr;
     }
+    if (d.format != CtRhiPixelFormat::kRgba8Unorm &&
+        d.format != CtRhiPixelFormat::kR8Unorm &&
+        d.format != CtRhiPixelFormat::kRgba8UnormSrgb) {
+        err = CtRhiError::kUnsupportedFormat;
+        return nullptr;
+    }
     err = CtRhiError::kOk;
     // Allocation can still fail: report it instead of handing back a null
     // pointer with kOk (the factory contract is "nullptr + err").
@@ -129,7 +135,15 @@ std::unique_ptr<CtRhiBuffer> CtRenderDeviceNull::createBuffer(
 }
 
 std::unique_ptr<CtRhiPipeline> CtRenderDeviceNull::createPipeline(
-    const CtRhiPipelineDesc& /*d*/, CtRhiError& err) noexcept {
+    const CtRhiPipelineDesc& d, CtRhiError& err) noexcept {
+    // RHI7/T7: an unknown format must fail at the boundary, never be silently
+    // treated as UNORM.
+    if (d.colorFormat != CtRhiPixelFormat::kRgba8Unorm &&
+        d.colorFormat != CtRhiPixelFormat::kR8Unorm &&
+        d.colorFormat != CtRhiPixelFormat::kRgba8UnormSrgb) {
+        err = CtRhiError::kUnsupportedFormat;
+        return nullptr;
+    }
     err = CtRhiError::kOk;
     auto pipe = makeNoThrow<CtNullPipeline>();
     if (!pipe)
@@ -138,7 +152,7 @@ std::unique_ptr<CtRhiPipeline> CtRenderDeviceNull::createPipeline(
 }
 
 CtRhiError CtRenderDeviceNull::beginFrame(
-    CtRhiTexture* /*colorTarget*/) noexcept {
+    CtRhiTexture* colorTarget) noexcept {
     // Thread guard (AGENTS.md principle 4): the device belongs to the thread
     // that created it. Release builds degrade to an error, not a crash.
     if (!m_affinity.assertSameThread())
@@ -149,6 +163,8 @@ CtRhiError CtRenderDeviceNull::beginFrame(
         m_failBeginFrame = false;
         return CtRhiError::kDeviceCreationFailed;
     }
+    m_capturedFormat = colorTarget ? colorTarget->desc().format
+                                   : CtRhiPixelFormat::kRgba8Unorm;
     m_vertices.clear();
     m_draws.clear();
     ++m_beginFrames;
@@ -246,6 +262,12 @@ const CtRhiDrawCmd* CtRenderDeviceNull::capturedDraws(
     std::size_t& count) const noexcept {
     count = m_draws.size();
     return m_draws.empty() ? nullptr : m_draws.data();
+}
+
+CtRhiPixelFormat CtRenderDeviceNull::capturedFormatForTest() const noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiPixelFormat::kRgba8Unorm;
+    return m_capturedFormat;
 }
 
 } // namespace crisp::rhi

@@ -193,7 +193,8 @@ std::unique_ptr<CtRhiTexture> CtRenderDeviceRef::createTexture(
         return nullptr;
     }
     if (d.format != CtRhiPixelFormat::kRgba8Unorm &&
-        d.format != CtRhiPixelFormat::kR8Unorm) {
+        d.format != CtRhiPixelFormat::kR8Unorm &&
+        d.format != CtRhiPixelFormat::kRgba8UnormSrgb) {
         err = CtRhiError::kUnsupportedFormat;
         return nullptr;
     }
@@ -223,6 +224,14 @@ std::unique_ptr<CtRhiBuffer> CtRenderDeviceRef::createBuffer(
 
 std::unique_ptr<CtRhiPipeline> CtRenderDeviceRef::createPipeline(
     const CtRhiPipelineDesc& d, CtRhiError& err) noexcept {
+    // RHI7: reject unknown formats at the boundary instead of silently
+    // treating them as UNORM (T7).
+    if (d.colorFormat != CtRhiPixelFormat::kRgba8Unorm &&
+        d.colorFormat != CtRhiPixelFormat::kR8Unorm &&
+        d.colorFormat != CtRhiPixelFormat::kRgba8UnormSrgb) {
+        err = CtRhiError::kUnsupportedFormat;
+        return nullptr;
+    }
     try {
         err = CtRhiError::kOk;
         return std::unique_ptr<CtRhiPipeline>(new CtRefPipeline(d));
@@ -233,13 +242,15 @@ std::unique_ptr<CtRhiPipeline> CtRenderDeviceRef::createPipeline(
 }
 
 CtRhiError CtRenderDeviceRef::beginFrame(
-    CtRhiTexture* /*colorTarget*/) noexcept {
+    CtRhiTexture* colorTarget) noexcept {
     // Thread guard: the device belongs to its creating thread.
     if (!m_affinity.assertSameThread())
         return CtRhiError::kNotInitialized;
     if (m_inFrame)
         return CtRhiError::kResourceLimit; // re-entrant frame
     // The target persists: NO clear here (section 4A.3).
+    m_targetFormat = colorTarget ? colorTarget->desc().format
+                                 : CtRhiPixelFormat::kRgba8Unorm;
     m_vertices.clear();
     m_streamBase = nullptr;
     m_streamCount = 0;
@@ -257,6 +268,10 @@ CtRhiError CtRenderDeviceRef::uploadVertices(const CtRhiVertex* verts,
         return CtRhiError::kResourceLimit;
     try {
         m_vertices.assign(verts, verts + count); // one segment at a time
+        if (m_targetFormat == CtRhiPixelFormat::kRgba8UnormSrgb) {
+            for (auto& vertex : m_vertices)
+                vertex.rgba = encodePremultiplied(vertex.rgba);
+        }
         m_streamBase = m_vertices.data();
         m_streamCount = count;
     } catch (...) {
@@ -479,13 +494,23 @@ CtRhiError CtRenderDeviceRef::readRenderTarget(CtRhiReadback& out) noexcept {
     out.pixels = m_target.data();
     out.width = m_size.width;
     out.height = m_size.height;
-    out.format = CtRhiPixelFormat::kRgba8Unorm;
+    // RHI7: only an explicit sRGB target changes the reported format.
+    // kR8Unorm color targets keep the legacy RGBA8 report (D4).
+    out.format = m_targetFormat == CtRhiPixelFormat::kRgba8UnormSrgb
+                     ? CtRhiPixelFormat::kRgba8UnormSrgb
+                     : CtRhiPixelFormat::kRgba8Unorm;
     out.bytesPerRow = bytesPerRow();
     return CtRhiError::kOk;
 }
 
 const std::uint8_t* CtRenderDeviceRef::pixels() const noexcept {
     return m_target.empty() ? nullptr : m_target.data();
+}
+
+CtRhiPixelFormat CtRenderDeviceRef::capturedFormatForTest() const noexcept {
+    if (!m_affinity.assertSameThread())
+        return CtRhiPixelFormat::kRgba8Unorm;
+    return m_targetFormat;
 }
 
 } // namespace crisp::rhi

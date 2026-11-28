@@ -86,6 +86,9 @@ public:
     std::size_t bytesPerRow() const noexcept {
         return static_cast<std::size_t>(m_size.width) * 4u;
     }
+    /// Format of the color target used by the most recent beginFrame.
+    /// Owner-thread only; a foreign call is refused by the device affinity.
+    CtRhiPixelFormat capturedFormatForTest() const noexcept;
 
 private:
     /// Rasterize one triangle (barycentric UV + colour interpolation,
@@ -114,6 +117,7 @@ private:
     std::vector<CtRhiVertex> m_vertices;
     CtRhiVertex* m_streamBase = nullptr; ///< device-owned stream, set per segment
     std::uint32_t m_streamCount = 0;
+    CtRhiPixelFormat m_targetFormat = CtRhiPixelFormat::kRgba8Unorm;
     bool m_inFrame = false;
 };
 

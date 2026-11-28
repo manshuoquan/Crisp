@@ -60,6 +60,9 @@ public:
     std::uint32_t capturedVertexCrc() const noexcept;
     /// The draw commands of the last frame.
     const CtRhiDrawCmd* capturedDraws(std::size_t& count) const noexcept;
+    /// Format of the color target used by the most recent beginFrame.
+    /// Owner-thread only; a foreign call is refused by the device affinity.
+    CtRhiPixelFormat capturedFormatForTest() const noexcept;
     /// Frame bookkeeping.
     std::uint32_t beginFrameCount() const noexcept { return m_beginFrames; }
     std::uint32_t endFrameCount() const noexcept { return m_endFrames; }
@@ -90,6 +93,7 @@ private:
     CtRhiRect m_lastDirtyHint{};
 
     bool m_inFrame = false;
+    CtRhiPixelFormat m_capturedFormat = CtRhiPixelFormat::kRgba8Unorm;
     bool m_failBeginFrame = false;
     bool m_failPresent = false;
     bool m_failCreateTexture = false;

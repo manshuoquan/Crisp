@@ -7,6 +7,7 @@
 //
 // Hand-written test doubles, no mock framework (project rule).
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -70,6 +71,62 @@ void readPixel(const CtRenderDeviceRef& dev, int x, int y,
     out[1] = p[idx + 1];
     out[2] = p[idx + 2];
     out[3] = p[idx + 3];
+}
+
+constexpr int kQuadSize = 8;
+constexpr std::size_t kQuadBytes =
+    static_cast<std::size_t>(kQuadSize) * kQuadSize * 4u;
+
+/// Render a full-target quad into the requested format and return every
+/// byte. Shared by the G1 / G1-sRGB byte tests (RHI7).
+void renderFullQuad8x8(CtRhiPixelFormat format, std::uint32_t rgba,
+                       std::uint8_t out[kQuadBytes]) {
+    CtRenderDeviceRef dev(CtRhiSize{kQuadSize, kQuadSize});
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = kQuadSize;
+    td.height = kQuadSize;
+    td.format = format;
+    td.renderTarget = true;
+    auto target = dev.createTexture(td, err);
+    CtRhiPipelineDesc pd;
+    pd.colorFormat = format;
+    auto pipe = dev.createPipeline(pd, err);
+    EXPECT_TRUE(target != nullptr);
+    EXPECT_TRUE(pipe != nullptr);
+
+    CtRhiVertex quad[6];
+    makeQuad(quad, 0, 0, kQuadSize, kQuadSize, rgba);
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(target.get())),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, kQuadSize, kQuadSize};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    const std::uint8_t* pixels = dev.pixels();
+    EXPECT_TRUE(pixels != nullptr);
+    if (pixels)
+        std::copy(pixels, pixels + kQuadBytes, out);
+}
+
+/// Centre pixel of renderFullQuad8x8(), used by the single-pixel cases.
+void renderFullQuadPixel(CtRhiPixelFormat format, std::uint32_t rgba,
+                         std::uint8_t out[4]) {
+    std::uint8_t all[kQuadBytes] = {};
+    renderFullQuad8x8(format, rgba, all);
+    const std::size_t idx =
+        (static_cast<std::size_t>(kQuadSize / 2) * kQuadSize + kQuadSize / 2) *
+        4u;
+    out[0] = all[idx];
+    out[1] = all[idx + 1];
+    out[2] = all[idx + 2];
+    out[3] = all[idx + 3];
 }
 
 } // namespace
@@ -467,4 +524,159 @@ TEST_CASE(rhi_ref_draw_outside_a_frame_is_ignored)
     std::uint8_t px[4];
     readPixel(dev, 4, 4, px);
     EXPECT_EQ(px[3], 0);
+}
+
+TEST_CASE(rhi7_ref_captures_the_color_target_format)
+{
+    CtRenderDeviceRef dev(CtRhiSize{16, 16});
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = 16;
+    td.height = 16;
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    td.renderTarget = true;
+    auto target = dev.createTexture(td, err);
+    EXPECT_TRUE(target != nullptr);
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(target.get())),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+}
+
+TEST_CASE(rhi7_ref_srgb_encoding_is_deterministic_for_alpha_levels)
+{
+    std::uint8_t px[4] = {};
+
+    // alpha=0: the premultiplied source is fully transparent, so the target
+    // keeps its zero clear.
+    renderFullQuadPixel(CtRhiPixelFormat::kRgba8UnormSrgb,
+                        packRgba(64, 64, 64, 0), px);
+    EXPECT_EQ(px[0], 0);
+    EXPECT_EQ(px[1], 0);
+    EXPECT_EQ(px[2], 0);
+    EXPECT_EQ(px[3], 0);
+
+    // alpha=64: un-premultiply saturates then re-premultiply reproduces 64.
+    renderFullQuadPixel(CtRhiPixelFormat::kRgba8UnormSrgb,
+                        packRgba(64, 64, 64, 64), px);
+    EXPECT_EQ(px[0], 64);
+    EXPECT_EQ(px[1], 64);
+    EXPECT_EQ(px[2], 64);
+    EXPECT_EQ(px[3], 64);
+
+    // alpha=255: the opaque path stores the encoded byte verbatim.
+    renderFullQuadPixel(CtRhiPixelFormat::kRgba8UnormSrgb,
+                        packRgba(255, 255, 255, 255), px);
+    EXPECT_EQ(px[0], 255);
+    EXPECT_EQ(px[1], 255);
+    EXPECT_EQ(px[2], 255);
+    EXPECT_EQ(px[3], 255);
+}
+
+TEST_CASE(rhi7_ref_g1_srgb_golden_bytes)
+{
+    // Golden table values from docs/ui/15 section D1 (T3). Every covered
+    // byte must match, not just the centre pixel.
+    std::uint8_t all[kQuadBytes] = {};
+    renderFullQuad8x8(CtRhiPixelFormat::kRgba8UnormSrgb,
+                      packRgba(64, 100, 128, 255), all);
+    for (std::size_t i = 0; i < kQuadBytes; i += 4u) {
+        EXPECT_EQ(all[i], 137);
+        EXPECT_EQ(all[i + 1], 168);
+        EXPECT_EQ(all[i + 2], 188);
+        EXPECT_EQ(all[i + 3], 255);
+    }
+}
+
+TEST_CASE(rhi7_ref_unorm_path_is_unchanged)
+{
+    // T6: the legacy G1 path must never apply sRGB encoding.
+    std::uint8_t px[4] = {};
+    renderFullQuadPixel(CtRhiPixelFormat::kRgba8Unorm,
+                        packRgba(64, 100, 128, 255), px);
+    EXPECT_EQ(px[0], 64);
+    EXPECT_EQ(px[1], 100);
+    EXPECT_EQ(px[2], 128);
+    EXPECT_EQ(px[3], 255);
+}
+
+TEST_CASE(rhi7_ref_readback_reports_the_target_format)
+{
+    CtRenderDeviceRef dev(CtRhiSize{8, 8});
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = 8;
+    td.height = 8;
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    td.renderTarget = true;
+    auto target = dev.createTexture(td, err);
+    auto pipe = dev.createPipeline(CtRhiPipelineDesc{}, err);
+
+    CtRhiVertex quad[6];
+    makeQuad(quad, 0, 0, 8, 8, packRgba(64, 64, 64, 255));
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(target.get())),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.uploadVertices(quad, 6)),
+              static_cast<int>(CtRhiError::kOk));
+    CtRhiDrawCmd cmd;
+    cmd.pipeline = pipe.get();
+    cmd.vertexCount = 6;
+    cmd.scissor = CtRhiRect{0, 0, 8, 8};
+    dev.draw(&cmd, 1);
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    CtRhiReadback rb;
+    EXPECT_EQ(static_cast<int>(dev.readRenderTarget(rb)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(rb.format),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
+    EXPECT_EQ(rb.pixels[0],
+              crisp::rhi::linearToSrgb8(static_cast<std::uint8_t>(64)));
+}
+
+TEST_CASE(rhi7_ref_rejects_unknown_formats_without_partial_state)
+{
+    CtRenderDeviceRef dev(CtRhiSize{8, 8});
+    CtRhiError err = CtRhiError::kOk;
+
+    CtRhiPipelineDesc pd;
+    pd.colorFormat = static_cast<CtRhiPixelFormat>(99);
+    auto pipe = dev.createPipeline(pd, err);
+    EXPECT_TRUE(pipe == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kUnsupportedFormat));
+
+    CtRhiTextureDesc bad;
+    bad.width = 8;
+    bad.height = 8;
+    bad.format = static_cast<CtRhiPixelFormat>(99);
+    auto badTex = dev.createTexture(bad, err);
+    EXPECT_TRUE(badTex == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kUnsupportedFormat));
+
+    // T7: neither failure may change the observed target format.
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+
+    CtRhiTextureDesc td;
+    td.width = 8;
+    td.height = 8;
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    auto tex = dev.createTexture(td, err);
+    EXPECT_TRUE(tex != nullptr);
+    EXPECT_EQ(static_cast<int>(err), static_cast<int>(CtRhiError::kOk));
 }

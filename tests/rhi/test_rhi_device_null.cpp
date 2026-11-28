@@ -24,6 +24,7 @@ using crisp::rhi::CtRhiDrawCmd;
 using crisp::rhi::CtRhiError;
 using crisp::rhi::CtRhiFeature;
 using crisp::rhi::CtRhiPipelineDesc;
+using crisp::rhi::CtRhiPixelFormat;
 using crisp::rhi::CtRhiRect;
 using crisp::rhi::CtRhiSize;
 using crisp::rhi::CtRhiSurfaceHandle;
@@ -373,4 +374,60 @@ TEST_CASE(rhi7_encode_premultiplied_golden)
     EXPECT_EQ(crisp::rhi::encodePremultiplied(0x80000080u), 0x80000080u);
     EXPECT_EQ(crisp::rhi::encodePremultiplied(0x40202020u), 0x402F2F2Fu);
     EXPECT_EQ(crisp::rhi::encodePremultiplied(0x40808080u), 0x40404040u);
+}
+
+TEST_CASE(rhi7_null_captures_the_color_target_format)
+{
+    CtRenderDeviceNull dev(CtRhiSize{16, 16});
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = 16;
+    td.height = 16;
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    td.renderTarget = true;
+    auto target = dev.createTexture(td, err);
+    EXPECT_TRUE(target != nullptr);
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(target.get())),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+
+    EXPECT_EQ(static_cast<int>(dev.beginFrame(nullptr)),
+              static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+    EXPECT_EQ(static_cast<int>(dev.endFrame()),
+              static_cast<int>(CtRhiError::kOk));
+}
+
+TEST_CASE(rhi7_null_rejects_unknown_formats_without_partial_state)
+{
+    CtRenderDeviceNull dev(CtRhiSize{8, 8});
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = 8;
+    td.height = 8;
+    td.format = static_cast<CtRhiPixelFormat>(99);
+    auto tex = dev.createTexture(td, err);
+    EXPECT_TRUE(tex == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kUnsupportedFormat));
+
+    CtRhiPipelineDesc pd;
+    pd.colorFormat = static_cast<CtRhiPixelFormat>(99);
+    auto pipe = dev.createPipeline(pd, err);
+    EXPECT_TRUE(pipe == nullptr);
+    EXPECT_EQ(static_cast<int>(err),
+              static_cast<int>(CtRhiError::kUnsupportedFormat));
+
+    // T7: a rejected resource must leave no observable state behind.
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
+    EXPECT_EQ(dev.beginFrameCount(), 0u);
+    EXPECT_EQ(dev.endFrameCount(), 0u);
 }
