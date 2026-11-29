@@ -154,6 +154,11 @@ UI 与生成器测试是确定性的，不重复，避免浪费 CI 时间。
 
 任一 Windows 回归失败均视为 P2 阻塞。
 
+补充（2026-11-29）：Quality #20 的 `clang / Debug` 矩阵曾因 `thread_tests`
+时序抖动失败（`globalPopCalls` 对照与任务内 `steals>0` 轮询）。本轮已按
+`docs/threading/04` rev.7 改为 gate 确定化 + 主线程终态汇合；本地 Release/Debug
+各连续 20 次 `thread_tests` 全绿。
+
 ### D7：TSan 边界
 
 TSan 对 Qt/OpenGL/Winpthread 兼容噪声较多，且当前主线在 Windows 使用 MinGW 8.1。

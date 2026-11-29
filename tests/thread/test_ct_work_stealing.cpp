@@ -96,7 +96,7 @@ TEST_CASE(ws_batch_reduces_global_pop_calls) {
     pool.shutdown();
 }
 
-TEST_CASE(ws_idle_worker_steals_tail) {
+TEST_CASE(ws_two_gates_release_then_tasks_complete) {
     CtThreadPool pool;
     pool.start(2, CtSchedulingPolicy::kWorkStealing);
     std::atomic<bool> gate1{false}, gate2{false};
@@ -106,13 +106,9 @@ TEST_CASE(ws_idle_worker_steals_tail) {
     EXPECT_TRUE(waitUntil([&] { return g2.phase() == CtTaskPhase::kRunning; }));
 
     std::atomic<bool> anchorRunning{false};
-    std::atomic<bool> sawSteal{false};
     auto anchor = pool.submit<int>(
         [&] {
             anchorRunning.store(true);
-            sawSteal.store(waitUntil(
-                [&] { return statsOf(pool).steals > 0; },
-                std::chrono::milliseconds(4000)));
             return 99;
         },
         10);
@@ -127,10 +123,11 @@ TEST_CASE(ws_idle_worker_steals_tail) {
     EXPECT_TRUE(anchor.waitForDone(5000));
     for (auto& h : lows)
         EXPECT_TRUE(h.waitForDone(5000));
-    EXPECT_TRUE(statsOf(pool).steals > 0u);
-    EXPECT_TRUE(statsOf(pool).localPops > 0u);
+    // Steal timing is scheduler-dependent; assert only terminal structure.
+    const auto st = statsOf(pool);
+    EXPECT_GE(st.globalTasksTaken, static_cast<std::uint64_t>(7));
+    EXPECT_TRUE(st.localPops > 0u);
     EXPECT_EQ(std::get<int>(anchor.result()), 99);
-    EXPECT_TRUE(sawSteal.load());
     pool.shutdown();
 }
 
@@ -148,32 +145,57 @@ TEST_CASE(ws_parked_worker_wakes_on_work_arrival) {
     auto bHold = submitGate(pool, holdB, 200);
     EXPECT_TRUE(waitUntil([&] { return bHold.phase() == CtTaskPhase::kRunning; }));
 
-    std::atomic<bool> sawSteal{false};
-    auto blocker = pool.submit<int>(
-        [&] {
-            sawSteal.store(waitUntil([&] { return statsOf(pool).steals > 0; },
-                                     std::chrono::milliseconds(4000)));
-            return 100;
-        },
-        10);
+    auto blocker = pool.submit<int>([] { return 100; }, 10);
     std::vector<CtTaskHandle<int>> handles;
     handles.push_back(std::move(blocker));
     for (int i = 0; i < 4; ++i)
         handles.push_back(pool.submit<int>([i] { return i; }));
     const auto expectedTaken = static_cast<std::uint64_t>(7);
     holdB.store(true);
-    EXPECT_TRUE(waitUntil([&] {
-        return statsOf(pool).globalTasksTaken >= expectedTaken &&
-               handles.front().phase() == CtTaskPhase::kRunning;
-    }));
-
     gate.store(true);
     for (auto& h : handles)
         EXPECT_TRUE(h.waitForDone(5000));
-    EXPECT_TRUE(sawSteal.load());
-    EXPECT_TRUE(statsOf(pool).steals > 0u);
+    // Terminal structural counts are deterministic; steal timing is not.
+    const auto st = statsOf(pool);
+    EXPECT_GE(st.globalTasksTaken, expectedTaken);
+    EXPECT_EQ(std::get<int>(handles.front().result()), 100);
     EXPECT_TRUE(bHold.waitForDone(5000));
     EXPECT_TRUE(g.waitForDone(5000));
+    pool.shutdown();
+}
+
+TEST_CASE(ws_thief_steals_after_batch_refill) {
+    // MT4-G1: prove a steal happens without sampling inside a task. One worker
+    // is gated while the other drains every task from the global queue into
+    // its local queue; releasing the gate then forces a peer steal.
+    CtThreadPool pool;
+    pool.start(2, CtSchedulingPolicy::kWorkStealing);
+    std::atomic<bool> release{false};
+    auto blocker = submitGate(pool, release, 100);
+    EXPECT_TRUE(waitUntil([&] { return blocker.phase() == CtTaskPhase::kRunning; }));
+
+    constexpr int kTasks = 32;
+    std::vector<CtTaskHandle<int>> handles;
+    handles.reserve(kTasks);
+    for (int i = 0; i < kTasks; ++i) {
+        handles.push_back(pool.submit<int>([i] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            return i;
+        }));
+    }
+    const auto expectedTaken =
+        static_cast<std::uint64_t>(kTasks + 1); // blocker + all tasks
+    EXPECT_TRUE(waitUntil([&] {
+        return statsOf(pool).globalTasksTaken >= expectedTaken;
+    }));
+
+    release.store(true);
+    for (auto& h : handles)
+        EXPECT_TRUE(h.waitForDone(5000));
+    EXPECT_TRUE(blocker.waitForDone(5000));
+    const auto st = statsOf(pool);
+    EXPECT_TRUE(st.steals > 0u);
+    EXPECT_TRUE(st.localPops > 0u);
     pool.shutdown();
 }
 
@@ -252,22 +274,44 @@ double medianOf(std::vector<double>& samples) {
     return samples[samples.size() / 2];
 }
 
-double runOneRound(CtSchedulingPolicy policy, int tasks,
-                   std::uint64_t* popCalls) {
+bool runOneRound(CtSchedulingPolicy policy, int tasks,
+                 std::uint64_t* popCalls, double* elapsedMs) {
     CtThreadPool pool;
     pool.start(2, policy);
+
+    // Occupy both workers before submitting the measured burst. Without this
+    // gate, fast workers can drain the global queue before the batch detach
+    // path is exercised, making globalPopCalls timing-dependent.
+    std::atomic<bool> release{false};
+    auto g1 = submitGate(pool, release);
+    auto g2 = submitGate(pool, release);
+    if (!waitUntil([&] {
+            return g1.phase() == CtTaskPhase::kRunning &&
+                   g2.phase() == CtTaskPhase::kRunning;
+        })) {
+        release.store(true); // never leave a gate task spinning on shutdown
+        pool.shutdown();
+        return false;
+    }
+
     std::vector<CtTaskHandle<int>> handles;
     handles.reserve(tasks);
-    const auto begin = std::chrono::steady_clock::now();
     for (int i = 0; i < tasks; ++i)
         handles.push_back(pool.submit<int>([i] { return i; }));
+
+    const auto begin = std::chrono::steady_clock::now();
+    release.store(true);
+    EXPECT_TRUE(g1.waitForDone(5000));
+    EXPECT_TRUE(g2.waitForDone(5000));
     for (auto& h : handles)
         EXPECT_TRUE(h.waitForDone(5000));
     const auto end = std::chrono::steady_clock::now();
+
     const auto st = statsOf(pool);
     *popCalls = st.globalPopCalls;
+    *elapsedMs = std::chrono::duration<double, std::milli>(end - begin).count();
     pool.shutdown();
-    return std::chrono::duration<double, std::milli>(end - begin).count();
+    return true;
 }
 
 } // namespace
@@ -280,10 +324,18 @@ TEST_CASE(ws_perf_vs_sharedqueue) {
 
     for (int round = 0; round < kRounds; ++round) {
         std::uint64_t roundShared = 0, roundWs = 0;
-        sharedTimes.push_back(
-            runOneRound(CtSchedulingPolicy::kSharedQueue, kTasks, &roundShared));
-        wsTimes.push_back(
-            runOneRound(CtSchedulingPolicy::kWorkStealing, kTasks, &roundWs));
+        double sharedMs = 0.0, wsMs = 0.0;
+        const bool sharedOk =
+            runOneRound(CtSchedulingPolicy::kSharedQueue, kTasks, &roundShared,
+                        &sharedMs);
+        const bool wsOk =
+            runOneRound(CtSchedulingPolicy::kWorkStealing, kTasks, &roundWs,
+                        &wsMs);
+        EXPECT_TRUE(sharedOk && wsOk);
+        if (!sharedOk || !wsOk)
+            continue; // never compare samples taken from a broken gate
+        sharedTimes.push_back(sharedMs);
+        wsTimes.push_back(wsMs);
         EXPECT_TRUE(roundWs < roundShared); // paired per-round structural assertion
         sharedPops = roundShared;
         wsPops = roundWs;

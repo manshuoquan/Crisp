@@ -1,10 +1,11 @@
 # CRISP 多线程架构规范：MT4 work-stealing 队列 + `CtPromise<T>`
 
-> 版本：**rev.6**（rev.5 已实现；本版回写 winpthread 条件变量死锁规避与测试同步点修订）。
+> 版本：**rev.7**（rev.6 已实现；本版回写 clang/Debug 抖动修复：gate 批取确定化、
+> 删除任务内 steal 轮询、以终态结构计数与独立确定性用例覆盖 MT4-G1）。
 > 基线：`03-rewrite-proposal.md` §4 `:213` 的 MT4 条目
 > `work-stealing 队列 / CtPromise<T>（可选）`，验收「性能对比 + 单测」。
 > MT1-MT3 已落地（thread_tests 全绿），本规范只定义 MT4 增量。
-> 状态：架构审查 rev.5 PASS；rev.6 实现/审计/审查闭合，**DEPLOYED_OK**。
+> 状态：架构审查 rev.5 PASS；rev.6 实现/审计/审查闭合；rev.7 反抖动测试回写，`DEPLOYED_OK`。
 
 ---
 
@@ -489,16 +490,21 @@ if (m_task->isPromiseTask()) {
 
 #### D7.1 `ws_perf_vs_sharedqueue`
 
-2 worker、512 个短任务；**紧凑提交**（不放 sleep / barrier，使 batch detach 生效）；**每种策略各跑 21 轮**（V5），轮间销毁池。每一轮都断言结构计数与结果：`globalPopCalls < shared.globalPopCalls`（按轮配对比较）、各自 `globalTasksTaken == 512`、结果集一致。墙钟取每种策略 21 轮的**中位数**，仅 `printf` 打印供人工阅读，不设阈值；同步用 `waitForDone(5000)`。
+2 worker、512 个短任务；每轮先提交两个 gate 占住全部 worker，等两者 `kRunning` 后
+再紧凑提交任务并同时释放 gate，使 batch detach 必然发生（rev.7：原“不放 barrier”
+的做法在 clang/Debug 下会因 worker 抢先排空全局队列而抖动）；gate 汇合失败时提前
+返回，不在坏前提下采样。每种策略各跑 21 轮，轮间销毁池。每轮断言
+`globalPopCalls < shared.globalPopCalls`（按轮配对比较）。墙钟取 21 轮**中位数**，
+仅 `printf` 打印供人工阅读，不设阈值；同步用 `waitForDone(5000)`。
 
-#### D7.2 `ws_idle_worker_steals_tail`（确定性双 gate）
+#### D7.2 `ws_two_gates_release_then_tasks_complete`（确定性双 gate）
 
-1. 启动 2 worker WS 池。
-2. **逐个**提交最高优先级 gate1/gate2，各自等到 `kRunning`（gate1 占住 worker A，gate2 必由 worker B 执行）。
-3. 提交 anchor（priority=10，等待 `stats.steals > 0`，有界超时）+ 4 个低优先级任务；两 worker 被占住，5 任务滞留全局。
-4. 置 `gate1=true` → A 批取全部 5 个（`kBatchSize=8 > 5`），执行 anchor，4 个留在 A 本地；轮询 anchor `kRunning`。
-5. 置 `gate2=true` → B 空闲，全局空、本地空 → steal A 本地队尾；`trySteal` 持锁递增计数，`copySchedulingStats()` 立即可见；anchor 观察到后返回。
-6. 等 5 个任务完成；断言 `steals>0`、`localPops>0`、结果全对。
+1. 启动 2 worker WS 池；**逐个**提交最高优先级 gate1/gate2，各自等到 `kRunning`。
+2. 提交 anchor（priority=10）+ 4 个低优先级任务；两 worker 被占住，5 任务滞留全局。
+3. 置 `gate1=true` → A 批取任务并运行 anchor；轮询 anchor `kRunning` 后置 `gate2=true`。
+4. 等全部任务完成；断言终态结构计数 `globalTasksTaken >= 7`、`localPops > 0`、
+   anchor 结果正确（rev.7：删除任务内 4 秒 `steals>0` 轮询；steal 的**正向证明**
+   移到 D7.4 的主线程确定性汇合）。
 
 #### D7.3 `ws_parked_worker_wakes_on_work_arrival`（T1/U1/U2/W4：验证轮询唤醒端到端契约）
 
@@ -507,12 +513,23 @@ if (m_task->isPromiseTask()) {
 1. 启动 2 worker WS 池。提交 gate1（priority=100）并等到 `kRunning`，占住 worker A。
 2. B 无工作 → 进入 `waitForPoolWork()` 的 polling sleep：轮询 `stats.idleParked >= 1`，记录 `sawParked`。
 3. 提交 `bHold`（priority=200，阻塞在 `holdB`）占住刚醒来的 B，等其 `kRunning`。此时 A/B 都被占住。
-4. 提交 blocker（priority=10，内部等待 `stats.steals > 0`）+ 4 个低优先级任务，共 5 个任务滞留全局队列。
-5. `holdB=true`；等 `globalTasksTaken >= 7`（gate1 + bHold + 5 任务）且 blocker 为 `kRunning`。这证明 B 已批取 5 个任务、其中 4 个低优先级任务留在 B 本地。
-6. 置 `gate1=true` → A 空闲，本地/全局皆空 → `tryStealFromPeers` 命中 B 本地队尾；blocker 观察到 `steals > 0` 后返回。
-7. 等全部任务完成；断言 `sawParked`、`steals > 0`、结果全对。
+4. 提交 blocker（priority=10）+ 4 个低优先级任务，共 5 个任务滞留全局队列。
+5. `holdB=true` 与 `gate1=true`；等全部任务完成（rev.7：删除“等 blocker 为
+   `kRunning`”与任务内 `steals>0` 轮询，两者都依赖调度时序）。
+6. 断言 `sawParked`、终态 `globalTasksTaken >= 7`、blocker 结果与其它任务结果全对。
+   steal 的正向证明由 D7.4 承担。
 
 **保护边界（W1/W4，如实界定）**：轮询实现没有 CV notify 语义，本用例只验证「polling-sleep worker 在 generation 变化后有界醒来、批取并允许同伴 steal」的端到端契约。`hasAnyWork()` 覆盖本地队列，使同伴本地非空时 worker 不进入 idle sleep；该结构性不变量由 D4.3 与 D7.2 保证，不依赖本用例做回归区分。
+
+#### D7.4 `ws_thief_steals_after_batch_refill`（rev.7：MT4-G1 正向 steal 证明）
+
+1. 启动 2 worker WS 池；提交 gate（priority=100）占住 worker A，等 `kRunning`。
+2. 提交 32 个各 `sleep_for(2ms)` 的任务；A 仍被占住，B 分批把全部任务从全局
+   队列搬入本地队列。
+3. 主线程 `waitUntil(globalTasksTaken >= 33)`（gate + 32 任务）后才释放 gate；
+   此时全局队列已空、B 本地仍有任务。
+4. 等全部任务完成；断言终态 `steals > 0`、`localPops > 0`。采样全部在主线程
+   做，不依赖任务内轮询，因此在 clang/Debug 下仍是确定性汇合。
 
 ---
 
@@ -558,8 +575,9 @@ if (m_task->isPromiseTask()) {
 |------|------|
 | `ws_single_worker_priority_preserved` | 高优先级先执行 |
 | `ws_batch_reduces_global_pop_calls` | `globalPopCalls < tasks`，`globalTasksTaken == tasks` |
-| `ws_idle_worker_steals_tail` | D7.2；`steals>0`，5 结果全对 |
-| `ws_parked_worker_wakes_on_work_arrival` | D7.3；parked worker 被工作到达唤醒并最终 steal |
+| `ws_two_gates_release_then_tasks_complete` | D7.2；终态 `globalTasksTaken>=7`、`localPops>0`，结果全对 |
+| `ws_parked_worker_wakes_on_work_arrival` | D7.3；`sawParked` + 终态 `globalTasksTaken>=7`，结果全对 |
+| `ws_thief_steals_after_batch_refill` | D7.4；主线程确定性汇合后 `steals>0`、`localPops>0` |
 | `ws_cancel_task_in_local_queue` | handle 析构取消本地队列任务，从未运行 |
 | `ws_shutdown_drains_local_queues` | 本地尚有任务时 shutdown，全部完成 |
 | `ws_shared_policy_has_no_steal` | `kSharedQueue` `steals==0`，结果一致 |
