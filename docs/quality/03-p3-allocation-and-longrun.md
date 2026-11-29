@@ -1,6 +1,6 @@
 # C：分配与长稳门禁（2026-11-29）
 
-> 版本：**rev.1（实现回写，本地验证通过，待远端 CI 复核）**
+> 版本：**rev.2（远端 CI 部分通过；因无关 thread_tests 抖动暂不回写 DEPLOYED_OK）**
 > 基线：P3 GPU CI `docs/quality/02` 已推送；RHI7 `docs/ui/15` `DEPLOYED_OK`。
 > 目标：把“热路径零堆分配”和“格式切换长稳”固化为可重复的测试门禁，
 > 不引入 benchmark 二进制、不设置依赖机器速度的耗时阈值。
@@ -42,8 +42,12 @@
    after → `EXPECT_EQ(after - before, 0u)` 模式。
 2. 本地验证：`rhi_tests` 74/74；全量 `ctest` 18/18；`rhi_tests` 连续
    5 次 `--repeat until-fail:5` 全绿。
-3. 远端 `quality.yml` repeat job 结果待 GitHub Actions 复核。
+3. 远端 CI（`061d42a`）：CI #20（run `46225056757`）与 Portable #20
+   （run `46225056796`）SUCCESS；Quality #20（run `46225056789`）FAILURE，
+   原因是 `clang / Debug` 矩阵 job 的 `thread_tests` 抖动（ctest exit 8），
+   与本轮 RHI 测试改动无关（未触碰 `tests/thread/`）。C 的 repeat job 本身在该
+   run 中通过，但按“CI 全绿才回写”的约定暂不标记 `DEPLOYED_OK`。
 
 ---
 
-LOCAL_OK_AWAITING_CI
+CI_BLOCKED_BY_UNRELATED_FLAKE

@@ -1,6 +1,6 @@
 # P3：GPU CI 实机覆盖（2026-11-28）
 
-> 版本：**rev.1（实现回写，本地验证通过，待远端 CI 复核）**
+> 版本：**rev.2（远端 CI 全绿，DEPLOYED_OK）**
 > 背景：RHI7 的 T4/T5 逐像素对照在本地 MinGW 8.1 全绿，但既有
 > `.github/workflows/ci.yml` 的 `build` job 关闭了两个 `CRISP_RHI_*` 选项，
 > GPU 目标既不被构建也不被注册；`portable.yml` / `quality.yml` 同样关闭 GPU。
@@ -56,9 +56,11 @@
    `rhi_gl_tests` + `rhi_gl_present_tests` 2/2 全通过；本地全量仍 18/18。
 4. `ci_step.sh` 的 `::notice::` 只在 `Test` / `Repeat` 标签下触发，已用模拟
    跳过输出验证；失败路径 `::error::` 与退出码保持不变。
-5. 远端 workflow 结果待 GitHub Actions 复核；本轮未改动
-   `portable.yml` / `quality.yml` 的 GPU 开关。
+5. 远端 CI（`be66fd9`）三个 workflow 全部 SUCCESS：
+   CI #19（run `46140700006`）、Portable #19（run `46140700032`）、
+   Quality #19（run `46140700070`）。本轮未改动 `portable.yml` /
+   `quality.yml` 的 GPU 开关。
 
 ---
 
-LOCAL_OK_AWAITING_CI
+DEPLOYED_OK

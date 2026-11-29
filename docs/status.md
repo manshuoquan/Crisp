@@ -216,8 +216,8 @@
 | 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
 | 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；core-only job 不构建 GPU 目标，GPU 目标改由 P3 独立 job 覆盖；Windows 本地 18/18） |
 | 质量硬化 | ASan/UBSan + GCC/Clang × Debug/Release + 重复测试（P2，`docs/quality/01`） | ✅ 已落地（`8c7724c` 上 CI#11 / Portable#11 / Quality#11 全绿；本地 Release/Debug 18/18，`DEPLOYED_OK`） |
-| GPU CI 覆盖 | Windows `gpu-d3d11` / `gpu-opengl` 独立 job + 跳过目标注解（P3，`docs/quality/02`） | 🟡 本地验证通过（等价配置 1/1 + 2/2 全绿，目标注册检查 + 77-skip 契约保留）；`LOCAL_OK_AWAITING_CI` |
-| 分配与长稳门禁 | Null/Ref 稳态零分配 + RHI7 sRGB 编码路径 + 256 次格式切换长稳（C，`docs/quality/03`） | 🟡 本地验证通过（`rhi_tests` 74/74、repeat until-fail:5 全绿）；`LOCAL_OK_AWAITING_CI` |
+| GPU CI 覆盖 | Windows `gpu-d3d11` / `gpu-opengl` 独立 job + 跳过目标注解（P3，`docs/quality/02`） | ✅ 已落地（`be66fd9`：CI #19 / Portable #19 / Quality #19 全绿；`DEPLOYED_OK`） |
+| 分配与长稳门禁 | Null/Ref 稳态零分配 + RHI7 sRGB 编码路径 + 256 次格式切换长稳（C，`docs/quality/03`） | 🟡 本地通过（`rhi_tests` 74/74、repeat until-fail:5 全绿）；远端 Quality #20 因 `clang / Debug` 的 `thread_tests` 抖动失败，暂 `CI_BLOCKED_BY_UNRELATED_FLAKE` |
 | RHI7 | sRGB framebuffer（`docs/ui/15` rev.2：`kRgba8UnormSrgb=2` + 确定性 CPU 编码 + 四端 format 钩子 + G1-sRGB） | ✅ 已落地（审计/审查全闭合；`rhi_tests` 74 / `rhi_d3d11_tests` 11 / `rhi_gl_tests` 27 / `rhi_gl_present_tests` 11；ctest 18/18，`DEPLOYED_OK`） |
 | RHI 后续 | MSAA / D3D12 / Vulkan 仍延后 | ⬜ 可选 |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |
