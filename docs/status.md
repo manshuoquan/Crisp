@@ -1,4 +1,4 @@
-# CRISP 现状总览（2026-11-28，RHI7 回写）
+# CRISP 现状总览（2026-11-29，C 分配与长稳回写）
 
 > 本文档是 CRISP 项目的**现状快照**：当前改造的模块、各模块技术栈、对比 Qt 的提升。随里程碑推进持续更新。
 > 项目目标：用现代 C++（C++17）逐步替代 Qt 模块，摆脱 moc/qmake，保留 Qt 成熟设计思想。
@@ -14,7 +14,7 @@
 | UI 控件 | `crisp::ui` | `QWidget` / `QPainter` / `QStyle` / `QLayout` / QPA 平台窗口 | UI1-UI6 + O4 | ✅ 全部落地（含控件树级双跑） |
 | Qt 桥 | `crisp::event`（bridge 层） | 无（兼容层） | M3/M4 | ✅ 双跑验证通过 |
 
-**代码量**：`src/` 5 个库（event / thread / ui / rhi / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 41 个测试 TU + dual 后端；ctest **18/18** 全绿（2026-11-28 RHI7 回写实测；含 RHI 核心 / D3D11 / OpenGL / OpenGL-present 四套测试目标，thread_tests 58 用例）。
+**代码量**：`src/` 5 个库（event / thread / ui / rhi / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 41 个测试 TU + dual 后端；ctest **18/18** 全绿（2026-11-29 C 回写实测；含 RHI 核心 / D3D11 / OpenGL / OpenGL-present 四套测试目标，thread_tests 58 用例，`rhi_tests` 74 用例）。
 
 ---
 
@@ -192,7 +192,7 @@
 | `ui_tests` | 133 | UI1/UI2 + UI3 核心 mapper + UI4 控件/布局/焦点链 + UI5 样式 + UI6 扩展控件（状态机全路径、stretch 余数补偿黄金用例、焦点轨迹配对、同控件不同 style 像素对比、combo 展开态几何/命中/焦点收起、checkbox 命中区=绘制框） |
 | `ui3_platform_tests` | 11 | Win32 消息映射 + 双击回归 + 平台窗口 + GDI 全链路 |
 | `ui3_qt_mapper_tests` | 7 | Qt 桥映射 + 跨模式一致性 + 零分配 |
-| `rhi_tests` | 71 | RHI1a/1b Null 捕获 / Ref 参考光栅 / atlas / paint backend / 像素比对 + RHI6 Null 多目标默认语义 + RHI7 转换黄金表 / Null+Ref format 钩子 / G1-sRGB / 格式守卫（GPU 无关） |
+| `rhi_tests` | 74 | RHI1a/1b Null 捕获 / Ref 参考光栅 / atlas / paint backend / 像素比对 + RHI6 Null 多目标默认语义 + RHI7 转换黄金表 / Null+Ref format 钩子 / G1-sRGB / 格式守卫 + C 零分配与长稳（GPU 无关） |
 | `rhi_d3d11_tests` | 11 | RHI2/3 D3D11 离屏像素一致 + 窗口交换链 present + RHI6 双窗口共享上传 + RHI7 D3D11 sRGB G1 对照 / staging 格式失效 / 格式守卫（无 GPU 时 skip） |
 | `rhi_gl_tests` | 27 | RHI4a+4b OpenGL 3.3 core：引导/capabilities/GL vs Ref 像素一致/投影方向/scissor/帧严格性/资源校验/跨设备归属/零分配/引导零残留/I1；RHI4b 纹理路径/UV 象限/R8 行距零拷贝/持久目标/读回契约/GL vs PixelBuffer 端到端/GL vs D3D11；RHI7 GL sRGB G1 对照 / 格式守卫（无 GL 3.3 时 skip） |
 | `rhi_gl_present_tests` | 11 | RHI5 GL 窗口 present P1-P6（离屏/非法 handle/真实窗口生命周期/默认帧缓冲镜像方向/尺寸不符/attach 零残留）+ RHI6 W2/W3/W4/W6/W7 + RHI7 sRGB present 镜像不变（无 GL/无桌面时 skip） |
@@ -202,7 +202,7 @@
 | `ui6_builder_tests` | 15 | 生成器三段（词法/语法/生成）+ U6-D8 确定性 + 非法 DSL 拒绝 + UTF-8 码点/引号内 #/递归深度/保留字 id + 黄金字节输出 |
 | `ui6_golden_tests` | 2 | 生成头编译 + 构建完整控件树（结构/id/文本/checked/items） |
 
-**ctest 总计：18/18 通过（100%，2026-11-28 RHI7 回写实测）**（注册来源：`tests/{event,thread,ui,rhi,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 18 个 `add_test`，含 `rhi_gl_tests` 与 `rhi_gl_present_tests`）。
+**ctest 总计：18/18 通过（100%，2026-11-29 C 回写实测）**（注册来源：`tests/{event,thread,ui,rhi,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 18 个 `add_test`，含 `rhi_gl_tests` 与 `rhi_gl_present_tests`）。
 
 ---
 
@@ -217,7 +217,8 @@
 | 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；core-only job 不构建 GPU 目标，GPU 目标改由 P3 独立 job 覆盖；Windows 本地 18/18） |
 | 质量硬化 | ASan/UBSan + GCC/Clang × Debug/Release + 重复测试（P2，`docs/quality/01`） | ✅ 已落地（`8c7724c` 上 CI#11 / Portable#11 / Quality#11 全绿；本地 Release/Debug 18/18，`DEPLOYED_OK`） |
 | GPU CI 覆盖 | Windows `gpu-d3d11` / `gpu-opengl` 独立 job + 跳过目标注解（P3，`docs/quality/02`） | 🟡 本地验证通过（等价配置 1/1 + 2/2 全绿，目标注册检查 + 77-skip 契约保留）；`LOCAL_OK_AWAITING_CI` |
-| RHI7 | sRGB framebuffer（`docs/ui/15` rev.2：`kRgba8UnormSrgb=2` + 确定性 CPU 编码 + 四端 format 钩子 + G1-sRGB） | ✅ 已落地（审计/审查全闭合；`rhi_tests` 71 / `rhi_d3d11_tests` 11 / `rhi_gl_tests` 27 / `rhi_gl_present_tests` 11；ctest 18/18，`DEPLOYED_OK`） |
+| 分配与长稳门禁 | Null/Ref 稳态零分配 + RHI7 sRGB 编码路径 + 256 次格式切换长稳（C，`docs/quality/03`） | 🟡 本地验证通过（`rhi_tests` 74/74、repeat until-fail:5 全绿）；`LOCAL_OK_AWAITING_CI` |
+| RHI7 | sRGB framebuffer（`docs/ui/15` rev.2：`kRgba8UnormSrgb=2` + 确定性 CPU 编码 + 四端 format 钩子 + G1-sRGB） | ✅ 已落地（审计/审查全闭合；`rhi_tests` 74 / `rhi_d3d11_tests` 11 / `rhi_gl_tests` 27 / `rhi_gl_present_tests` 11；ctest 18/18，`DEPLOYED_OK`） |
 | RHI 后续 | MSAA / D3D12 / Vulkan 仍延后 | ⬜ 可选 |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |
 

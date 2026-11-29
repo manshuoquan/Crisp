@@ -209,7 +209,8 @@ GPU 目标 skip 是 `docs/ui/11` §8.1 的既有契约，不算失败也不降�
 
 1. C1-C6 全部落地：核心转换函数 / Null+Ref（`af50462`）/ D3D11（`e551840`）/
    GL（`4a904cb`）四端使用同一份 `encodePremultiplied()` 与同一批黄金判据。
-2. 全量构建通过；`ctest` **18/18** 全绿。用例数：`rhi_tests` 71、
+2. 全量构建通过；`ctest` **18/18** 全绿。用例数：`rhi_tests` 71（RHI7 落地时；
+   C 增加零分配/长稳用例后为 74）、
    `rhi_d3d11_tests` 11、`rhi_gl_tests` 27、`rhi_gl_present_tests` 11；T1-T7
    全部纳入既有目标，没有新增 `add_test`。
 3. RHI7 落地当时未改动 CI workflow；GPU 目标按既有开关与 77-skip 契约处理。

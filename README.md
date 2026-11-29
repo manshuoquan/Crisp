@@ -15,7 +15,7 @@ CRISP 的目标是用**纯标准 C++17** 逐步替代 Qt 的各个模块，摆�
 3. **UI 控件子系统**（`crisp::ui`）——替代 Qt 的 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 + 布局 + 焦点链 ✅、UI5 样式系统 ✅、UI6 扩展控件 + 声明式 UI 生成器 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
 4. **RHI 渲染层**（`crisp::rhi`）——GPU 后端抽象 + 实心/文本合批 + 字形 atlas + trace（RHI1a/1b 设备接口/Null 捕获/Ref 参考光栅/atlas ✅、RHI2 D3D11 离屏像素一致 ✅、RHI3 D3D11 窗口交换链 present ✅、RHI4 OpenGL 3.3 core 离屏后端含纹理路径 ✅、RHI5 GL 窗口 present ✅、RHI6 一设备多窗口 + 共享顶点缓冲 ✅、RHI7 sRGB framebuffer ✅）。
 
-设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present → 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范）、`docs/quality/`（01 P2 质量硬化规范 → 02 P3 GPU CI 实机覆盖规范）。
+设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present → 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范）、`docs/quality/`（01 P2 质量硬化规范 → 02 P3 GPU CI 实机覆盖 → 03 分配与长稳门禁）。
 
 ## 2. 环境要求
 
@@ -73,6 +73,10 @@ GPU CI：`.github/workflows/ci.yml` 在 core-only `build` job 之外新增 `gpu-
 像素与 present 目标；无设备时按 77-skip，跳过目标由 `ci/ci_step.sh` 以 `::notice::`
 输出。规范见 `docs/quality/02-p3-gpu-ci-coverage.md`。
 
+分配与长稳门禁：`rhi_tests` 对 Null/Ref 稳态路径（含 RHI7 sRGB 编码）做零堆分配
+断言，并以 256 次格式切换验证状态不漂移；由既有 `--repeat until-fail:5` 放大。
+规范见 `docs/quality/03-p3-allocation-and-longrun.md`。
+
 构建产物：
 - `build/src/event/libcrisp_event.a` — 事件库（静态）
 - `build/src/thread/libcrisp_thread.a` — 多线程库（静态）
@@ -99,7 +103,7 @@ ctest --test-dir build --output-on-failure
 .\build\tests\bridge\bridge_tests.exe
 ```
 
-当前测试全绿（ctest **18/18**，2026-11-28 RHI7 回写实测，连续 3 轮）：`event_tests` 55（M1-M4 + E1 flat-map）+ `thread_tests` 58（MT1-MT3 37 + MT4 20 + P1 线程 ID 回归 1）+ `ui_tests` 133（UI1-UI6 全链路）+ `ui3_platform_tests` 11 + `ui3_qt_mapper_tests` 7 + `rhi_tests` 71（含 RHI7 黄金表 / G1-sRGB）+ `rhi_d3d11_tests` 11（含 D3D11 sRGB G1 对照）+ `rhi_gl_tests` 27（含 GL sRGB G1 对照，无 GL 3.3 时 skip）+ `rhi_gl_present_tests` 11（含 RHI7 sRGB 镜像，无 GL/无桌面时 skip）+ `qt_bridge_tests` 30 + `ui6_builder_tests` 15 + `ui6_golden_tests` 2 + O4 控件树级双跑 3 项 + M3/M4 dual 双跑 3 项。测试数量口径以本节与 `docs/status.md` 为准（共 18 个 `add_test` 目标）。
+当前测试全绿（ctest **18/18**，2026-11-29 C 回写实测；`rhi_tests` 另做 `--repeat until-fail:5` 全绿）：`event_tests` 55（M1-M4 + E1 flat-map）+ `thread_tests` 58（MT1-MT3 37 + MT4 20 + P1 线程 ID 回归 1）+ `ui_tests` 133（UI1-UI6 全链路）+ `ui3_platform_tests` 11 + `ui3_qt_mapper_tests` 7 + `rhi_tests` 74（含 RHI7 黄金表 / G1-sRGB 与 C 零分配 / 长稳用例）+ `rhi_d3d11_tests` 11（含 D3D11 sRGB G1 对照）+ `rhi_gl_tests` 27（含 GL sRGB G1 对照，无 GL 3.3 时 skip）+ `rhi_gl_present_tests` 11（含 RHI7 sRGB 镜像，无 GL/无桌面时 skip）+ `qt_bridge_tests` 30 + `ui6_builder_tests` 15 + `ui6_golden_tests` 2 + O4 控件树级双跑 3 项 + M3/M4 dual 双跑 3 项。测试数量口径以本节与 `docs/status.md` 为准（共 18 个 `add_test` 目标）。
 
 ### 3.4 运行示例
 

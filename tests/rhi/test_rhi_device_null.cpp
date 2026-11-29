@@ -15,6 +15,7 @@
 #include "rhi/ct_render_device.h"
 #include "rhi/null/ct_render_device_null.h"
 
+#include "rhi_alloc_tracking.h"
 #include "test_harness.h"
 
 using crisp::rhi::CtRenderDeviceNull;
@@ -23,12 +24,14 @@ using crisp::rhi::CtRhiDeviceDesc;
 using crisp::rhi::CtRhiDrawCmd;
 using crisp::rhi::CtRhiError;
 using crisp::rhi::CtRhiFeature;
+using crisp::rhi::CtRhiPipeline;
 using crisp::rhi::CtRhiPipelineDesc;
 using crisp::rhi::CtRhiPixelFormat;
 using crisp::rhi::CtRhiRect;
 using crisp::rhi::CtRhiSize;
 using crisp::rhi::CtRhiSurfaceHandle;
 using crisp::rhi::CtRhiSurfaceId;
+using crisp::rhi::CtRhiTexture;
 using crisp::rhi::CtRhiTextureDesc;
 using crisp::rhi::CtRhiVertex;
 using crisp::rhi::createRenderDevice;
@@ -51,6 +54,23 @@ void makeQuad(CtRhiVertex out[6], int x, int y, int w, int h,
     out[3] = tl;
     out[4] = br;
     out[5] = bl;
+}
+
+/// One steady-state frame on the Null device (no resource creation).
+void runNullFrames(CtRenderDeviceNull& dev, CtRhiTexture* target,
+                   CtRhiPipeline* pipe, int frames) noexcept {
+    CtRhiVertex quad[6];
+    makeQuad(quad, 0, 0, 32, 24, 0xFFFFFFFFu);
+    for (int i = 0; i < frames; ++i) {
+        dev.beginFrame(target);
+        dev.uploadVertices(quad, 6);
+        CtRhiDrawCmd cmd;
+        cmd.pipeline = pipe;
+        cmd.vertexCount = 6;
+        cmd.scissor = CtRhiRect{0, 0, 32, 24};
+        dev.draw(&cmd, 1);
+        dev.endFrame();
+    }
 }
 
 } // namespace
@@ -430,4 +450,37 @@ TEST_CASE(rhi7_null_rejects_unknown_formats_without_partial_state)
               static_cast<int>(CtRhiPixelFormat::kRgba8Unorm));
     EXPECT_EQ(dev.beginFrameCount(), 0u);
     EXPECT_EQ(dev.endFrameCount(), 0u);
+}
+
+TEST_CASE(rhi7_null_hot_frame_path_does_not_allocate)
+{
+    // C: steady-state null frames must stay heap-free for both formats.
+    CtRenderDeviceNull dev(CtRhiSize{32, 24});
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = 32;
+    td.height = 24;
+    td.renderTarget = true;
+    auto plainTarget = dev.createTexture(td, err);
+    CtRhiPipelineDesc pd;
+    auto plainPipe = dev.createPipeline(pd, err);
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    auto srgbTarget = dev.createTexture(td, err);
+    pd.colorFormat = CtRhiPixelFormat::kRgba8UnormSrgb;
+    auto srgbPipe = dev.createPipeline(pd, err);
+    EXPECT_TRUE(plainTarget != nullptr && srgbTarget != nullptr);
+    EXPECT_TRUE(plainPipe != nullptr && srgbPipe != nullptr);
+
+    runNullFrames(dev, plainTarget.get(), plainPipe.get(), 1);
+    runNullFrames(dev, srgbTarget.get(), srgbPipe.get(), 1);
+
+    const std::size_t before = rhiAllocCount().load(std::memory_order_relaxed);
+    for (int i = 0; i < 64; ++i) {
+        runNullFrames(dev, plainTarget.get(), plainPipe.get(), 1);
+        runNullFrames(dev, srgbTarget.get(), srgbPipe.get(), 1);
+    }
+    const std::size_t after = rhiAllocCount().load(std::memory_order_relaxed);
+    EXPECT_EQ(after - before, 0u);
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
 }

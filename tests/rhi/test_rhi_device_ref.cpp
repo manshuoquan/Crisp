@@ -16,6 +16,7 @@
 #include "rhi/ct_render_device_ref.h"
 #include "rhi/null/ct_render_device_null.h"
 
+#include "rhi_alloc_tracking.h"
 #include "test_harness.h"
 
 using crisp::rhi::CtRenderDeviceNull;
@@ -24,11 +25,13 @@ using crisp::rhi::CtRhiApi;
 using crisp::rhi::CtRhiDrawCmd;
 using crisp::rhi::CtRhiError;
 using crisp::rhi::CtRhiFeature;
+using crisp::rhi::CtRhiPipeline;
 using crisp::rhi::CtRhiPipelineDesc;
 using crisp::rhi::CtRhiPixelFormat;
 using crisp::rhi::CtRhiRect;
 using crisp::rhi::CtRhiReadback;
 using crisp::rhi::CtRhiSize;
+using crisp::rhi::CtRhiTexture;
 using crisp::rhi::CtRhiTextureDesc;
 using crisp::rhi::CtRhiVertex;
 
@@ -127,6 +130,25 @@ void renderFullQuadPixel(CtRhiPixelFormat format, std::uint32_t rgba,
     out[1] = all[idx + 1];
     out[2] = all[idx + 2];
     out[3] = all[idx + 3];
+}
+
+/// Steady-state frames on an existing reference device, with no resource
+/// creation inside the measured region (RHI7 C / allocation and long-run).
+void runRefFrames(CtRenderDeviceRef& dev, CtRhiTexture* target,
+                  CtRhiPipeline* pipe, int width, int height,
+                  std::uint32_t rgba, int frames) noexcept {
+    CtRhiVertex quad[6];
+    makeQuad(quad, 0, 0, width, height, rgba);
+    for (int i = 0; i < frames; ++i) {
+        dev.beginFrame(target);
+        dev.uploadVertices(quad, 6);
+        CtRhiDrawCmd cmd;
+        cmd.pipeline = pipe;
+        cmd.vertexCount = 6;
+        cmd.scissor = CtRhiRect{0, 0, width, height};
+        dev.draw(&cmd, 1);
+        dev.endFrame();
+    }
 }
 
 } // namespace
@@ -679,4 +701,88 @@ TEST_CASE(rhi7_ref_rejects_unknown_formats_without_partial_state)
     auto tex = dev.createTexture(td, err);
     EXPECT_TRUE(tex != nullptr);
     EXPECT_EQ(static_cast<int>(err), static_cast<int>(CtRhiError::kOk));
+}
+
+TEST_CASE(rhi7_ref_srgb_hot_frame_path_does_not_allocate)
+{
+    // C: the encodePremultiplied path must stay heap-free after warm-up.
+    constexpr int W = 8;
+    constexpr int H = 8;
+    CtRenderDeviceRef dev(CtRhiSize{W, H});
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = W;
+    td.height = H;
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    td.renderTarget = true;
+    auto target = dev.createTexture(td, err);
+    CtRhiPipelineDesc pd;
+    pd.colorFormat = CtRhiPixelFormat::kRgba8UnormSrgb;
+    auto pipe = dev.createPipeline(pd, err);
+    EXPECT_TRUE(target != nullptr && pipe != nullptr);
+
+    const std::uint32_t rgba = packRgba(64, 100, 128, 255);
+    runRefFrames(dev, target.get(), pipe.get(), W, H, rgba, 1);
+
+    const std::size_t before = rhiAllocCount().load(std::memory_order_relaxed);
+    runRefFrames(dev, target.get(), pipe.get(), W, H, rgba, 128);
+    const std::size_t after = rhiAllocCount().load(std::memory_order_relaxed);
+    EXPECT_EQ(after - before, 0u);
+
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
+
+    // D1 golden table values, independent of the conversion function.
+    std::uint8_t px[4] = {};
+    readPixel(dev, 4, 4, px);
+    EXPECT_EQ(px[0], 137);
+    EXPECT_EQ(px[1], 168);
+    EXPECT_EQ(px[2], 188);
+    EXPECT_EQ(px[3], 255);
+}
+
+TEST_CASE(rhi7_ref_long_run_format_toggle_is_stable)
+{
+    // C: repeated format switches must not allocate or drift. This test is
+    // also amplified by the existing --repeat until-fail:5 quality job.
+    constexpr int W = 16;
+    constexpr int H = 16;
+    CtRenderDeviceRef dev(CtRhiSize{W, H});
+    CtRhiError err = CtRhiError::kOk;
+    CtRhiTextureDesc td;
+    td.width = W;
+    td.height = H;
+    td.renderTarget = true;
+    auto plainTarget = dev.createTexture(td, err);
+    CtRhiPipelineDesc pd;
+    auto plainPipe = dev.createPipeline(pd, err);
+    td.format = CtRhiPixelFormat::kRgba8UnormSrgb;
+    auto srgbTarget = dev.createTexture(td, err);
+    pd.colorFormat = CtRhiPixelFormat::kRgba8UnormSrgb;
+    auto srgbPipe = dev.createPipeline(pd, err);
+    EXPECT_TRUE(plainTarget != nullptr && srgbTarget != nullptr);
+    EXPECT_TRUE(plainPipe != nullptr && srgbPipe != nullptr);
+
+    const std::uint32_t rgba = packRgba(64, 100, 128, 255);
+    runRefFrames(dev, plainTarget.get(), plainPipe.get(), W, H, rgba, 1);
+    runRefFrames(dev, srgbTarget.get(), srgbPipe.get(), W, H, rgba, 1);
+
+    const std::size_t before = rhiAllocCount().load(std::memory_order_relaxed);
+    for (int i = 0; i < 256; ++i) {
+        const bool srgb = (i % 2) == 1;
+        runRefFrames(dev, srgb ? srgbTarget.get() : plainTarget.get(),
+                     srgb ? srgbPipe.get() : plainPipe.get(), W, H, rgba, 1);
+    }
+    const std::size_t after = rhiAllocCount().load(std::memory_order_relaxed);
+    EXPECT_EQ(after - before, 0u);
+    EXPECT_EQ(static_cast<int>(dev.capturedFormatForTest()),
+              static_cast<int>(CtRhiPixelFormat::kRgba8UnormSrgb));
+
+    // D1 golden table values after the final sRGB frame.
+    std::uint8_t px[4] = {};
+    readPixel(dev, 8, 8, px);
+    EXPECT_EQ(px[0], 137);
+    EXPECT_EQ(px[1], 168);
+    EXPECT_EQ(px[2], 188);
+    EXPECT_EQ(px[3], 255);
 }
