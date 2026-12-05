@@ -180,7 +180,9 @@ RHI 离屏后端。原生 X11 present 需另立规范，避免把 GL/EGL 决策�
   - `portable.yml`：`linux-headless`、`linux-gl`（后者无 Xvfb，不能注册窗口测试）；
   - `quality.yml`：`sanitizers`、`matrix` 的 4 个配置、`repeat`。
 - 新增 `portable.yml` 的 `linux-ui-native` job：显式 `bash -eo pipefail {0}`、安装
-  `libx11-dev xvfb xauth qt6-base-dev`、配置 `-DCRISP_UI_X11=ON`；测试用
+  `libgl1-mesa-dev libx11-dev xvfb xauth qt6-base-dev`、配置 `-DCRISP_UI_X11=ON`；
+  `libgl1-mesa-dev` 是 Qt6Gui CMake 配置在 Ubuntu 上的必需依赖，缺失会导致
+  `dual_ui_x11_compare` 不注册。测试用
   `xvfb-run -a` 启动。
 - 工厂/目标不引入第三个 UI 开关名；选项名全项目唯一为 `CRISP_UI_X11`。
 

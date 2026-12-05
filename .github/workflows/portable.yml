@@ -123,7 +123,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++ qt6-base-dev \
-            libx11-dev xvfb xauth
+            libgl1-mesa-dev libx11-dev xvfb xauth
 
       - name: Configure X11 UI platform
         run: |
