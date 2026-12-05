@@ -16,17 +16,16 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <windows.h>
 
 namespace crisp::rhi::gl {
 
 // --- calling convention ----------------------------------------------------
-// On x86 Windows GL/WGL entry points are __stdcall; on x64 __stdcall is
-// ignored (and triggers -Wignored-attributes), so the macro is empty there.
-#if defined(_WIN64)
-#  define CRISP_GL_CALL
-#else
+// On 32-bit Windows GL/WGL entry points are __stdcall. Every other target,
+// including Win64, uses the default C++ calling convention.
+#if defined(_WIN32) && !defined(_WIN64)
 #  define CRISP_GL_CALL __stdcall
+#else
+#  define CRISP_GL_CALL
 #endif
 
 // --- minimal GL types ------------------------------------------------------
@@ -115,14 +114,7 @@ inline constexpr GLenum kGlVersion = 0x1F02;
 inline constexpr GLenum kGlRenderer = 0x1F01;
 inline constexpr GLenum kGlMaxTextureSize = 0x0D33;
 
-// WGL_ARB_create_context.
-inline constexpr int kWglContextMajorVersionArb = 0x2091;
-inline constexpr int kWglContextMinorVersionArb = 0x2092;
-inline constexpr int kWglContextFlagsArb = 0x2094;
-inline constexpr int kWglContextProfileMaskArb = 0x9126;
-inline constexpr int kWglContextCoreProfileBitArb = 0x00000001;
-
-// --- function pointer types (49 GL + 2 WGL extensions) ---------------------
+// --- function pointer types (49 GL entries) --------------------------------
 using PFN_glGetString = const GLchar*(CRISP_GL_CALL*)(GLenum);
 using PFN_glGetIntegerv = void(CRISP_GL_CALL*)(GLenum, GLint*);
 using PFN_glGetError = GLenum(CRISP_GL_CALL*)();
@@ -187,10 +179,6 @@ using PFN_glFramebufferTexture2D = void(CRISP_GL_CALL*)(GLenum, GLenum, GLenum,
 using PFN_glCheckFramebufferStatus = GLenum(CRISP_GL_CALL*)(GLenum);
 using PFN_glDeleteFramebuffers = void(CRISP_GL_CALL*)(GLsizei, const GLuint*);
 
-using PFN_wglGetExtensionsStringARB = const char*(CRISP_GL_CALL*)(HDC);
-using PFN_wglCreateContextAttribsARB = HGLRC(CRISP_GL_CALL*)(HDC, HGLRC,
-                                                              const int*);
-
 /// Minimal GL entry-point table. An ABI mirror of OpenGL outside the project
 /// (section 4.4); the m_ prefix is waived HERE ONLY. Holds POINTERS ONLY.
 struct CtGlApi {
@@ -243,9 +231,6 @@ struct CtGlApi {
     PFN_glFramebufferTexture2D glFramebufferTexture2D = nullptr;
     PFN_glCheckFramebufferStatus glCheckFramebufferStatus = nullptr;
     PFN_glDeleteFramebuffers glDeleteFramebuffers = nullptr;
-
-    PFN_wglGetExtensionsStringARB wglGetExtensionsStringARB = nullptr;
-    PFN_wglCreateContextAttribsARB wglCreateContextAttribsARB = nullptr;
 
     /// True when every GL entry above was resolved by a successful resolve.
     bool complete() const noexcept;

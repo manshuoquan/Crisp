@@ -7,9 +7,8 @@
 #include <cstdio>
 #include <cstring>
 
-#include <windows.h>
-
 #include "ct_gl_api.h"
+#include "ct_gl_platform.h"
 
 namespace crisp::rhi::gl {
 namespace {
@@ -25,28 +24,14 @@ void recordMissing(const char* name) noexcept {
     }
 }
 
-/// Reject the non-pointer sentinels (1/2/3/-1) some ICDs return for missing
-/// entries, then fall back to the DLL export (needed for GL 1.1 names).
-void* resolveEntry(HMODULE module, const char* name) noexcept {
-    if (module == nullptr || name == nullptr)
-        return nullptr;
-    // wglGetProcAddress is a plain opengl32 export (declared by windows.h).
-    void* p = reinterpret_cast<void*>(::wglGetProcAddress(name));
-    if (p == nullptr || p == reinterpret_cast<void*>(1) ||
-        p == reinterpret_cast<void*>(2) || p == reinterpret_cast<void*>(3) ||
-        p == reinterpret_cast<void*>(-1)) {
-        p = reinterpret_cast<void*>(::GetProcAddress(module, name));
-    }
-    if (p == nullptr)
-        recordMissing(name);
-    return p;
-}
-
 template <typename Pfn>
-void loadGl(Pfn& slot, HMODULE module, const char* name) noexcept {
-    // void* -> typed PFN: Win32 GetProcAddress/wglGetProcAddress return void*
-    // by API contract; the exact signature is declared in ct_gl_api.h.
-    slot = reinterpret_cast<Pfn>(resolveEntry(module, name));
+void loadGl(Pfn& slot, CtGlPlatform& platform, const char* name) noexcept {
+    // void* -> typed PFN: platform resolvers return void* by contract; the
+    // exact signature is declared in ct_gl_api.h.
+    void* entry = platform.resolveEntry(name);
+    if (entry == nullptr)
+        recordMissing(name);
+    slot = reinterpret_cast<Pfn>(entry);
 }
 
 } // namespace
@@ -80,70 +65,60 @@ bool CtGlApi::complete() const noexcept {
            glDeleteFramebuffers != nullptr;
 }
 
-bool glResolveWgl(CtGlApi& api, void* opengl32Module) noexcept {
-    HMODULE module = reinterpret_cast<HMODULE>(opengl32Module);
-    api.wglGetExtensionsStringARB = reinterpret_cast<PFN_wglGetExtensionsStringARB>(
-        resolveEntry(module, "wglGetExtensionsStringARB"));
-    api.wglCreateContextAttribsARB =
-        reinterpret_cast<PFN_wglCreateContextAttribsARB>(
-            resolveEntry(module, "wglCreateContextAttribsARB"));
-    return api.wglGetExtensionsStringARB != nullptr &&
-           api.wglCreateContextAttribsARB != nullptr;
-}
-
-bool glResolve(CtGlApi& api, void* opengl32Module) noexcept {
-    HMODULE module = reinterpret_cast<HMODULE>(opengl32Module);
+bool glResolve(CtGlApi& api, CtGlPlatform& platform) noexcept {
     // 49 GL entries, section 4.2 order. Every slot is validated non-null by
-    // resolveEntry()/complete(); no lazy resolution in the hot path.
-    loadGl(api.glGetString, module, "glGetString");
-    loadGl(api.glGetIntegerv, module, "glGetIntegerv");
-    loadGl(api.glGetError, module, "glGetError");
-    loadGl(api.glEnable, module, "glEnable");
-    loadGl(api.glDisable, module, "glDisable");
-    loadGl(api.glViewport, module, "glViewport");
-    loadGl(api.glScissor, module, "glScissor");
-    loadGl(api.glDrawArrays, module, "glDrawArrays");
-    loadGl(api.glReadPixels, module, "glReadPixels");
-    loadGl(api.glPixelStorei, module, "glPixelStorei");
-    loadGl(api.glBlendFunc, module, "glBlendFunc");
-    loadGl(api.glGenTextures, module, "glGenTextures");
-    loadGl(api.glBindTexture, module, "glBindTexture");
-    loadGl(api.glDeleteTextures, module, "glDeleteTextures");
-    loadGl(api.glTexImage2D, module, "glTexImage2D");
-    loadGl(api.glTexSubImage2D, module, "glTexSubImage2D");
-    loadGl(api.glTexParameteri, module, "glTexParameteri");
-    loadGl(api.glActiveTexture, module, "glActiveTexture");
-    loadGl(api.glGenBuffers, module, "glGenBuffers");
-    loadGl(api.glBindBuffer, module, "glBindBuffer");
-    loadGl(api.glBufferData, module, "glBufferData");
-    loadGl(api.glBufferSubData, module, "glBufferSubData");
-    loadGl(api.glDeleteBuffers, module, "glDeleteBuffers");
-    loadGl(api.glGenVertexArrays, module, "glGenVertexArrays");
-    loadGl(api.glBindVertexArray, module, "glBindVertexArray");
-    loadGl(api.glDeleteVertexArrays, module, "glDeleteVertexArrays");
-    loadGl(api.glEnableVertexAttribArray, module, "glEnableVertexAttribArray");
-    loadGl(api.glVertexAttribPointer, module, "glVertexAttribPointer");
-    loadGl(api.glCreateShader, module, "glCreateShader");
-    loadGl(api.glShaderSource, module, "glShaderSource");
-    loadGl(api.glCompileShader, module, "glCompileShader");
-    loadGl(api.glGetShaderiv, module, "glGetShaderiv");
-    loadGl(api.glGetShaderInfoLog, module, "glGetShaderInfoLog");
-    loadGl(api.glCreateProgram, module, "glCreateProgram");
-    loadGl(api.glAttachShader, module, "glAttachShader");
-    loadGl(api.glLinkProgram, module, "glLinkProgram");
-    loadGl(api.glGetProgramiv, module, "glGetProgramiv");
-    loadGl(api.glGetProgramInfoLog, module, "glGetProgramInfoLog");
-    loadGl(api.glUseProgram, module, "glUseProgram");
-    loadGl(api.glDeleteShader, module, "glDeleteShader");
-    loadGl(api.glDeleteProgram, module, "glDeleteProgram");
-    loadGl(api.glGetUniformLocation, module, "glGetUniformLocation");
-    loadGl(api.glUniform1i, module, "glUniform1i");
-    loadGl(api.glUniform2f, module, "glUniform2f");
-    loadGl(api.glGenFramebuffers, module, "glGenFramebuffers");
-    loadGl(api.glBindFramebuffer, module, "glBindFramebuffer");
-    loadGl(api.glFramebufferTexture2D, module, "glFramebufferTexture2D");
-    loadGl(api.glCheckFramebufferStatus, module, "glCheckFramebufferStatus");
-    loadGl(api.glDeleteFramebuffers, module, "glDeleteFramebuffers");
+    // platform.resolveEntry()/complete(); no lazy resolution in the hot path.
+    loadGl(api.glGetString, platform, "glGetString");
+    loadGl(api.glGetIntegerv, platform, "glGetIntegerv");
+    loadGl(api.glGetError, platform, "glGetError");
+    loadGl(api.glEnable, platform, "glEnable");
+    loadGl(api.glDisable, platform, "glDisable");
+    loadGl(api.glViewport, platform, "glViewport");
+    loadGl(api.glScissor, platform, "glScissor");
+    loadGl(api.glDrawArrays, platform, "glDrawArrays");
+    loadGl(api.glReadPixels, platform, "glReadPixels");
+    loadGl(api.glPixelStorei, platform, "glPixelStorei");
+    loadGl(api.glBlendFunc, platform, "glBlendFunc");
+    loadGl(api.glGenTextures, platform, "glGenTextures");
+    loadGl(api.glBindTexture, platform, "glBindTexture");
+    loadGl(api.glDeleteTextures, platform, "glDeleteTextures");
+    loadGl(api.glTexImage2D, platform, "glTexImage2D");
+    loadGl(api.glTexSubImage2D, platform, "glTexSubImage2D");
+    loadGl(api.glTexParameteri, platform, "glTexParameteri");
+    loadGl(api.glActiveTexture, platform, "glActiveTexture");
+    loadGl(api.glGenBuffers, platform, "glGenBuffers");
+    loadGl(api.glBindBuffer, platform, "glBindBuffer");
+    loadGl(api.glBufferData, platform, "glBufferData");
+    loadGl(api.glBufferSubData, platform, "glBufferSubData");
+    loadGl(api.glDeleteBuffers, platform, "glDeleteBuffers");
+    loadGl(api.glGenVertexArrays, platform, "glGenVertexArrays");
+    loadGl(api.glBindVertexArray, platform, "glBindVertexArray");
+    loadGl(api.glDeleteVertexArrays, platform, "glDeleteVertexArrays");
+    loadGl(api.glEnableVertexAttribArray, platform,
+           "glEnableVertexAttribArray");
+    loadGl(api.glVertexAttribPointer, platform, "glVertexAttribPointer");
+    loadGl(api.glCreateShader, platform, "glCreateShader");
+    loadGl(api.glShaderSource, platform, "glShaderSource");
+    loadGl(api.glCompileShader, platform, "glCompileShader");
+    loadGl(api.glGetShaderiv, platform, "glGetShaderiv");
+    loadGl(api.glGetShaderInfoLog, platform, "glGetShaderInfoLog");
+    loadGl(api.glCreateProgram, platform, "glCreateProgram");
+    loadGl(api.glAttachShader, platform, "glAttachShader");
+    loadGl(api.glLinkProgram, platform, "glLinkProgram");
+    loadGl(api.glGetProgramiv, platform, "glGetProgramiv");
+    loadGl(api.glGetProgramInfoLog, platform, "glGetProgramInfoLog");
+    loadGl(api.glUseProgram, platform, "glUseProgram");
+    loadGl(api.glDeleteShader, platform, "glDeleteShader");
+    loadGl(api.glDeleteProgram, platform, "glDeleteProgram");
+    loadGl(api.glGetUniformLocation, platform, "glGetUniformLocation");
+    loadGl(api.glUniform1i, platform, "glUniform1i");
+    loadGl(api.glUniform2f, platform, "glUniform2f");
+    loadGl(api.glGenFramebuffers, platform, "glGenFramebuffers");
+    loadGl(api.glBindFramebuffer, platform, "glBindFramebuffer");
+    loadGl(api.glFramebufferTexture2D, platform, "glFramebufferTexture2D");
+    loadGl(api.glCheckFramebufferStatus, platform,
+           "glCheckFramebufferStatus");
+    loadGl(api.glDeleteFramebuffers, platform, "glDeleteFramebuffers");
     return api.complete();
 }
 
@@ -162,6 +137,8 @@ void bootDiagClear() noexcept {
     s_missingEntry[0] = '\0';
     s_shaderLog[0] = '\0';
 }
+
+void bootDiagRecordMissing(const char* name) noexcept { recordMissing(name); }
 
 } // namespace crisp::rhi::gl
 

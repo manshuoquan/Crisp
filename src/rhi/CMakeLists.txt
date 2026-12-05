@@ -19,7 +19,6 @@ add_library(crisp_rhi STATIC
 set_source_files_properties(
     ct_rhi_types.cpp
     ct_render_device.cpp
-    ct_render_device_factory.cpp
     ct_render_device_ref.cpp
     ct_glyph_atlas.cpp
     ct_rhi_paint_backend.cpp
@@ -54,25 +53,29 @@ endif()
 # backend macros: set_source_files_properties REPLACES COMPILE_DEFINITIONS
 # rather than appending, so the definition list is assembled once, after both
 # option blocks (doc 12 section 11).
-option(CRISP_RHI_OPENGL "Build the OpenGL backend (WGL)" ON)
+option(CRISP_RHI_OPENGL "Build the OpenGL backend" ON)
+set(GL_COMMON_SOURCES
+    gl/ct_gl_loader.cpp
+    gl/ct_gl_context.cpp
+    gl/ct_gl_resources.cpp
+    gl/ct_render_device_gl.cpp
+    gl/ct_gl_shaders.h)
 if(WIN32 AND CRISP_RHI_OPENGL)
-    target_sources(crisp_rhi PRIVATE
-        gl/ct_gl_loader.cpp
-        gl/ct_gl_context.cpp
-        gl/ct_gl_resources.cpp
-        gl/ct_render_device_gl.cpp)
-    set_source_files_properties(
-        gl/ct_gl_loader.cpp
-        gl/ct_gl_context.cpp
-        gl/ct_gl_resources.cpp
-        gl/ct_render_device_gl.cpp
+    # B1: WGL stays the only Win32 platform implementation. B2 adds the EGL
+    # branch and removes the WIN32 guard from this option block.
+    set(GL_PLATFORM_SOURCES
+        gl/win32/ct_gl_platform_win32.cpp
+        gl/win32/ct_gl_context_win32.cpp)
+    target_sources(crisp_rhi PRIVATE ${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES})
+    set_source_files_properties(${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES}
         PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_OPENGL)
     # No third-party GL headers: only the opengl32/gdi32/user32 system libs.
     target_link_libraries(crisp_rhi PRIVATE opengl32 gdi32 user32)
 endif()
 
-# Factory sees the combined list (D3D11 + OpenGL), never just one backend.
-set(CRISP_FACTORY_DEFS "")
+# Factory sees the combined list (NO_PLATFORM + D3D11 + OpenGL), assembled
+# exactly once after both option blocks (set_source_files_properties REPLACES).
+set(CRISP_FACTORY_DEFS CRISP_RHI_NO_PLATFORM)
 if(WIN32 AND CRISP_RHI_D3D11)
     list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_D3D11)
 endif()

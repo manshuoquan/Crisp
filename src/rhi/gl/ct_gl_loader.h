@@ -8,16 +8,12 @@
 
 namespace crisp::rhi::gl {
 
-struct CtGlApi; ///< ct_gl_api.h
+struct CtGlApi;  ///< ct_gl_api.h
+class CtGlPlatform; ///< ct_gl_platform.h
 
-/// Resolve the 2 WGL extension entries. Requires a TEMPORARY current context
-/// (bootstrap step 5). On failure returns false, records the first missing
-/// name in the module-level diagnostics and leaves `api` partially filled.
-bool glResolveWgl(CtGlApi& api, void* opengl32Module) noexcept;
-
-/// Resolve the 49 GL entries. Requires a current >=3.3 core context (step 8).
-/// Same failure reporting as glResolveWgl().
-bool glResolve(CtGlApi& api, void* opengl32Module) noexcept;
+/// Resolve the 49 GL entries through the platform's entry resolver. Requires a
+/// current >=3.3 core context. A null entry is recorded in boot diagnostics.
+bool glResolve(CtGlApi& api, CtGlPlatform& platform) noexcept;
 
 // --- bootstrap diagnostics -------------------------------------------------
 // Module-level: a FAILED create() has no device object to query. Written only
@@ -31,6 +27,8 @@ const char* bootDiagShaderLog() noexcept;
 void bootDiagSetShaderLog(const char* log) noexcept;
 /// Clean baseline for tests (also used before each bootstrap).
 void bootDiagClear() noexcept;
+/// Record an unresolved platform entry name (bounded copy, first wins).
+void bootDiagRecordMissing(const char* name) noexcept;
 
 } // namespace crisp::rhi::gl
 

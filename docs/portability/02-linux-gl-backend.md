@@ -8,7 +8,8 @@
 > `docs/ui/15-rhi7-srgb-framebuffer.md` rev.2，均 `DEPLOYED_OK`。
 > 目标：不改动 Win32 行为、不引入第三个 GPU 开关，让 `CRISP_RHI_OPENGL` 在 Linux
 > 上构建并跑离屏像素一致测试；窗口 present 延后到 B3。
-> 状态：架构审查 rev.3 **PASS（READY_FOR_IMPLEMENTATION）**；实现与验收状态待回写。
+> 状态：架构审查 rev.3 **PASS**；B1 Win32 平台抽象已本地实现并通过审计/审查/回归
+> （`B1_LOCAL_OK_AWAITING_CI`）；B2 EGL / B3 Linux CI / B4 文档回写仍待推进。
 
 ---
 
@@ -215,4 +216,34 @@ grep -q 'rhi_gl_tests' Test.log
 
 ---
 
+## 4. B1 实现回写（Win32 行为保持）
+
+> 状态：`B1_LOCAL_OK_AWAITING_CI`（2026-12-05）。本节只回写 B1 的 Win32
+> 平台抽象落地；B2 的 EGL headless、B3 的 Linux CI no-skip 门禁与 B4 的
+> `DEPLOYED_OK` 文档回写仍待推进。
+
+- 新增公共 `gl/ct_gl_platform.h`：`CtGlPlatform` 以
+  `GlNativeHandle/GlDrawable/GlContext` 不透明句柄表达 bootstrap / resolve /
+  bootstrap-ext / surface 四组服务；`glResolveWgl()` 从公共 loader 删除。
+- 新增 `gl/win32/ct_gl_platform_win32.h` 与 `ct_gl_platform_win32.cpp`：
+  WGL PFN/常量、模块句柄、surface 生命周期与 `SwapBuffers` 全部留在 `gl/win32/`；
+  `wglGetProcAddress + GetProcAddress` 回退与 1/2/3/-1 哨兵过滤原样保留。
+- 新增 `gl/win32/ct_gl_context_win32.cpp`：隐藏窗口 + 临时上下文 +
+  `WGL_ARB_create_context` 引导整体搬出公共 TU。WGL 扩展必须在临时上下文
+  current 期间解析，因此 `resolveBootstrapEntries()` 落在平台 bootstrap 内，
+  公共 `CtGlContext::create()` 签名与调用点不变。
+- `ct_gl_context.cpp` 只做平台转发；`ct_gl_loader.cpp` 的 49 槽命令表与
+  `bootDiag*` 保持唯一一份，入口解析改为平台注入。
+- `ct_render_device_gl.cpp` 的 surface 注册/切换/释放/resize/present/default-FB
+  读取全部改走平台方法，`HDC rollbackDc` 与 `dc()/coreContext()` 访问器删除。
+- CMake 拆出 `GL_COMMON_SOURCES` / `GL_PLATFORM_SOURCES`，工厂宏在 option 块之后
+  唯一一次组装（`CRISP_RHI_NO_PLATFORM` + D3D11 + OpenGL）。B1 仍保留
+  `if(WIN32 AND CRISP_RHI_OPENGL)` 守卫，B2 加 EGL 分支后再放宽为纯 option 门控。
+
+验证：MinGW 8.1 全量构建通过；`ctest` 18/18；`rhi_gl_tests` 与
+`rhi_gl_present_tests` 各重复 3 次无失败；代码审计 WARN 全部修复，代码审查 PASS。
+
+---
+
 ARCH_REVIEW_PASS_READY_FOR_IMPLEMENTATION
+B1_LOCAL_OK_AWAITING_CI

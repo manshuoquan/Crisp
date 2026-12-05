@@ -129,12 +129,12 @@ void setupStateBaseline(const CtGlApi& api) noexcept {
 
 } // namespace
 
-/// One borrowed window target. The HWND stays owned by the caller; the
-/// device owns the HDC and releases it on unregister/destruction.
+/// One borrowed window target. The native handle stays owned by the caller;
+/// the platform owns the drawable and releases it on unregister/destruction.
 struct CtRenderDeviceGl::GlSurface {
     CtRhiSurfaceId id = kNoSurfaceId;
-    HWND hwnd = nullptr;
-    HDC dc = nullptr;
+    GlNativeHandle native = nullptr;
+    GlDrawable drawable = nullptr;
     int pixelFormat = 0;
     int swapW = 0;
     int swapH = 0;
@@ -166,10 +166,9 @@ struct CtRenderDeviceGl::Impl {
     char version[128] = {};
 
     // --- RHI5 window present (doc 13) -------------------------------------
-    HWND presentHwnd = nullptr;      ///< BORROWED window (nullptr = off-screen)
-    HDC presentDc = nullptr;         ///< GetDC(presentHwnd); RHI owns this DC
-    int presentPixelFormat = 0;      ///< format index applied on the target DC;
-                                     ///< retained per spec §4.1 for diagnostics
+    GlNativeHandle presentNative = nullptr; ///< borrowed handle; null = off-screen
+    GlDrawable presentDrawable = nullptr;   ///< platform-owned drawable
+    int presentPixelFormat = 0;      ///< format index retained for diagnostics
     GLuint presentProgram = 0;
     GLint presentTexLoc = -1;
     GLuint presentVao = 0;
@@ -221,8 +220,8 @@ CtRenderDeviceGl::CtRenderDeviceGl(std::unique_ptr<Impl> impl,
 CtRenderDeviceGl::~CtRenderDeviceGl() {
     // Doc section 3.5 steps 1-3; all no-ops on an empty shell.
     if (m_impl) {
-        // RHI5/RHI6: switch current back to the helper DC and release every
-        // borrowed window DC BEFORE deleting GL names.
+        // RHI5/RHI6: switch current back to the off-screen drawable and
+        // release every borrowed platform drawable BEFORE deleting GL names.
         if (!m_impl->surfaces.empty())
             releaseAllSurfaces(*m_impl);
         if (m_ctx.isCurrent() || m_ctx.ensureCurrent())
@@ -381,29 +380,33 @@ CtRenderDeviceGl::GlSurface* CtRenderDeviceGl::findSurface(
 
 void CtRenderDeviceGl::syncActiveMirror(Impl& impl, GlSurface* surface) noexcept {
     if (surface == nullptr) {
-        impl.presentHwnd = nullptr;
-        impl.presentDc = nullptr;
+        impl.presentNative = nullptr;
+        impl.presentDrawable = nullptr;
         impl.presentPixelFormat = 0;
         impl.swapW = 0;
         impl.swapH = 0;
         return;
     }
-    impl.presentHwnd = surface->hwnd;
-    impl.presentDc = surface->dc;
+    impl.presentNative = surface->native;
+    impl.presentDrawable = surface->drawable;
     impl.presentPixelFormat = surface->pixelFormat;
     impl.swapW = surface->swapW;
     impl.swapH = surface->swapH;
 }
 
 CtRhiError CtRenderDeviceGl::switchSurfaceDrawable(
-    Impl& impl, CtRhiSurfaceId realId, HDC rollbackDc) noexcept {
+    Impl& impl, CtRhiSurfaceId realId) noexcept {
     GlSurface* surface = findSurface(impl, realId);
-    if (surface == nullptr || surface->dc == nullptr)
+    if (surface == nullptr || surface->drawable == nullptr)
         return CtRhiError::kSurfaceNotAttached;
-    if (!IsWindow(surface->hwnd))
+    CtGlPlatform& platform = m_ctx.platform();
+    if (!platform.isValidSurface(surface->native, surface->drawable))
         return CtRhiError::kSwapChainFailure;
-    if (wglMakeCurrent(surface->dc, m_ctx.coreContext()) == FALSE) {
-        wglMakeCurrent(rollbackDc, m_ctx.coreContext());
+    const GlContext context = platform.context();
+    const GlContext rollbackContext = platform.getCurrentContext();
+    const GlDrawable rollbackDrawable = platform.currentDrawable();
+    if (!platform.makeCurrent(surface->drawable, context)) {
+        (void)platform.makeCurrent(rollbackDrawable, rollbackContext);
         return CtRhiError::kSwapChainFailure;
     }
     impl.activeRealId = realId;
@@ -412,12 +415,12 @@ CtRhiError CtRenderDeviceGl::switchSurfaceDrawable(
 }
 
 void CtRenderDeviceGl::releaseAllSurfaces(Impl& impl) noexcept {
+    CtGlPlatform& platform = m_ctx.platform();
     if (!impl.surfaces.empty())
-        wglMakeCurrent(m_ctx.dc(), m_ctx.coreContext());
-    for (GlSurface& s : impl.surfaces) {
-        if (s.dc != nullptr && s.hwnd != nullptr && IsWindow(s.hwnd))
-            ReleaseDC(s.hwnd, s.dc);
-    }
+        (void)platform.makeCurrent(platform.offscreenDrawable(),
+                                   platform.context());
+    for (GlSurface& s : impl.surfaces)
+        platform.destroySurface(s.native, s.drawable);
     impl.surfaces.clear();
     impl.activeRealId = kNoSurfaceId;
     impl.primaryRealId = kNoSurfaceId;
@@ -468,12 +471,6 @@ std::unique_ptr<CtRenderDeviceGl> CtRenderDeviceGl::create(
     if (!device->m_ctx.create(device->m_impl->api, err))
         return nullptr; // handles rolled back by ~CtGlContext
 
-    HMODULE module = GetModuleHandleW(L"opengl32.dll");
-    if (module == nullptr ||
-        !glResolve(device->m_impl->api, module)) {
-        err = CtRhiError::kDeviceCreationFailed;
-        return nullptr;
-    }
     if (!finishBootstrap(*device->m_impl, desc, err))
         return nullptr; // GL names rolled back by the empty-shell destructor
     if (!createStreamObjects(*device->m_impl)) {
@@ -541,14 +538,12 @@ CtRhiError CtRenderDeviceGl::registerSurface(const CtRhiSurfaceHandle& h,
     outId = kNoSurfaceId;
     if (!enter())
         return CtRhiError::kNotInitialized;
-    if (h.native == nullptr)
-        return CtRhiError::kSurfaceNotAttached;
-    HWND hwnd = static_cast<HWND>(h.native);
-    if (!IsWindow(hwnd))
+    CtGlPlatform& platform = m_ctx.platform();
+    if (!platform.isValidSurface(h.native, nullptr))
         return CtRhiError::kSurfaceNotAttached;
 
     for (const GlSurface& s : m_impl->surfaces) {
-        if (s.hwnd == hwnd) {
+        if (s.native == h.native) {
             outId = s.id;
             return CtRhiError::kOk;
         }
@@ -556,42 +551,28 @@ CtRhiError CtRenderDeviceGl::registerSurface(const CtRhiSurfaceHandle& h,
     if (m_impl->surfaces.size() >= kMaxRhiSurfaces)
         return CtRhiError::kResourceLimit;
 
-    RECT rc{};
-    if (!GetClientRect(hwnd, &rc))
-        return CtRhiError::kTargetSizeInvalid;
-    const int clientW = rc.right - rc.left;
-    const int clientH = rc.bottom - rc.top;
-    if (clientW <= 0 || clientH <= 0)
-        return CtRhiError::kTargetSizeInvalid;
-
-    if (!ensurePresentObjects(*m_impl))
+    GlDrawable drawable = nullptr;
+    int clientW = 0;
+    int clientH = 0;
+    int pixelFormat = 0;
+    const CtRhiError createErr = platform.createSurface(
+        h.native, &drawable, &clientW, &clientH, &pixelFormat);
+    if (createErr != CtRhiError::kOk)
+        return createErr;
+    if (!ensurePresentObjects(*m_impl)) {
+        platform.destroySurface(h.native, drawable);
         return CtRhiError::kDeviceCreationFailed;
-
-    HDC dc = GetDC(hwnd);
-    if (dc == nullptr)
-        return CtRhiError::kSwapChainFailure;
-    const int targetFormat = GetPixelFormat(dc);
-    const int helperFormat = GetPixelFormat(m_ctx.dc());
-    if (targetFormat == 0) {
-        PIXELFORMATDESCRIPTOR pfd{};
-        if (helperFormat == 0 ||
-            DescribePixelFormat(m_ctx.dc(), helperFormat, sizeof(pfd), &pfd) == 0 ||
-            SetPixelFormat(dc, helperFormat, &pfd) == FALSE) {
-            ReleaseDC(hwnd, dc);
-            return CtRhiError::kSwapChainFailure;
-        }
-    } else if (targetFormat != helperFormat) {
-        ReleaseDC(hwnd, dc);
-        return CtRhiError::kSwapChainFailure;
+    }
+    if (m_impl->nextRealId >= kNoSurfaceId) {
+        platform.destroySurface(h.native, drawable);
+        return CtRhiError::kResourceLimit;
     }
 
-    if (m_impl->nextRealId >= kNoSurfaceId)
-        return CtRhiError::kResourceLimit;
     GlSurface surface;
     surface.id = m_impl->nextRealId++;
-    surface.hwnd = hwnd;
-    surface.dc = dc;
-    surface.pixelFormat = (targetFormat != 0) ? targetFormat : helperFormat;
+    surface.native = h.native;
+    surface.drawable = drawable;
+    surface.pixelFormat = pixelFormat;
     surface.swapW = clientW;
     surface.swapH = clientH;
     m_impl->surfaces.push_back(surface);
@@ -607,7 +588,9 @@ CtRhiError CtRenderDeviceGl::selectSurface(CtRhiSurfaceId id) noexcept {
     if (id == kNoSurfaceId) {
         if (m_impl->activeRealId == kNoSurfaceId)
             return CtRhiError::kOk;
-        if (wglMakeCurrent(m_ctx.dc(), m_ctx.coreContext()) == FALSE)
+        CtGlPlatform& platform = m_ctx.platform();
+        if (!platform.makeCurrent(platform.offscreenDrawable(),
+                                  platform.context()))
             return CtRhiError::kSwapChainFailure;
         m_impl->activeRealId = kNoSurfaceId;
         syncActiveMirror(*m_impl, nullptr);
@@ -617,10 +600,7 @@ CtRhiError CtRenderDeviceGl::selectSurface(CtRhiSurfaceId id) noexcept {
     const CtRhiSurfaceId realId = resolveSurfaceId(*m_impl, id);
     if (realId == kNoSurfaceId)
         return CtRhiError::kSurfaceNotAttached;
-    HDC rollbackDc = m_ctx.dc();
-    if (GlSurface* active = findSurface(*m_impl, m_impl->activeRealId))
-        rollbackDc = active->dc;
-    return switchSurfaceDrawable(*m_impl, realId, rollbackDc);
+    return switchSurfaceDrawable(*m_impl, realId);
 }
 
 CtRhiSurfaceId CtRenderDeviceGl::activeSurface() const noexcept {
@@ -646,8 +626,7 @@ CtRhiError CtRenderDeviceGl::unregisterSurface(CtRhiSurfaceId id) noexcept {
     for (auto it = surfaces.begin(); it != surfaces.end(); ++it) {
         if (it->id != realId)
             continue;
-        if (it->dc != nullptr && it->hwnd != nullptr && IsWindow(it->hwnd))
-            ReleaseDC(it->hwnd, it->dc);
+        m_ctx.platform().destroySurface(it->native, it->drawable);
         surfaces.erase(it);
         break;
     }
@@ -685,14 +664,10 @@ void CtRenderDeviceGl::detachSurface() noexcept {
 CtRhiError CtRenderDeviceGl::resizeTarget(int w, int h) noexcept {
     if (!enter())
         return CtRhiError::kNotInitialized;
-    if (m_impl->presentHwnd != nullptr) {
+    if (m_impl->presentNative != nullptr) {
         // Client area is authoritative (doc 13 section 5.4): ignore w/h.
-        RECT rc{};
-        if (!GetClientRect(m_impl->presentHwnd, &rc))
-            return CtRhiError::kTargetSizeInvalid;
-        m_impl->swapW = rc.right - rc.left;
-        m_impl->swapH = rc.bottom - rc.top;
-        if (m_impl->swapW <= 0 || m_impl->swapH <= 0)
+        if (!m_ctx.platform().getSurfaceSize(m_impl->presentNative,
+                                             &m_impl->swapW, &m_impl->swapH))
             return CtRhiError::kTargetSizeInvalid;
         if (GlSurface* s = findSurface(*m_impl, m_impl->activeRealId)) {
             s->swapW = m_impl->swapW;
@@ -1008,9 +983,10 @@ CtRhiError CtRenderDeviceGl::blitColorTargetToBackbuffer(
     const CtRhiRect& /*dirtyHint*/) noexcept {
     if (!enter())
         return CtRhiError::kNotInitialized;
-    if (m_impl->presentHwnd == nullptr)
+    if (m_impl->presentNative == nullptr)
         return CtRhiError::kOk; // off-screen: the target IS the image
-    if (!IsWindow(m_impl->presentHwnd))
+    if (!m_ctx.platform().isValidSurface(m_impl->presentNative,
+                                         m_impl->presentDrawable))
         return CtRhiError::kSwapChainFailure; // window destroyed externally
 
     auto* target = dynamic_cast<CtGlTexture*>(m_impl->lastTarget);
@@ -1039,12 +1015,12 @@ CtRhiError CtRenderDeviceGl::blitColorTargetToBackbuffer(
 CtRhiError CtRenderDeviceGl::present() noexcept {
     if (!enter())
         return CtRhiError::kNotInitialized;
-    if (m_impl->presentHwnd == nullptr)
+    if (m_impl->presentNative == nullptr)
         return CtRhiError::kOk; // off-screen: nothing to present
-    if (!IsWindow(m_impl->presentHwnd))
+    if (!m_ctx.platform().isValidSurface(m_impl->presentNative,
+                                         m_impl->presentDrawable))
         return CtRhiError::kSwapChainFailure;
-    // SwapBuffers is a gdi32 export (already linked); no GL loader entry.
-    if (SwapBuffers(m_impl->presentDc) == FALSE)
+    if (!m_ctx.platform().swapBuffers(m_impl->presentDrawable))
         return CtRhiError::kSwapChainFailure;
     return CtRhiError::kOk;
 }
@@ -1092,7 +1068,10 @@ CtRhiError CtRenderDeviceGl::readRenderTarget(CtRhiReadback& out) noexcept {
 bool CtRenderDeviceGl::readDefaultFramebufferForTest(std::uint8_t top[4],
                                                      std::uint8_t bottom[4],
                                                      int w, int h) noexcept {
-    if (!enter() || m_impl->presentHwnd == nullptr || w <= 0 || h <= 0)
+    if (!enter() || m_impl->presentNative == nullptr || w <= 0 || h <= 0)
+        return false;
+    if (!m_ctx.platform().isValidSurface(m_impl->presentNative,
+                                         m_impl->presentDrawable))
         return false;
     const std::size_t bytes = static_cast<std::size_t>(w) *
                               static_cast<std::size_t>(h) * 4u;

@@ -3,9 +3,9 @@
 // ct_render_device_gl.h - OpenGL >=3.3 core device (RHI4 + RHI5).
 // Off-screen by default: the color target is the image, blit/present are
 // successful no-ops. RHI5 extends it with OPTIONAL window presentation:
-// attachSurface(borrowed HWND) switches the core context's drawable to the
-// window and present() calls SwapBuffers (doc 13). Pixel-format compatibility
-// is required; unsupported formats return kSwapChainFailure.
+// attachSurface(borrowed native handle) switches the core context's drawable
+// through CtGlPlatform (doc 13). Pixel-format compatibility is platform-owned;
+// unsupported formats return kSwapChainFailure.
 //
 // INVARIANT I1: at most ONE live GL device per thread. A second create() on
 // the same thread returns nullptr + kResourceLimit (doc section 3.4b).
@@ -35,7 +35,8 @@ class CtGlPipeline;
 class CtRenderDeviceGl final : public CtRenderDevice {
 public:
     /// Bootstrap steps 1-9 (doc section 3.2). Failure -> nullptr + `err`, no
-    /// window/DC/context left behind. I1: kResourceLimit on a second device.
+    /// platform context or drawable left behind. I1: kResourceLimit on a
+    /// second device.
     static std::unique_ptr<CtRenderDeviceGl> create(
         const CtRhiDeviceDesc& desc, CtRhiError& err) noexcept;
 
@@ -129,8 +130,8 @@ private:
     CtRhiSurfaceId resolveSurfaceId(const Impl& impl,
                                     CtRhiSurfaceId id) const noexcept;
     GlSurface* findSurface(Impl& impl, CtRhiSurfaceId realId) noexcept;
-    CtRhiError switchSurfaceDrawable(Impl& impl, CtRhiSurfaceId realId,
-                                     HDC rollbackDc) noexcept;
+    CtRhiError switchSurfaceDrawable(Impl& impl,
+                                     CtRhiSurfaceId realId) noexcept;
     void releaseAllSurfaces(Impl& impl) noexcept;
     void syncActiveMirror(Impl& impl, GlSurface* surface) noexcept;
 
