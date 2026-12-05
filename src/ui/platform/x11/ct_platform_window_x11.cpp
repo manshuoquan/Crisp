@@ -34,7 +34,7 @@ CtPlatformWindowX11::CtPlatformWindowX11(const char* title, int width,
                            ButtonReleaseMask | PointerMotionMask |
                            KeyPressMask | KeyReleaseMask;
     XSelectInput(display, window, kMask);
-    const Atom deleteAtom = XInternAtom(display, "WM_DELETE_WINDOW", False);
+    Atom deleteAtom = XInternAtom(display, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(display, window, &deleteAtom, 1);
     if (title != nullptr)
         XStoreName(display, window, title);
