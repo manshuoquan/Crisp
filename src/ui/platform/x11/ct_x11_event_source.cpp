@@ -5,6 +5,7 @@
 
 #ifdef CRISP_UI_X11
 
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 
@@ -62,7 +63,9 @@ void fillNotifyMessage(const XEvent& ev, CtX11Msg& out) noexcept {
                     ev.xclient.message_type == deleteAtom)
                        ? CtX11MsgType::kDeleteRequest
                        : CtX11MsgType::kOther;
-        out.time = ev.xclient.time;
+        // XClientMessageEvent carries no server time in X11; the clip's
+        // time field is message data, not a timestamp.
+        out.time = 0;
         break;
     }
     default:

@@ -107,6 +107,7 @@ void CtX11EventSource<EventSet>::handleMessage(
     // ConfigureNotify/Other carry no server time. Time==0 is a LEGAL X server
     // value after a 32-bit wrap, so it must NOT skip wrap detection.
     if (msg.type != x11::CtX11MsgType::kConfigureNotify &&
+        msg.type != x11::CtX11MsgType::kDeleteRequest &&
         msg.type != x11::CtX11MsgType::kOther) {
         // True low-32-bit wrap: the time moved backwards by more than half
         // the 32-bit range. The old "time + 2^31 < last" test also fired for
