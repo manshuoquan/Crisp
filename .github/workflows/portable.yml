@@ -77,3 +77,13 @@ jobs:
           grep -q 'rhi_gl_tests' Test.log
           ! grep -q 'rhi_gl_tests.*\*\*\*Skipped' Test.log
           ! grep -q 'rhi_gl_present_tests' Test.log
+
+      - name: Dump dual-run logs on failure
+        if: failure()
+        run: |
+          echo "=== dual_qt.log ==="
+          cat build/tests/bridge/dual_qt.log || true
+          echo "=== dual_bridge.log ==="
+          cat build/tests/bridge/dual_bridge.log || true
+          echo "=== Test.log tail ==="
+          tail -n 80 Test.log || true
