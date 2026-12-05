@@ -106,5 +106,5 @@ jobs:
         run: |
           cmake --version
           bash ci/ci_step.sh Repeat ctest --test-dir build-repeat --output-on-failure \
-            --repeat until-fail:5 \
-            -R '^(event_tests|thread_tests|rhi_tests)$'
+            --repeat until-fail:5 --no-tests=error \
+            -R '^(event_tests|thread_tests|rhi_tests|dual_run_qt|dual_run_bridge|dual_compare)$'

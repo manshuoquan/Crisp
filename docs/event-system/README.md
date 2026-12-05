@@ -19,7 +19,7 @@
 
 - **M1（同步核心）已完成**：`src/event/` 的 `CtEvent`/`CtDispatcher`/`CtReceiver`/`CtTrace` 等，测试 `tests/event/` 通过（§12.1、§13.1/§13.2）。
 - **M2（异步核心）已完成**：`CtQueue`/`CtEventLoop`/`CtEventSource`/`CtTimerEventSource`/`ManualEventSource` 与 `post/postTo` 完整语义，测试 `tests/event/test_ct_queue.cpp` 通过（§12.2、§13.3）。
-- **M3（Qt 桥）已完成**：`src/bridge/` 的 `CtQtEventPayload`/`CtQtEventSet`/`CtQtTranslatorTable`/`CtQtEventSource<EventSet>`/`postToQt` 双向桥接层，测试 `tests/bridge/` 通过（§5 设计文档 §7.1–§7.6，含双跑文件对比验证 §6）。
+- **M3（Qt 桥）已完成**：`src/bridge/` 的 `CtQtEventPayload`/`CtQtEventSet`/`CtQtTranslatorTable`/`CtQtEventSource<EventSet>`/`postToQt` 双向桥接层，测试 `tests/bridge/` 通过（§5 设计文档 §7.1–§7.6，含双跑文件对比验证 §6）。Rev 6 将双跑驱动改为同步 `QTimerEvent` + golden trace 校验，CI 加重复门禁，消除墙钟抖动。
 - **E1（flat-map 分发表）已完成**：`src/event/ct_flat_table.h` 替换 3 张 `unordered_map`，读路径二分查找零分配、COW 语义不变；49 用例零修改回归 + 6 新增用例（共 55），全量 ctest 全绿（`DEPLOYED_OK`，08 规范 rev.1）。E2 `CtOpaqueEvent` 因无真实需求降级为未来方向。
 - 示例 `examples/event_demo` 演示 M1 同步 + M2 异步完整链路。
 

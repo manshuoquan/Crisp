@@ -32,6 +32,24 @@ jobs:
       - name: Test
         run: bash ci/ci_step.sh Test ctest --test-dir build --output-on-failure
 
+      - name: Repeat dual-run
+        run: |
+          bash ci/ci_step.sh Repeat ctest --test-dir build --output-on-failure \
+            --repeat until-fail:3 --no-tests=error \
+            -R '^(dual_run_qt|dual_run_bridge|dual_compare)$'
+
+      - name: Dump dual-run logs on failure
+        if: failure()
+        run: |
+          echo "=== qt.log ==="
+          cat build/tests/bridge/qt.log || true
+          echo "=== bridge.log ==="
+          cat build/tests/bridge/bridge.log || true
+          echo "=== Test.log tail ==="
+          tail -n 40 Test.log || true
+          echo "=== Repeat.log tail ==="
+          tail -n 40 Repeat.log || true
+
   linux-gl:
     name: Linux GL (EGL surfaceless, no skip)
     runs-on: ubuntu-22.04
@@ -78,12 +96,20 @@ jobs:
           ! grep -q 'rhi_gl_tests.*\*\*\*Skipped' Test.log
           ! grep -q 'rhi_gl_present_tests' Test.log
 
+      - name: Repeat dual-run
+        run: |
+          bash ci/ci_step.sh Repeat ctest --test-dir build --output-on-failure \
+            --repeat until-fail:3 --no-tests=error \
+            -R '^(dual_run_qt|dual_run_bridge|dual_compare)$'
+
       - name: Dump dual-run logs on failure
         if: failure()
         run: |
-          echo "=== dual_qt.log ==="
-          cat build/tests/bridge/dual_qt.log || true
-          echo "=== dual_bridge.log ==="
-          cat build/tests/bridge/dual_bridge.log || true
+          echo "=== qt.log ==="
+          cat build/tests/bridge/qt.log || true
+          echo "=== bridge.log ==="
+          cat build/tests/bridge/bridge.log || true
           echo "=== Test.log tail ==="
-          tail -n 80 Test.log || true
+          tail -n 40 Test.log || true
+          echo "=== Repeat.log tail ==="
+          tail -n 40 Repeat.log || true

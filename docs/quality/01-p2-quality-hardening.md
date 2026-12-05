@@ -88,7 +88,8 @@ cmake -S . -B build-repeat -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCRISP_RHI_D3D11=OFF -DCRISP_RHI_OPENGL=OFF
 cmake --build build-repeat --parallel 2
 ctest --test-dir build-repeat --output-on-failure \
-  --repeat until-fail:5 -R '^(event_tests|thread_tests|rhi_tests)$'
+  --repeat until-fail:5 --no-tests=error \
+  -R '^(event_tests|thread_tests|rhi_tests|dual_run_qt|dual_run_bridge|dual_compare)$'
 ```
 
 三个 job 互不影响；任一失败即整体失败。
@@ -126,7 +127,9 @@ build_type: [Debug, Release]
 
 ### D4：重复测试
 
-重复运行只覆盖并发/分配敏感目标：`event_tests`、`thread_tests`、`rhi_tests`。
+重复运行覆盖并发/分配敏感目标 `event_tests`、`thread_tests`、`rhi_tests`，以及
+Qt 双跑三目标 `dual_run_qt` / `dual_run_bridge` / `dual_compare`（C2 修订：
+Linux GL job 曾出现 `dual_run_qt` 墙钟抖动，已改同步 `QTimerEvent` 并加入重复门禁）。
 UI 与生成器测试是确定性的，不重复，避免浪费 CI 时间。
 使用 CTest 内建 `--repeat until-fail:5`；该模式自 CMake 3.17 起可用，ubuntu-22.04
 自带 3.22，job 中输出 `cmake --version` 作为证据。不再实现 shell 回退。
@@ -213,7 +216,7 @@ ubuntu job 由 GitHub Actions 执行，结果以 Actions 日志为准。
 | CI 环境 Qt6 版本差异导致 dual-run 失败 | 沿用 P1 口径：Qt 侧 dual-run 必须跑；若失败按真实缺陷处理，不降级跳过 |
 | ASan 与 MinGW/Windows 不兼容 | sanitizer 只在 Linux GCC job 启用，Windows 不改 |
 | Clang 对 `-Wall -Wextra` 告警不同 | 矩阵只要求构建和 `ctest` 通过，不启用 `-Werror` |
-| 重复测试放大运行时间 | 只重复 3 个并发敏感目标，最多 5 次 |
+| 重复测试放大运行时间 | 只重复 3 个并发敏感目标 + 3 个 Qt 双跑目标，最多 5 次；双跑已无墙钟依赖 |
 | 第三方 Qt 误报 | sanitizer 不含 Qt/dual 目标 |
 
 ---

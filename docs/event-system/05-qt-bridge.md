@@ -17,6 +17,7 @@
 | **Rev 3** | 2026-10-07 | **编码阶段暴露的 kDropped trace 冲突裁定（方案 A）后修订**：桥无法构造 `CtDispatchContext`（私有构造，friends 仅核心库），设计原"poll 内记 dispatcher trace kDropped"无法在零接口扩展下落地。架构裁定 **`CtQueueBase::recordAsyncDrop(uint64_t)` 接口扩展**（`CtQueue<EventSet>` 内部构造 ctx 记**队列 trace** kDropped，纯 C++17、零 Qt 依赖、M1/M2 语义不变）。五处修订：§3.3 契约 #5 改"记队列 trace（recordAsyncDrop 钩子）"、§7.2 用例 #8 改"队列 trace"、§7.6 用例 #22 明确队列 trace、§5.1 改"向后兼容接口扩展"、§8 偏差清单新增该项。 |
 | **Rev 4** | 2026-10-07 | **实现阶段裁定（编码评审后回写）**：①P1-1 泛型 `Q_OBJECT` 裁定**作废**——Qt 6.2.4 moc 实测不支持类模板内 `Q_OBJECT`（`Template classes not supported by Q_OBJECT`）；捕获类仅重写普通虚函数 `eventFilter()`，**移除 Q_OBJECT**，桥目标 AUTOMOC 关闭（§5.2 契约 #1"零 moc"恢复，更贴合 AGENTS.md 原则 6）；②`installDefaults` 语义落实：**所有可桥 Qt 类型**（非忽略 built-in + User+）默认恒等翻译，未注册类型不再一律 drop——`translateAndPush` 增加 identity 兜底（§3.3 契约 #4/§3.4a #4 实现），真正不可桥（不可 clone）类型经 null 缓冲标记记 kDropped（§3.4a #6 实现，原实现漏记）；③不可 clone 类型记 drop 于 poll 层改为 **drain 层 null 标记**（captureClone 入 `nullptr`，`translateAndPush` 记 `recordAsyncDrop`）；④双跑验证发现并修正：**`CtHandlerToken` 析构即注销**——`bindHandler` 返回值必须保持存活，否则 handler 立即注销、事件被 drain 丢弃；⑤双跑 bridge 后端接收者由 `QWidget` 改 `QObject`（QWidget 构造/`show()` 产生 ~19 个窗口生命周期事件污染捕获流）；⑥Qt 6 对 `QCoreApplication` 下创建 `QWidget` fail-fast（`0xC0000602`），测试/后端入口统一用 `QApplication`；⑦`dual_compare` 修复：`cmake -P` 脚本路径用绝对路径 + `WORKING_DIRECTORY` 指定日志目录。 |
 | **Rev 5** | 2026-10-11 | **M4 类型化翻译落地（见 `06-m4-typed-translation.md`）**：①桥集扩展 `CtQtEventSet = CtEventSet<CtTimerPayload, CtQtEventPayload, CtMousePayload, CtKeyPayload>`（§3.2 契约 #1/#2 修订——EventSet 必须含全部三载荷，06 §4 新契约）；②翻译器返回类型改 `CtQtTypedPayload = std::variant<CtQtEventPayload, CtMousePayload, CtKeyPayload>`，`translateAndPush` 用 `std::visit` 强类型 push（§3.3/§3.4 契约 #2 步骤④实现）；③默认翻译器安装：鼠标（Move/ButtonPress/ButtonRelease/ButtonDblClick → `CtMousePayload`，含 `CtMouseAction` 动作判别）与键盘（KeyPress/KeyRelease → `CtKeyPayload`，含 `CtKeyAction`）；④双跑 bridge 后端迁移为三 handler（mouse/key/raw-timer），对比输出仍字节一致；⑤桥库补链 `Qt6::Gui`（QMouseEvent/QKeyEvent 在 QtGui 模块）；⑥测试 30 个（新增 7 个 M4 用例），定时器测试改单次触发消除时序抖动。§9 #1 由"已裁定 M4"改"已落地"。 |
+| **Rev 6** | 2026-12-05 | **双跑确定性加固（C 方向）**：纯 Qt 后端删除 `QBasicTimer` + `processEvents(1ms)` 轮询与 `show()`，改为与 bridge 后端一致的同步 `QTimerEvent` + `sendEvent`，消除墙钟依赖；`compare_logs.cmake` 新增六行 golden trace 双重校验；CI 在 Qt-enabled 的 Linux job 与 Quality repeat job 加入 `dual_run_*` 重复门禁与 `--no-tests=error`，失败时 dump 两份日志与 Test/Repeat 日志尾。§6.2 与本修订同步。 |
 
 ### 架构评审裁定（2026-10-06，依据 04 文档已定稿条款与 §14 倾向）
 
@@ -649,11 +650,11 @@ private:
 
 ### 6.2 驱动序列与对比
 
-- **驱动序列（固定、可复现）**：由测试代码**手工构造** `QMouseEvent`/`QKeyEvent` 并以 `QCoreApplication::sendEvent`/`postEvent` 投递给一个 `QWidget`（纯 Qt 后端与桥后端用**完全相同**的序列与顺序）；定时器用 `QTimer::singleShot`（两后端一致）。
-- **纯 Qt 后端**（`main_qt.cpp`）：`QWidget` 子类重写 `mouseMoveEvent/keyPressEvent/timerEvent`，事件到达时更新 `CtDualModel` 并写 `log()`。
-- **桥后端**（`main_bridge.cpp`）：同一 `QWidget`（不重写事件处理）作为事件接收者；`CtQtEventSource` 捕获并翻译入 CRISP；`CtReceiver` 的 handler 更新**同一** `CtDualModel`。
-- **对比（Rev 2 P3-2 改为文件对比，Windows/MinGW 无 fork）**：两可执行各把 `log()` **写入文件**（每行 `M x y` / `K key` / `T`；文件路径由命令行参数指定，如 `--log=qt.log` / `--log=bridge.log`）；`ctest` 分别运行两个可执行后，用 CTest 脚本或测试驱动**对比两个文件内容逐字节相同**，并对比退出码。**结论：`log()` 文件逐字节相同 + 模型终态相同 + 退出码相同 = 双跑通过**。
-- **顺序语义基准**（§2.4/§4.2 固定；Rev 2 P2-2 对齐"无 Qt 独立 exec"形态）：桥后端的 CRISP handler 顺序 = Qt 泵出顺序——`CtEventLoop::exec()` 每轮由 `CtQtEventSource::poll()` 调 `QCoreApplication::processEvents()` 泵出（Qt 先投递原事件给 `QWidget` 并同时捕获 clone → 本轮 poll 的 drain 翻译入队 → **下一轮** drainOnce 排空投递 CRISP handler）。纯 Qt 后端 handler 顺序 = Qt 投递顺序（Qt 侧同样没有独立 exec——纯 Qt 后端用 `QCoreApplication::processEvents()` 循环或 `QTimer` 驱动，二者事件序一致）。两者都是"Qt 泵出序"，故逐事件一致；差异只可能是桥 bug（如丢失/乱序），双跑即暴露。
+- **驱动序列（固定、可复现）**：由测试代码**手工构造** 3 个 `QMouseEvent`、2 个 `QKeyEvent` 和 1 个 `QTimerEvent`，两后端都用 `QCoreApplication::sendEvent` **同步**投递同一序列；坐标恒为整数，键为 `Qt::Key_A` / `Qt::Key_B`。Rev 6 起定时器不再使用 `QTimer::singleShot` + `processEvents()` 等待——那会引入墙钟依赖并在 Linux CI 造成 `dual_run_qt` 抖动。
+- **纯 Qt 后端**（`main_qt.cpp`）：`QWidget` 子类重写 `mouseMoveEvent/keyPressEvent/timerEvent`，`sendEvent` 同步触发 handler 更新 `CtDualModel` 并写 `log()`；不调用 `show()`、不启动真实定时器，也不泵事件队列。
+- **桥后端**（`main_bridge.cpp`）：`QObject` 哑接收者（不用 `QWidget` 以避免窗口生命周期事件污染）；`CtQtEventSource` 捕获并翻译入 CRISP，`CtReceiver` 的三类 typed/raw handler 更新**同一** `CtDualModel`。
+- **对比（Rev 2 P3-2 改为文件对比，Windows/MinGW 无 fork）**：两可执行各把 `log()` **写入文件**（每行 `M x y` / `K key` / `T`；路径 `--log=qt.log` / `--log=bridge.log`）。`compare_logs.cmake` 先验证两份文件都等于 Rev 6 golden trace（6 行，含尾随换行），再逐字节对比；`ctest` 通过 `DEPENDS` 同时检查两个后端的退出码。**结论：golden trace 匹配 + 两文件逐字节相同 + 模型终态/退出码相同 = 双跑通过**。
+- **顺序语义基准**（§2.4/§4.2 固定；Rev 2 P2-2 + Rev 6 对齐）：桥后端的 CRISP handler 顺序 = `CtEventLoop::exec()` 排空 → `CtQtEventSource::poll()` 泵 Qt 事件并翻译入队 → 下一轮排空投递。纯 Qt 后端用同步 `sendEvent` 直接按同序调用 widget handler，不依赖 Qt 独立 `exec()`、posted timer 或 `processEvents()` 轮询。两者输入序列与 handler 顺序一致，差异只可能是桥 bug（丢失/乱序/重复），双跑即暴露。
 
 ### 6.3 一致性与防重执行
 
@@ -739,6 +740,11 @@ private:
 
 ---
 
-## READY_FOR_REVIEW
+## DEPLOYED_OK
+
+> Rev 6 收口：M3/M4 双跑链路已部署；`dual_run_qt` 改为同步 `QTimerEvent`，
+> `compare_logs.cmake` 加 golden trace，Qt-enabled CI 全量重复门禁生效。
+> 本地 Win32 `ctest` 18/18 + dual 目标 20x 重复无失败；代码审计由 REJECT 修复至
+> PASS，代码审查 PASS。下列 Rev 2 评审原文保留作历史追溯。
 
 本文档 Rev 2 到达 **READY_FOR_REVIEW** 状态：§1–§3 为完整 M3 桥规范（目标/范围、双向桥接架构、事件类型映射与 `CtQtEventPayload`/`CtQtEventSet`/`CtQtTranslatorTable`/`CtQtEventSource<EventSet>`/`postToQt` 接口签名，**Rev 2 修复 P1-1 捕获类泛型化、P1-2 新增 §3.4a 捕获缓冲与 eventFilter 行为规格、P1-3 补 `m_inPoll` 重入机制**），§4–§8 为所有权/线程（**含 P1-3 机制落点与 P2-2/P2-3/P2-4 修订**）、文件布局与 CMake 集成、双跑验证方案（**P2-2 对齐无 Qt 独立 exec 形态、P3-2 改文件对比**）、测试计划（**§7.4 #14/#15a/#16 修订**，§7.1–§7.6，对应 04 §13 风格）、偏差清单（§8，含四项已裁定）。§9 开放问题**已按评审拍板回写**。请架构评审复核：P1-1 的类模板 moc 处理（§5.1）、P1-2 的缓冲规格与 §4.2/§7.4 引用一致性、P1-3 的 `m_inPoll` 三处落点（§3.4 契约 #2 / §4.2 契约 #2 / §7.4 #16）、以及 §6.2 顺序基准与 §2.4 唯一形态的一致性。

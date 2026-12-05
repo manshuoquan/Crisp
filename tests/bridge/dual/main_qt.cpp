@@ -10,10 +10,8 @@
 
 #include <QApplication>
 #include <QEvent>
-#include <QEventLoop>
 #include <QKeyEvent>
 #include <QMouseEvent>
-#include <QTimer>
 #include <QTimerEvent>
 #include <QWidget>
 #include <QtGlobal>  // qRound
@@ -27,11 +25,7 @@ namespace {
 /// Qt-side widget: runs the business logic directly in the event handlers.
 class CtDualWidget : public QWidget {
 public:
-    explicit CtDualWidget(CtDualModel& model, bool& quitFlag)
-        : m_model(model), m_quit(quitFlag) {}
-
-    /// Arm the timeout that terminates the run (drives model.onTimeout).
-    void armTimeout() { m_timer.start(10, this); }
+    explicit CtDualWidget(CtDualModel& model) : m_model(model) {}
 
 protected:
     void mouseMoveEvent(QMouseEvent* ev) override {
@@ -42,26 +36,21 @@ protected:
         m_model.onKeyPress(ev->key());
     }
     void timerEvent(QTimerEvent* ev) override {
-        if (ev->timerId() == m_timer.timerId()) {
-            m_model.onTimeout();
-            m_quit = true;
-        }
+        Q_UNUSED(ev);
+        m_model.onTimeout();
     }
 
 private:
     CtDualModel& m_model;
-    bool& m_quit;
-    QBasicTimer m_timer;
 };
 
 /// Drives the fixed, reproducible sequence: 3 mouse moves, 2 key presses,
 /// then one timeout. Identical to the bridge backend (§6.2).
-void runDriver(CtDualModel& model, bool& quitFlag) {
-    CtDualWidget widget(model, quitFlag);
+void runDriver(CtDualModel& model) {
+    CtDualWidget widget(model);
     widget.resize(100, 100);
     widget.setMouseTracking(true);  // receive ALL mouse moves (not only
                                     // while a button is held, §6.2)
-    widget.show();
 
     // Mouse moves (fixed coordinates).
     QMouseEvent m1(QEvent::MouseMove, QPoint(10, 20), QPoint(10, 20),
@@ -83,14 +72,12 @@ void runDriver(CtDualModel& model, bool& quitFlag) {
     QKeyEvent k2(QEvent::KeyPress, Qt::Key_B, Qt::NoModifier);
     QCoreApplication::sendEvent(&widget, &k2);
 
-    // Timeout: widget.timerEvent fires -> onTimeout -> quit.
-    widget.armTimeout();
-
-    // Pump Qt events (no CRISP loop in this backend).
-    int guard = 0;
-    while (!quitFlag && guard++ < 10000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
-    }
+    // Timeout: send the same synchronous QTimerEvent as the bridge backend.
+    // A real QBasicTimer + processEvents() loop depended on host timer
+    // scheduling and caused intermittent CI failures; the widget timerEvent
+    // handler is still exercised, but without any wall-clock dependency.
+    QTimerEvent te(1);
+    QCoreApplication::sendEvent(&widget, &te);
 }
 
 /// Parse --log=<path> from argv.
@@ -107,14 +94,12 @@ std::string parseLogPath(int argc, char** argv) {
 } // namespace (anonymous)
 
 int main(int argc, char** argv) {
-    // QApplication (NOT QCoreApplication): the backend uses a QWidget
-    // receiver, and Qt 6 fail-fasts (0xC0000602) when a QWidget is created
-    // under a plain QCoreApplication.
+    // QApplication (NOT QCoreApplication): Qt 6 fail-fasts (0xC0000602) when a
+    // QWidget is created under a plain QCoreApplication.
     QApplication app(argc, argv);
 
     CtDualModel model;
-    bool quitFlag = false;
-    runDriver(model, quitFlag);
+    runDriver(model);
 
     const std::string path = parseLogPath(argc, argv);
     std::ofstream out(path.c_str(), std::ios::trunc);
