@@ -28,6 +28,11 @@ if [ "$status" -ne 0 ]; then
     if [ -n "$test_detail" ]; then
         detail="$detail $test_detail"
     fi
+    assert_detail="$(grep -n -E 'EXPECT_(TRUE|EQ|NE|LE|GE) failed' "$logfile" \
+        | head -n 20 | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1500)"
+    if [ -n "$assert_detail" ]; then
+        detail="$detail $assert_detail"
+    fi
     if [ -z "$detail" ]; then
         detail="$(tail -n 20 "$logfile" | tr -d '\r' | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1500)"
     fi

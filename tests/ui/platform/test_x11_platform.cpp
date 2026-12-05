@@ -3,6 +3,7 @@
 // under Xvfb in CI. Hand-written test doubles, no mock framework.
 
 #include <chrono>
+#include <cstdio>
 
 #include "alloc_counter.h"
 #include "event/ct_queue.h"
@@ -134,7 +135,17 @@ TEST_CASE(x11_timestamp_wrap_and_bounded)
         const auto delta =
             crisp::ui::x11::convertX11Time(anchor, row.eventTime) -
             anchor.m_steady;
-        EXPECT_EQ(delta.count(), row.expectedMs);
+        const auto actualMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(delta)
+                .count();
+        if (actualMs != row.expectedMs) {
+            std::printf("  x11 time row: server=%u event=%u epoch=%u "
+                        "delta=%lld expected=%lld\n",
+                        row.serverMs, row.eventTime, row.epoch,
+                        static_cast<long long>(actualMs),
+                        static_cast<long long>(row.expectedMs));
+        }
+        EXPECT_EQ(actualMs, row.expectedMs);
     }
 }
 
