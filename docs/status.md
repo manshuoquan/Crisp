@@ -215,6 +215,7 @@
 | MT4 | work-stealing / `CtPromise<T>` | ✅ 已落地（rev.6 `DEPLOYED_OK`；generation + 有界轮询规避 winpthread CV 死锁；20 次 thread_tests + 5 次全量 ctest 稳定） |
 | 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
 | 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；core-only job 不构建 GPU 目标，GPU 目标改由 P3 独立 job 覆盖；Windows 本地 18/18） |
+| B 跨平台 GL | Linux EGL headless GL 后端（B0，`docs/portability/02`） | 🟡 架构规范 rev.3 审查 PASS，`READY_FOR_IMPLEMENTATION`；平台抽象 / EGL 引导 / CI no-skip 门禁已定案，待编码 |
 | 质量硬化 | ASan/UBSan + GCC/Clang × Debug/Release + 重复测试（P2，`docs/quality/01`） | ✅ 已落地（`8c7724c` 上 CI#11 / Portable#11 / Quality#11 全绿；本地 Release/Debug 18/18，`DEPLOYED_OK`） |
 | GPU CI 覆盖 | Windows `gpu-d3d11` / `gpu-opengl` 独立 job + 跳过目标注解（P3，`docs/quality/02`） | ✅ 已落地（`be66fd9`：CI #19 / Portable #19 / Quality #19 全绿；`DEPLOYED_OK`） |
 | 分配与长稳门禁 | Null/Ref 稳态零分配 + RHI7 sRGB 编码路径 + 256 次格式切换长稳（C，`docs/quality/03`） | ✅ 已落地（`rhi_tests` 74/74、repeat until-fail:5 全绿；`5c47074` 上 CI/Portable/Quality #22 全绿，`DEPLOYED_OK`） |

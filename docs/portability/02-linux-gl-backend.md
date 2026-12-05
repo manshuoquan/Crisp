@@ -1,0 +1,218 @@
+# B：跨平台 OpenGL 后端（Linux EGL headless）
+
+> 版本：**rev.3**（rev.0/1/2 架构审查逐轮 REJECT/CONDITIONAL；rev.3 闭合源文件边界、
+> 上下文访问器、EGL core 上下文属性、工厂定义组装与文档锚点）
+> 基线：`docs/portability/01-non-win32-host-architecture.md` P1 `DEPLOYED_OK`、
+> `docs/ui/11-rhi-architecture.md`、`docs/ui/12-rhi4-opengl-architecture.md` rev.9、
+> `docs/ui/13-rhi5-window-presentation.md` rev.4、
+> `docs/ui/15-rhi7-srgb-framebuffer.md` rev.2，均 `DEPLOYED_OK`。
+> 目标：不改动 Win32 行为、不引入第三个 GPU 开关，让 `CRISP_RHI_OPENGL` 在 Linux
+> 上构建并跑离屏像素一致测试；窗口 present 延后到 B3。
+> 状态：架构审查 rev.3 **PASS（READY_FOR_IMPLEMENTATION）**；实现与验收状态待回写。
+
+---
+
+## 1. 范围与边界
+
+### 1.1 本阶段范围（B0-B2）
+
+1. 抽象 GL 平台层：bootstrap、入口解析、native handle 与 surface 操作。
+2. Win32 实现保持 WGL/HWND/HDC 行为不变；新增 Linux EGL surfaceless 实现。
+3. 在 Linux 上启用 `rhi_gl_tests`（离屏 G1 / G1-sRGB / loader / 资源契约）。
+4. 新增 Linux headless CI job；CI 中不允许 77-skip 被当作全绿。
+5. 同步权威文档：`docs/ui/12`、`docs/ui/13` 中 WGL 专属槽 / HWND/HDC 契约改为
+   平台实现细节，公共契约使用不透明句柄。
+
+### 1.2 非目标
+
+- `rhi_gl_present_tests` 在 Linux 的窗口生命周期与默认帧缓冲镜像：B3。
+- D3D11 跨平台、D3D12 / Vulkan、MSAA：不在 B 范围。
+- 不新增第三开关；沿用 `CRISP_RHI_OPENGL`。
+- 不在 P1 的 core-only 路径引入 EGL/GLX/GBM/X11 依赖。
+
+---
+
+## 2. 设计裁决
+
+### D1：平台抽象与公共头硬约束
+
+公共头（不得含平台 SDK 类型或平台调用）：
+
+- `ct_gl_api.h`：删除 `<windows.h>`；仅保留 `<cstdint>/<cstddef>` 与 49 个 GL 槽/常量。
+  `CRISP_GL_CALL` 改为 `#if defined(_WIN32) && !defined(_WIN64)` → `__stdcall`，否则为空。
+- `ct_gl_context.h`：删除 `<windows.h>`；成员 `HWND/HDC/HGLRC` 改为
+  `GlNativeHandle / GlDrawable / GlContext` 不透明句柄；`dc()` / `coreContext()`
+  访问器改为返回 `GlDrawable` / `GlContext`（或直接删除，由平台方法持有），
+  公共头不得出现 `HDC` / `HGLRC` 字样；`isCurrent/ensureCurrent/resetCurrent`
+  只转发平台调用。
+- `ct_render_device_gl.h`：删除 `HDC rollbackDc` 与任何 `windows.h` 传递依赖；
+  `GlSurface` 变为 `{GlNativeHandle native, GlDrawable drawable}`。
+- WGL 专属 PFN/常量移入 `gl/win32/ct_gl_platform_win32.h`；Win32 平台结构以**组合**
+  方式持有那 2 个槽，公共 `CtGlApi` 仅保留 49 槽。
+
+`CtGlPlatform` 接口（仅平台无关类型）：
+
+| 组 | 方法 | 说明 |
+|----|------|------|
+| bootstrap | `createOffscreenContext(version)` / `makeCurrent` / `getCurrentContext` / `destroyContext` | 上下文生命周期 |
+| resolve | `resolveEntry(const char*) -> void*` | 模块句柄由平台私有持有 |
+| bootstrap-ext | `resolveBootstrapEntries(GlBootstrapSlots*)` | Win32 解析 2 个 WGL 槽；Linux 为 no-op |
+| surface | `createSurface(native, width*, height*)` / `destroySurface` / `isValidSurface` / `swapBuffers` | `swapBuffers` 仅 Win32 使用，Linux no-op |
+
+`glResolveWgl` 不再作为公共函数存在：Win32 平台实现 `resolveBootstrapEntries()`，
+Linux 实现为空；两者均由 `CtGlContext::create()` 统一调用，故其签名与调用点不变。
+
+### D2：EGL 引导步骤
+
+- Win32：保留隐藏窗口 + 临时上下文 + `wglCreateContextAttribsARB` 的既有 bootstrap，
+  I1（引导零残留）不变；原 `ct_gl_context.cpp` 中的 WGL 代码整体移到
+  `gl/win32/ct_gl_context_win32.cpp`，公共 `ct_gl_context.cpp` 只保留转发逻辑。
+- Linux：在 `gl/egl/ct_gl_platform_egl.cpp` 内按序引导（`<EGL/eglext.h>` 仅在该 TU 包含）：
+
+| 步骤 | 动作 | 失败处理 |
+|------|------|----------|
+| 1 | `eglBindAPI(EGL_OPENGL_API)` | `kDeviceCreationFailed` |
+| 2 | 经 `eglGetProcAddress("eglGetPlatformDisplayEXT")` 取得扩展入口；有则 `EGL_PLATFORM_SURFACELESS_MESA`，否则 `eglGetDisplay(EGL_DEFAULT_DISPLAY)` | 初始化失败则探针失败 |
+| 3 | `eglInitialize()`；要求 EGL 1.5 或 `EGL_KHR_surfaceless_context` 决定能否无 surface | 不能无 surface 则回退 1x1 pbuffer |
+| 4 | `eglChooseConfig()`：`EGL_RENDERABLE_TYPE ⊇ EGL_OPENGL_BIT`，RGBA8、深度 24 | 无匹配则探针失败 |
+| 5 | `eglCreateContext(..., 3, 3)`；EGL 1.5 用 `EGL_CONTEXT_OPENGL_PROFILE_MASK`，旧版用 `EGL_KHR_create_context` 扩展属性请求 CORE profile | 失败则探针失败 |
+| 6 | surfaceless 绑定 `EGL_NO_SURFACE`，否则绑定 `EGL_PBUFFER_BIT` drawable | 失败则探针失败 |
+| 7 | `resolveEntry()` 填 49 个 GL PFN；`CtGlApi::complete()` 校验版本 | 缺项则探针失败 |
+
+本地手动探测仍可返回 77；CI 门禁按 D6 一律要求 `Passed`。
+
+### D3：Loader 注入
+
+- 平台接口 `resolveEntry(const char*) -> void*`，签名不含 `HMODULE`。
+- Win32：`wglGetProcAddress` + `GetProcAddress` 回退，保留原 1/2/3/-1 哨兵；
+  两个 WGL 扩展由 `resolveBootstrapEntries()` 单独解析。
+- Linux：`eglGetProcAddress` + `dlsym(RTLD_DEFAULT, name)` 回退；链接 `GL` 与 `EGL`
+  使 libGL 符号可被 `dlsym` 找到；`dlsym` 是 `${CMAKE_DL_LIBS}` 的使用理由。
+- 公共 TU `ct_gl_loader.cpp` 删除 `<windows.h>` / `wglGetProcAddress` / `GetProcAddress`
+  直接使用；模块句柄与回退链全部由平台 `resolveEntry()` 承接。
+- GL 命令表、`CtGlApi::complete()` 与 `bootDiag*` 保持在 `ct_gl_loader.cpp` 一份，
+  平台无关；**不新增** `ct_gl_api.cpp`。
+- Linux 没有 WGL 扩展解析；该步骤由 `resolveBootstrapEntries()` 的 no-op 表达，
+  不产生第二个 loader 路径。
+
+### D4：Win32 调用点到平台方法的逐项映射
+
+公共层不得再直接出现以下调用；每项由平台方法承接：
+
+| 原调用点 | Win32 平台方法 |
+|----------|----------------|
+| `registerSurface`: `static_cast<HWND>`、`GetDC`、`PIXELFORMATDESCRIPTOR`、`GetPixelFormat/DescribePixelFormat/SetPixelFormat` | `createSurface` |
+| `registerSurface` 错误路径 `ReleaseDC` | `destroySurface` |
+| `selectSurface` / `switchSurfaceDrawable`: `wglMakeCurrent(dc, ctx)` 与回滚 | `makeCurrent` + `getCurrentContext` |
+| `releaseAllSurfaces`: `wglMakeCurrent` 回滚 | `makeCurrent` + `getCurrentContext` |
+| `m_ctx.dc()` / `m_ctx.coreContext()` 访问 | 删除访问器，改由平台方法持有 |
+| `unregisterSurface` / `releaseAllSurfaces`: `ReleaseDC`、`DestroyWindow` 相关 | `destroySurface` |
+| `IsWindow`（`ct_render_device_gl.cpp` 多处） | `isValidSurface` |
+| `resizeTarget`: `GetClientRect` | `createSurface` 输出宽高 |
+| `present`: `SwapBuffers` | `swapBuffers` |
+| `create`: `GetModuleHandleW("opengl32.dll")` | 平台私有模块句柄，公共层不可见 |
+
+Linux 降级行为：
+
+- `CtGlPlatform::isValidSurface()` 恒为 false；`registerSurface()` 先做该校验并返回
+  `kSurfaceNotAttached`，从而兼容 `test_rhi_gl.cpp` 的伪 handle 用例。
+- 其余 RHI5 surface API 保留签名并返回 `kUnsupportedOperation`；
+  `readDefaultFramebufferForTest()` 返回 false。B3 再实现真实 Linux surface。
+- 离屏 `present()` 仍为成功 no-op。
+
+### D5：CMake 平台拆分与工厂宏合并
+
+`src/rhi/CMakeLists.txt` 伪码：
+
+```cmake
+set(GL_COMMON_SOURCES
+    gl/ct_gl_loader.cpp gl/ct_gl_resources.cpp
+    gl/ct_gl_context.cpp gl/ct_render_device_gl.cpp gl/ct_gl_shaders.h)
+option(CRISP_RHI_OPENGL "Build the OpenGL backend" ON)
+if(CRISP_RHI_OPENGL)
+    if(WIN32)
+        set(GL_PLATFORM_SOURCES
+            gl/win32/ct_gl_platform_win32.cpp gl/win32/ct_gl_context_win32.cpp)
+        target_link_libraries(crisp_rhi PRIVATE opengl32 gdi32 user32)
+    elseif(UNIX AND NOT APPLE)
+        set(GL_PLATFORM_SOURCES gl/egl/ct_gl_platform_egl.cpp)
+        target_link_libraries(crisp_rhi PRIVATE EGL GL ${CMAKE_DL_LIBS})
+    else()
+        message(FATAL_ERROR "CRISP_RHI_OPENGL has no platform backend")
+    endif()
+    target_sources(crisp_rhi PRIVATE ${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES})
+    # Only GL sources get this definition; the factory TU uses the single
+    # assembly below and is never given a target-wide definition.
+    set_source_files_properties(${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES}
+        PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_OPENGL)
+endif()
+
+# 唯一一次工厂定义组装，两个 option 块之后执行
+set(CRISP_FACTORY_DEFS CRISP_RHI_NO_PLATFORM)
+if(WIN32 AND CRISP_RHI_D3D11)
+    list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_D3D11)
+endif()
+if(CRISP_RHI_OPENGL)
+    list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_OPENGL)
+endif()
+set_source_files_properties(ct_render_device_factory.cpp
+    PROPERTIES COMPILE_DEFINITIONS "${CRISP_FACTORY_DEFS}")
+```
+
+约束：
+
+- `ct_gl_context.cpp` 是公共转发层；WGL bootstrap 必须位于 `gl/win32/`，不得进入公共源。
+- GL 源使用一次 `set_source_files_properties(${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES} ...)`
+  设置定义；不使用 target 级定义，以免影响 core/null TU 或工厂 TU。
+- 工厂 TU 的 `CRISP_RHI_NO_PLATFORM` / `CRISP_RHI_D3D11` / `CRISP_RHI_OPENGL`
+  由上段唯一一次组装决定；任何平台分支禁止再次设置该 TU 的属性。
+- `tests/rhi/CMakeLists.txt`：`rhi_gl_tests` 门控改为 `if(CRISP_RHI_OPENGL)`；
+  `rhi_gl_present_tests` 保持 `if(WIN32 AND CRISP_RHI_OPENGL)`。
+- `cmake/CTestCustom.cmake.in` 沿用 `NOT WIN32` 的 `configure_file` 守卫，
+  增加 `EGL_PLATFORM=surfaceless`；`LIBGL_ALWAYS_SOFTWARE=1` 作为 GLX 兜底。
+
+### D6：CI 策略与“禁止静默 skip”
+
+- `portable.yml` 保留 core-only job；新增 `linux-gl` job：
+  `ubuntu-22.04` + `cmake/ninja/g++` + `libegl-dev libegl-mesa0 libgl1-mesa-dev libgl1-mesa-dri`，
+  配置 `CRISP_RHI_D3D11=OFF` / `CRISP_RHI_OPENGL=ON`。
+- Test 步骤运行**全量** `ctest`，再执行显式门禁：
+
+```bash
+bash ci/ci_step.sh Test ctest --test-dir build --output-on-failure
+grep -q 'rhi_gl_tests' Test.log
+! grep -q 'rhi_gl_tests.*\*\*\*Skipped' Test.log
+! grep -q 'rhi_gl_present_tests' Test.log
+```
+
+任一失败即 job 失败。本地手动探测允许 77；CI 不允许。doc 12 §10.3 的
+“Skipped 即合规”只适用于 Windows CI。
+
+### D7：文档同步
+
+- P1 `docs/portability/01` 升 **rev.2**：修改 §0 状态行注明 B 交叉引用；D7（§11）
+  从绝对陈述改为“P1 不引入 EGL/GBM/X11；后续 B 阶段（`docs/portability/02`）
+  在独立平台实现中扩展 Linux headless GL，P1 范围与 `DEPLOYED_OK` 不变”。
+- `docs/ui/12` 升 **rev.10**：§4.2/§4.4 的文件树补 `gl/win32` / `gl/egl`，
+  `CtGlApi` 槽归属改为 49 公共 + 2 平台；§11 补工厂定义唯一组装约束；
+  §17.4 的 `windows.h` grep 门禁限定公共头。
+- `docs/ui/13` 升 **rev.5**：§4.1/§5 的 `HWND/HDC` 字段与方法契约改为
+  `GlNativeHandle/GlDrawable`；新增 Linux B2 surface API 降级说明。
+
+---
+
+## 3. 验收标准
+
+1. Win32 本地全量 `ctest` 18/18 与 `rhi_gl_tests` / `rhi_gl_present_tests` 全绿；
+   Win32 平台实现是原 WGL 代码的搬迁，不改行为。
+2. Linux headless（Mesa llvmpipe）配置 `CRISP_RHI_OPENGL=ON` 后，`rhi_gl_tests` 的
+   G1 / G1-sRGB / loader / 资源用例全通过；无 GL 3.3 时探针失败，CI 门禁按 D6 失败。
+3. 公共 GL 头与 `.cpp` 中无非 Win32 可编译路径依赖 `windows.h` / `HWND` / `HDC` /
+   `HGLRC` / `__stdcall` / WGL 调用；WGL 只出现在 `gl/win32/`。
+4. Linux 不注册 `rhi_gl_present_tests`；伪 handle 用例仍返回 `kSurfaceNotAttached`，
+   其它 surface API 返回 `kUnsupportedOperation`。
+5. 远端 `linux-gl` job 与既有 CI/Portable/Quality 全绿后回写 `DEPLOYED_OK`。
+
+---
+
+ARCH_REVIEW_PASS_READY_FOR_IMPLEMENTATION
