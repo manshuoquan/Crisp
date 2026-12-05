@@ -73,6 +73,37 @@ if(Qt6_FOUND)
     add_test(NAME ui3_qt_mapper_tests COMMAND ui3_qt_mapper_tests)
 endif()
 
+# B-UI2: native X11 platform tests (Qt-free; window case needs Xvfb in CI).
+if(CRISP_UI_X11 AND UNIX AND NOT APPLE)
+    add_executable(ui3_x11_platform_tests
+        platform/main.cpp
+        platform/test_x11_platform.cpp
+        platform/alloc_counter.cpp)
+    target_include_directories(ui3_x11_platform_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../event
+        ${CMAKE_CURRENT_SOURCE_DIR}/platform)
+    target_link_libraries(ui3_x11_platform_tests PRIVATE crisp::ui crisp::event)
+    add_test(NAME ui3_x11_platform_tests COMMAND ui3_x11_platform_tests)
+
+    add_executable(dual_run_ui_x11
+        dual/dual_main_x11.cpp
+        dual/ui_dual_driver.cpp)
+    target_include_directories(dual_run_ui_x11 PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../event
+        ${CMAKE_CURRENT_SOURCE_DIR}/dual)
+    target_link_libraries(dual_run_ui_x11 PRIVATE crisp::ui crisp::event)
+    add_test(NAME dual_run_ui_x11 COMMAND dual_run_ui_x11 --log=ui_x11.log)
+
+    if(Qt6_FOUND)
+        add_test(NAME dual_ui_x11_compare
+            COMMAND ${CMAKE_COMMAND}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/compare_ui_x11.cmake)
+        set_tests_properties(dual_ui_x11_compare PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            DEPENDS "dual_run_ui_x11;dual_run_ui_qt")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Widget-tree dual-run verification (UI3 O4: 控件树级完整双跑, §17). Two
 # executables drive the SAME widget tree + SAME semantic input sequence

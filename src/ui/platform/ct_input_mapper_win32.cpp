@@ -58,6 +58,17 @@ CtMouseButtons buttonsFromWParam(std::uintptr_t wParam) noexcept {
     return b;
 }
 
+CtMouseButtons::mask_type buttonMask(CtMouseButton button) noexcept {
+    switch (button) {
+    case CtMouseButton::kPrimary:   return CtMouseButtons::kPrimary;
+    case CtMouseButton::kSecondary: return CtMouseButtons::kSecondary;
+    case CtMouseButton::kMiddle:    return CtMouseButtons::kMiddle;
+    case CtMouseButton::kX1:        return CtMouseButtons::kX1;
+    case CtMouseButton::kX2:        return CtMouseButtons::kX2;
+    default:                        return 0;
+    }
+}
+
 /// The changed button for a mouse message id (wParam HIWORD for xbuttons).
 CtMouseButton buttonForMsg(std::uint32_t msg, std::uintptr_t wParam) noexcept {
     switch (msg) {
@@ -122,9 +133,9 @@ mapWin32Mouse(const CtRawMsg& msg, const CtSize& widgetLocalSize,
     CtMouseButtons held = buttonsFromWParam(msg.wParam);
     const CtMouseButton changed = buttonForMsg(msg.msg, msg.wParam);
     if (p.action == CtMouseAction::kPress)
-        held.bits |= static_cast<CtMouseButtons::mask_type>(changed);
+        held.bits |= buttonMask(changed);
     else if (p.action == CtMouseAction::kRelease)
-        held.bits &= ~static_cast<CtMouseButtons::mask_type>(changed);
+        held.bits &= ~buttonMask(changed);
     p.buttons = held;
     p.button = (changed == CtMouseButton::kNone)
                    ? std::nullopt

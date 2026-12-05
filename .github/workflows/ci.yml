@@ -36,7 +36,8 @@ jobs:
             -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON \
             -DCRISP_RHI_D3D11=OFF \
-            -DCRISP_RHI_OPENGL=OFF
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_X11=OFF
 
       - name: Build
         run: bash ci/ci_step.sh Build cmake --build build --parallel 2
@@ -70,7 +71,8 @@ jobs:
             -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON \
             -DCRISP_RHI_D3D11=ON \
-            -DCRISP_RHI_OPENGL=OFF
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_X11=OFF
 
       - name: Verify GPU test registration
         run: grep -q 'rhi_d3d11_tests' build-gpu-d3d11/tests/rhi/CTestTestfile.cmake
@@ -109,7 +111,8 @@ jobs:
             -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON \
             -DCRISP_RHI_D3D11=OFF \
-            -DCRISP_RHI_OPENGL=ON
+            -DCRISP_RHI_OPENGL=ON \
+            -DCRISP_UI_X11=OFF
 
       - name: Verify GPU test registration
         run: |

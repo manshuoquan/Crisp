@@ -21,7 +21,8 @@ jobs:
           bash ci/ci_step.sh Configure cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
-            -DCRISP_RHI_OPENGL=OFF
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_X11=OFF
 
       - name: Build
         run: bash ci/ci_step.sh Build cmake --build build --parallel 2
@@ -67,7 +68,8 @@ jobs:
           bash ci/ci_step.sh Configure cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
-            -DCRISP_RHI_OPENGL=ON
+            -DCRISP_RHI_OPENGL=ON \
+            -DCRISP_UI_X11=OFF
 
       - name: Verify headless EGL CTest config
         run: |
@@ -107,3 +109,55 @@ jobs:
           tail -n 40 Test.log || true
           echo "=== Repeat.log tail ==="
           tail -n 40 Repeat.log || true
+
+  linux-ui-native:
+    name: Linux X11 native UI (xvfb, no skip)
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev \
+            libx11-dev xvfb xauth
+
+      - name: Configure X11 UI platform
+        run: |
+          bash ci/ci_step.sh Configure cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCRISP_RHI_D3D11=OFF \
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_X11=ON
+
+      - name: Verify native UI test registration
+        run: |
+          grep -q 'ui3_x11_platform_tests' build/tests/ui/CTestTestfile.cmake
+          grep -q 'dual_run_ui_x11' build/tests/ui/CTestTestfile.cmake
+          grep -q 'dual_ui_x11_compare' build/tests/ui/CTestTestfile.cmake
+
+      - name: Build X11 UI platform
+        run: bash ci/ci_step.sh Build cmake --build build --parallel 2
+
+      - name: Test with no-skip gate
+        run: |
+          xvfb-run -a bash ci/ci_step.sh Test ctest --test-dir build --output-on-failure
+          grep -q 'ui3_x11_platform_tests' Test.log
+          ! grep -q 'ui3_x11_platform_tests.*\*\*\*Skipped' Test.log
+          grep -q 'dual_run_ui_x11' Test.log
+          ! grep -q 'dual_run_ui_x11.*\*\*\*Skipped' Test.log
+          grep -q 'dual_ui_x11_compare' Test.log
+          ! grep -q 'dual_ui_x11_compare.*\*\*\*Skipped' Test.log
+
+      - name: Dump UI dual-run logs on failure
+        if: failure()
+        run: |
+          echo "=== ui_x11.log ==="
+          cat build/tests/ui/ui_x11.log || true
+          echo "=== ui_qt.log ==="
+          cat build/tests/ui/ui_qt.log || true
+          echo "=== Test.log tail ==="
+          tail -n 80 Test.log || true

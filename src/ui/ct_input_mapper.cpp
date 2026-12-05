@@ -90,6 +90,39 @@ crisp::input::CtKeyButton mapKeyToCt(CtKeySourceKind kind,
         default:         return crisp::input::CtKeyButton::kUnknown;
         }
     }
+    case CtKeySourceKind::kX11KeySym: {
+        switch (platformKey) {
+        case 0xffbe: return crisp::input::CtKeyButton::kF1;      // XK_F1
+        case 0xffbf: return crisp::input::CtKeyButton::kF2;      // XK_F2
+        case 0xffc0: return crisp::input::CtKeyButton::kF3;      // XK_F3
+        case 0xffc1: return crisp::input::CtKeyButton::kF4;      // XK_F4
+        case 0xffc2: return crisp::input::CtKeyButton::kF5;      // XK_F5
+        case 0xffc3: return crisp::input::CtKeyButton::kF6;      // XK_F6
+        case 0xffc4: return crisp::input::CtKeyButton::kF7;      // XK_F7
+        case 0xffc5: return crisp::input::CtKeyButton::kF8;      // XK_F8
+        case 0xffc6: return crisp::input::CtKeyButton::kF9;      // XK_F9
+        case 0xffc7: return crisp::input::CtKeyButton::kF10;     // XK_F10
+        case 0xffc8: return crisp::input::CtKeyButton::kF11;     // XK_F11
+        case 0xffc9: return crisp::input::CtKeyButton::kF12;     // XK_F12
+        case 0xff52: return crisp::input::CtKeyButton::kArrowUp;    // XK_Up
+        case 0xff54: return crisp::input::CtKeyButton::kArrowDown;  // XK_Down
+        case 0xff51: return crisp::input::CtKeyButton::kArrowLeft;  // XK_Left
+        case 0xff53: return crisp::input::CtKeyButton::kArrowRight; // XK_Right
+        case 0xff50: return crisp::input::CtKeyButton::kHome;       // XK_Home
+        case 0xff57: return crisp::input::CtKeyButton::kEnd;        // XK_End
+        case 0xff55: return crisp::input::CtKeyButton::kPageUp;     // XK_Page_Up
+        case 0xff56: return crisp::input::CtKeyButton::kPageDown;   // XK_Page_Down
+        case 0xff0d: return crisp::input::CtKeyButton::kEnter;      // XK_Return
+        case 0xff08: return crisp::input::CtKeyButton::kBackspace;  // XK_BackSpace
+        case 0xffff: return crisp::input::CtKeyButton::kDelete;     // XK_Delete
+        case 0xff63: return crisp::input::CtKeyButton::kInsert;     // XK_Insert
+        case 0xff09: return crisp::input::CtKeyButton::kTab;        // XK_Tab
+        case 0xff1b: return crisp::input::CtKeyButton::kEscape;     // XK_Escape
+        case 0x20:   return crisp::input::CtKeyButton::kSpace;      // XK_space
+        case 0xffe5: return crisp::input::CtKeyButton::kCapsLock;   // XK_Caps_Lock
+        default:     return crisp::input::CtKeyButton::kUnknown;
+        }
+    }
     }
     return crisp::input::CtKeyButton::kUnknown;
 }

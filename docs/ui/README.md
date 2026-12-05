@@ -21,6 +21,7 @@
 | 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.5（平台句柄与 Linux 降级回写，`DEPLOYED_OK`） |
 | 14 | [14-rhi6-multi-window-and-shared-vb.md](./14-rhi6-multi-window-and-shared-vb.md) | RHI6 架构规范：一设备多窗口 present + 共享 streaming vertex buffer（additive API），rev.1 `DEPLOYED_OK` |
 | 15 | [15-rhi7-srgb-framebuffer.md](./15-rhi7-srgb-framebuffer.md) | RHI7 架构规范：additive sRGB 编码 framebuffer（确定性 CPU 编码 + G1-sRGB），rev.2 `DEPLOYED_OK` |
+| 16 | [16-native-ui-platform-layer.md](./16-native-ui-platform-layer.md) | 非 Win32 原生 UI 平台层（X11 窗口/输入/事件源 + X11/Qt 控件树双跑），rev.2 架构审查 PASS；B-UI1/2 已实现，`IMPLEMENTED_READY_FOR_CI` |
 
 ## 里程碑
 

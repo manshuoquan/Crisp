@@ -32,7 +32,8 @@ jobs:
           bash ci/ci_step.sh Configure cmake -S . -B build-sanitize -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCRISP_RHI_D3D11=OFF \
-            -DCRISP_RHI_OPENGL=OFF
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_X11=OFF
 
       - name: Verify sanitizer flags
         run: grep -q 'fsanitize' build-sanitize/CMakeCache.txt
@@ -70,7 +71,8 @@ jobs:
           bash ci/ci_step.sh Configure cmake -S . -B build-matrix-${{ matrix.compiler }}-${{ matrix.build_type }} -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DCRISP_RHI_D3D11=OFF \
-            -DCRISP_RHI_OPENGL=OFF
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_X11=OFF
 
       - name: Build
         run: |
@@ -97,7 +99,8 @@ jobs:
           bash ci/ci_step.sh Configure cmake -S . -B build-repeat -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
-            -DCRISP_RHI_OPENGL=OFF
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_X11=OFF
 
       - name: Build
         run: bash ci/ci_step.sh Build cmake --build build-repeat --parallel 2

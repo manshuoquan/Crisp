@@ -1,3 +1,7 @@
+# B-UI: native non-Windows UI platform layer. Default ON on Linux; core-only
+# CI jobs must pass -DCRISP_UI_X11=OFF (see docs/ui/16 D8).
+option(CRISP_UI_X11 "Build the X11 native UI platform layer" ON)
+
 # ---------------------------------------------------------------------------
 # crisp::ui core library (UI1 minimal scaffold)
 #
@@ -37,6 +41,15 @@ if(WIN32)
         platform/ct_win32_event_source.cpp
         platform/ct_platform_window_win32.cpp
         platform/ct_paint_backend_gdi.cpp)
+elseif(CRISP_UI_X11 AND UNIX AND NOT APPLE)
+    find_package(X11 REQUIRED)
+    target_sources(crisp_ui PRIVATE
+        platform/x11/ct_x11_types.cpp
+        platform/x11/ct_x11_mapper.cpp
+        platform/x11/ct_x11_event_source.cpp
+        platform/x11/ct_platform_window_x11.cpp)
+    target_compile_definitions(crisp_ui PUBLIC CRISP_UI_X11)
+    target_link_libraries(crisp_ui PUBLIC X11::X11)
 endif()
 
 target_include_directories(crisp_ui PUBLIC
