@@ -94,14 +94,19 @@ if(CRISP_UI_X11 AND UNIX AND NOT APPLE)
     target_link_libraries(dual_run_ui_x11 PRIVATE crisp::ui crisp::event)
     add_test(NAME dual_run_ui_x11 COMMAND dual_run_ui_x11 --log=ui_x11.log)
 
+    # Always registered: the comparator falls back to a golden trace when
+    # Qt6 is not configured, so the native path is never silently unchecked.
+    add_test(NAME dual_ui_x11_compare
+        COMMAND ${CMAKE_COMMAND}
+            -DCRISP_UI_QT_ENABLED=${Qt6_FOUND}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/compare_ui_x11.cmake)
+    set(dual_ui_x11_deps dual_run_ui_x11)
     if(Qt6_FOUND)
-        add_test(NAME dual_ui_x11_compare
-            COMMAND ${CMAKE_COMMAND}
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/compare_ui_x11.cmake)
-        set_tests_properties(dual_ui_x11_compare PROPERTIES
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-            DEPENDS "dual_run_ui_x11;dual_run_ui_qt")
+        list(APPEND dual_ui_x11_deps dual_run_ui_qt)
     endif()
+    set_tests_properties(dual_ui_x11_compare PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        DEPENDS "${dual_ui_x11_deps}")
 endif()
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,10 @@
 # compare_ui_x11.cmake - X11 vs Qt widget-tree dual-run comparator (B-UI2).
 #
-# Compares ui_x11.log against ui_qt.log byte-for-byte and rejects empty logs.
+# Compares ui_x11.log against ui_qt.log byte-for-byte when a Qt backend is
+# available. When Qt6 is absent from the configure, compares against the
+# fixed golden trace instead, so the native X11 path is still gated.
 # Runs via `cmake -P` with WORKING_DIRECTORY set to tests/ui build dir;
-# DEPENDS guarantees both backends ran first.
+# DEPENDS guarantees the X11 backend ran first.
 
 set(x11_log "${CMAKE_CURRENT_BINARY_DIR}/ui_x11.log")
 set(qt_log "${CMAKE_CURRENT_BINARY_DIR}/ui_qt.log")
@@ -10,23 +12,43 @@ set(qt_log "${CMAKE_CURRENT_BINARY_DIR}/ui_qt.log")
 if(NOT EXISTS "${x11_log}")
     message(FATAL_ERROR "ui_x11.log not found at ${x11_log}")
 endif()
-if(NOT EXISTS "${qt_log}")
-    message(FATAL_ERROR "ui_qt.log not found at ${qt_log}")
-endif()
 
 file(READ "${x11_log}" x11_contents)
-file(READ "${qt_log}" qt_contents)
 string(LENGTH "${x11_contents}" x11_len)
-string(LENGTH "${qt_contents}" qt_len)
 if(x11_len EQUAL 0)
     message(FATAL_ERROR "ui_x11.log is EMPTY (backend failed to write?)")
 endif()
-if(qt_len EQUAL 0)
-    message(FATAL_ERROR "ui_qt.log is EMPTY (backend failed to write?)")
-endif()
-if(NOT x11_contents STREQUAL qt_contents)
-    message(FATAL_ERROR
-        "X11/Qt UI dual-run mismatch:\n--- ui_x11.log ---\n${x11_contents}\n--- ui_qt.log ---\n${qt_contents}")
-endif()
 
-message(STATUS "X11/Qt UI dual-run: semantic logs byte-identical")
+# Golden trace from docs/ui/09 §4 (Win32/Qt widget-tree dual-run baseline).
+set(golden_trace [=[F 4
+C 40 15
+F 4
+F 3
+F 3
+F 4
+]=])
+
+if(CRISP_UI_QT_ENABLED)
+    if(NOT EXISTS "${qt_log}")
+        message(FATAL_ERROR
+            "Qt backend was configured but ui_qt.log not found at ${qt_log}")
+    endif()
+    file(READ "${qt_log}" qt_contents)
+    string(LENGTH "${qt_contents}" qt_len)
+    if(qt_len EQUAL 0)
+        message(FATAL_ERROR "ui_qt.log is EMPTY (backend failed to write?)")
+    endif()
+    if(NOT x11_contents STREQUAL qt_contents)
+        message(FATAL_ERROR
+            "X11/Qt UI dual-run mismatch:\n--- ui_x11.log ---\n${x11_contents}\n--- ui_qt.log ---\n${qt_contents}")
+    endif()
+    message(STATUS "X11/Qt UI dual-run: semantic logs byte-identical")
+else()
+    # Configure-time Qt6 absence: ignore any stale ui_qt.log from an earlier
+    # build-tree configuration and validate the native path against golden.
+    if(NOT x11_contents STREQUAL golden_trace)
+        message(FATAL_ERROR
+            "X11 log does not match golden trace:\n--- actual ---\n${x11_contents}\n--- expected ---\n${golden_trace}")
+    endif()
+    message(STATUS "X11 UI dual-run: golden trace verified (Qt backend not configured)")
+endif()
