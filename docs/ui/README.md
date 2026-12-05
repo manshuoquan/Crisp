@@ -17,8 +17,8 @@
 | 09 | [09-ui3-o4-dual-run.md](./09-ui3-o4-dual-run.md) | UI3 O4 收尾：控件树级完整双跑（本文档，新建） |
 | 10 | [10-ui6-architecture.md](./10-ui6-architecture.md) | UI6 架构规范：扩展控件（复选框/滚动条/组合框）+ 声明式 UI 生成器 |
 | 11 | [11-rhi-architecture.md](./11-rhi-architecture.md) | RHI 架构规范：设备抽象 + Null/Ref/D3D11 后端 + 合批/atlas/trace（rev.9，RHI7 回写） |
-| 12 | [12-rhi4-opengl-architecture.md](./12-rhi4-opengl-architecture.md) | RHI4 架构规范：OpenGL 3.3 core 离屏后端（WGL 引导 + 自研 loader + 像素一致），rev.9（RHI7 sRGB 回写） |
-| 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.4（RHI7 present 镜像回写） |
+| 12 | [12-rhi4-opengl-architecture.md](./12-rhi4-opengl-architecture.md) | RHI4 架构规范：OpenGL 3.3 core 离屏后端（自研 loader + 像素一致），rev.10（B 阶段平台抽象/EGL 回写，`DEPLOYED_OK`） |
+| 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.5（平台句柄与 Linux 降级回写，`DEPLOYED_OK`） |
 | 14 | [14-rhi6-multi-window-and-shared-vb.md](./14-rhi6-multi-window-and-shared-vb.md) | RHI6 架构规范：一设备多窗口 present + 共享 streaming vertex buffer（additive API），rev.1 `DEPLOYED_OK` |
 | 15 | [15-rhi7-srgb-framebuffer.md](./15-rhi7-srgb-framebuffer.md) | RHI7 架构规范：additive sRGB 编码 framebuffer（确定性 CPU 编码 + G1-sRGB），rev.2 `DEPLOYED_OK` |
 
@@ -38,9 +38,10 @@
 | RHI2/RHI3 | D3D11 离屏像素一致 + 窗口交换链 present | ✅ 已落地 |
 | RHI4a | OpenGL 3.3 core 离屏后端（loader/context/设备骨架/实心路径） | ✅ 已落地（审计+审查修复完成，ctest 17/17，GL vs Ref 像素一致） |
 | RHI4b | 纹理路径 + R8 行距零拷贝 + 端到端 | ✅ 已落地（审计+审查修复完成，24/24 GL 用例，端到端 GL vs PixelBuffer/D3D11 一致，RHI4 `DEPLOYED_OK`） |
-| RHI5 | GL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口像素校验） | ✅ 已落地（13 架构规范 rev.4 三轮审查 PASS，ctest 18/18，`DEPLOYED_OK`） |
+| RHI5 | GL 窗口 present（drawable 切换 + 1-v 镜像 + 真实窗口像素校验） | ✅ 已落地（13 架构规范 rev.5 三轮审查 PASS，ctest 18/18，`DEPLOYED_OK`） |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲 | ✅ 已落地（14 架构规范 rev.1 `DEPLOYED_OK`：多目标 API + 共享 VB + 诊断钩子，ctest 18/18） |
 | RHI7 | sRGB framebuffer（确定性 CPU 编码 + G1-sRGB） | ✅ 已落地（15 架构规范 rev.2 `DEPLOYED_OK`：四端 format 钩子 + 编码写入路径，旧 G1 UNORM 零修改，ctest 18/18） |
+| B 跨平台 GL | Win32 WGL + Linux EGL surfaceless 平台抽象 | ✅ 已落地（`docs/portability/02` B1-B4，CI/Portable/Quality #28 全绿，`DEPLOYED_OK`） |
 
 ## 关键咬合点
 

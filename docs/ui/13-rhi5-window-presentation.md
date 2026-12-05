@@ -1,8 +1,8 @@
 # RHI5：OpenGL 窗口 present（架构规范）
 
-> 版本：**rev.4**（rev.0 REJECT→rev.1 闭合 B1-B5；rev.1 REJECT→rev.2 闭合
+> 版本：**rev.5**（rev.0 REJECT→rev.1 闭合 B1-B5；rev.1 REJECT→rev.2 闭合
 > BLOCK-1/2/3；rev.2 终审 REJECT→rev.3 闭合 B-NEW-1，见 §13；rev.4 为 RHI7
-> sRGB present 镜像回写）。
+> sRGB present 镜像回写；rev.5 为 B 阶段平台句柄与 Linux 降级回写，见 §15）。
 > 定位：`docs/ui/11` 把 RHI5 登记为“可选”且验收列为 `—`；本文件首次为
 > **GL 窗口 present** 给出可验收的边界。RHI5 其它候选（MSAA / D3D12 /
 > Vulkan）**明确不在范围**，见 §1.2。
@@ -443,3 +443,31 @@ D1-D11 与全文字段/错误码无残留矛盾。
 - **状态**：**RHI5（GL 窗口 present）`DEPLOYED_OK`**。MSAA / D3D12 / Vulkan 仍
   不在范围（§1.2）。规范内两处纯描述性残留（presentDirty 调试态未实现、
   GetDC/GetClientRect 顺序更安全）在文档回写时向实现对齐，不影响验收。
+
+---
+
+## 15. rev.5：B 阶段平台句柄与 Linux 降级回写
+
+> 本节覆盖 §3/§4.1/§5 中直接写 `HWND/HDC/HGLRC`、`helperDc()`、`presentHwnd`
+> 的历史表述。Win32 行为零改动；新增 Linux EGL headless 的设备契约边界。
+> 架构依据 `docs/portability/02` rev.3，部署证据见 doc12 §18。
+
+- **句柄替换**：公开/公共契约的 `HWND` → `GlNativeHandle`，`HDC` → `GlDrawable`，
+  `HGLRC` → `GlContext`（均为 `void*` 不透明类型）。`CtRenderDeviceGl` 的
+  `GlSurface` 改为 `{id, native, drawable, pixelFormat, swapW, swapH}`；`Impl`
+  的 `presentHwnd/presentDc` 改为 `presentNative/presentDrawable`。所有
+  `GetDC` / `IsWindow` / `SwapBuffers` / `ReleaseDC` / `GetClientRect` /
+  `GetPixelFormat` / `SetPixelFormat` 由 `CtGlPlatform` 的 surface 方法承担。
+- **切换与回滚**：`switchSurfaceDrawable()` 删除 `HDC rollbackDc` 形参；失败时
+  用平台记录的 `currentDrawable()` / `getCurrentContext()` 回滚；
+  `selectSurface(kNoSurfaceId)` 与析构切回 `platform.offscreenDrawable()`。
+- **Win32 保持不变**：`gl/win32/ct_gl_platform_win32.cpp` 内部仍使用同一套
+  HWND/HDC/HGLRC 流程与像素格式兼容规则；`rhi_gl_present_tests` 仍为 Win32-only，
+  P1-P6 用例不改。
+- **Linux B2 降级**：`CtGlPlatformEgl::supportsSurfaces()` 为 false。
+  `registerSurface({0x1})` 等伪/空 handle 仍返回 `kSurfaceNotAttached`；
+  `selectSurface(id != kNoSurfaceId)` 与 `unregisterSurface()` 返回
+  `kUnsupportedOperation`；`readDefaultFramebufferForTest()` 返回 false；
+  离屏 `present()` / `blitColorTargetToBackbuffer()` 仍为成功 no-op。
+- **CI**：`portable.yml` 的 `linux-gl` job 全量 ctest 并显式拒绝
+  `rhi_gl_tests` 77-skip；Win32 GPU CI 的 `rhi_gl_present_tests` 注册门禁不变。

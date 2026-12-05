@@ -2,7 +2,7 @@
 
 > 权威依据：[11-rhi-architecture.md](./11-rhi-architecture.md) §4.6（`CtRenderDevice` 接口）/ §5.0（持久颜色目标 + 整目标拷贝）/ §5.2（分段上传、单批）/ §5.4（坐标契约）/ §9A（着色器与 GL 函数表）/ §11（RHI4 里程碑：OpenGL 设备，验收"同 RHI2"）、`AGENTS.md` 六项设计原则。
 > 前置：RHI1a / RHI1b / RHI2 / RHI3 全部 `DEPLOYED_OK`（Null + Ref + D3D11 设备；ctest 16/16）。
-> 版本：**rev.9**（rev.7 经第七次架构审查 PASS，`READY_FOR_IMPLEMENTATION`；rev.8 为 RHI4a 实现回写，见 §17.8；rev.9 为 RHI7 sRGB 回写，见 §1.2 / E8）。审查闭环见 §17.1–§17.8。
+> 版本：**rev.10**（rev.7 经第七次架构审查 PASS，`READY_FOR_IMPLEMENTATION`；rev.8 为 RHI4a 实现回写，见 §17.8；rev.9 为 RHI7 sRGB 回写；rev.10 为 B 阶段跨平台 GL 平台抽象回写，见 §18）。审查闭环见 §17.1–§17.8，B 阶段部署见 §18。
 > 本文是 RHI4 的**权威实现依据**：与 11 号文档冲突时以本文为准，偏差见 §2 登记。
 
 ---
@@ -31,7 +31,7 @@
 | 跨 context / 跨设备资源共享 | 每设备私有 context，资源不共享（§7.4）；需要共享时要显式设计，首版不做 |
 | 纹理 mipmap / 各向异性过滤 | NEAREST + CLAMP_TO_EDGE 是像素一致的前提（11 §9A） |
 | 多线程渲染 / 延迟 context | 11 §6：绘制固定 UI 线程，无 DDL |
-| GLES / EGL / Linux GLX | 首版只交付 Win32 WGL（平台层例外条款：`gl/` 可 include `<windows.h>`） |
+| GLES / EGL / Linux GLX | 首版只交付 Win32 WGL（平台层例外条款：`gl/win32/` 可 include `<windows.h>`）；B 阶段已通过 `CtGlPlatform` 增加 Linux EGL surfaceless 实现，见 §18 |
 
 ### 1.3 与 RHI2 的对称性（同一契约、不同 API）
 
@@ -65,7 +65,7 @@
 | E9 | §9A 未说明 R8 atlas 在 GLSL 里怎么采样 | **补**：GLSL 330 `sampler2D` 采样 R8 → 取 `.r` 通道（§6.4） | D3D11 用 `Texture2D<float>` 直接返回单通道；GL 无单通道采样器类型，取错通道会画出全黑字形 |
 | E10 | §4.4 `uploadTexture` 未规定行距处理 | **GL 用 `GL_UNPACK_ROW_LENGTH` 零拷贝**（D3D11 是重排缓冲） | atlas 暂存行距 = `kMaxGlyphExtent`（64），在 GL 上可直接声明行距，省掉一次分配与一次 memcpy。**该路径由用例 7 专门覆盖**（R8 + 64 B 行距），否则本条只是文字承诺 |
 | E11 | §4.2 `createTexture` 未约束"R8 + renderTarget" | **GL 拒绝 `kR8Unorm` + `renderTarget = true`**（`kUnsupportedFormat`）——这是 GL **新增**的拒绝条件 | 上游从不这么用（atlas 页只采样，`initPages` 建页时 `renderTarget = false`）。**注意这是范围决策不是能力限制**（GL 3.0 起 R8 本就可做颜色附件）：一旦允许，`readRenderTarget` 就要按附件格式分叉出 `GL_RED` 读路径，而没有任何调用方需要它。**不宣称"唯一差异"**——另有 E16 的**四条**登记、以及本后端新增的 `GL_MAX_TEXTURE_SIZE` 校验（§5.2），都是真实差异 |
-| E12 | §9 文件树 `gl/ct_render_device_gl.h/.cpp (if(WIN32) or Qt6_FOUND)` | **只交付 Win32/WGL**；没有 GLX/EGL 版本，因此构建条件只有 `if(WIN32 AND CRISP_RHI_OPENGL)` | `Qt6_FOUND` 那半句会让实现者以为要写 X11/GLX 路径；本项目唯一目标平台是 Windows，跨平台的 GLX 属于 RHI5+ 且需要 EGL/GLX 引导（另一套时序） |
+| E12 | §9 文件树 `gl/ct_render_device_gl.h/.cpp (if(WIN32) or Qt6_FOUND)` | RHI4 首版只交付 Win32/WGL；B 阶段已由 `docs/portability/02` 扩展 Linux EGL surfaceless，公共层不感知平台，见 §18 | `Qt6_FOUND` 那半句会让实现者以为要写 X11/GLX 路径；B 阶段选择 EGL 而非 GLX，且不依赖 X11/GBM/Qt |
 | E13 | §4.1 未定义 `enableDebugLayer` 在 GL 上的语义 | **已定案**（不再是开放问题）：`true` = 每个公开入口后查一次 `glGetError` 并让错误影响返回值；`false` = 只在 `endFrame` 与资源创建尾部查（§9.1） | GL 3.3 没有 `KHR_debug`；D3D11 的 debug layer 是驱动提供的能力，GL 只能用"手动查错 + 改变返回值语义"表达。若继续留作开放问题，`endFrame` 的返回值就是未定义契约 |
 | E14 | §4.4 `uploadTexture` 的校验未列举 | **GL 比 D3D11 多两条校验**：`bpr % bpp != 0` → `kUnsupportedFormat`、`bpr/bpp < region.width` → `kResourceLimit`（D3D11 只校验区域、不看行距） | D3D11 用 `UpdateSubresource`（按 `bytesPerRow` 直接寻址，行距小会读到相邻行而不报错）；GL 用 `GL_UNPACK_ROW_LENGTH`，行距不足会**静默错图**。上游（`ct_glyph_atlas.cpp`）的 `bytesPerRow = kMaxGlyphExtent` 恒满足，因此这两条只防误用 |
 | E15 | §3 引导期没有任何"同线程只允许一个 GL 设备"的约束 | **新增不变量 I1**：同线程最多一个存活 `CtRenderDeviceGl`，第二个 `create()` 返回 `kResourceLimit`（§3.4b） | GL 的"current context"是**每线程唯一**的槽位。同线程建两个设备，后者的 context 会把前者的替换掉，此后对前者的任何 GL 调用都作用在错误的 context 上 → UB。这是 GL 与 D3D11 的结构性差异（D3D11 的 device 是引用计数对象，无此限制） |
@@ -370,9 +370,10 @@ private:
 ### 4.1 头文件策略（强制，可 grep 审计）
 
 ```
-src/rhi/gl/ 下唯一允许的**平台**头：
-  <windows.h>        // HWND / HDC / HGLRC / WINAPI / PIXELFORMATDESCRIPTOR
-  <GL 头一律禁止>     // 不 include <GL/gl.h> / <GL/glcorearb.h> / <GL/wglext.h>
+公共 src/rhi/gl/*.h / *.cpp 不得 include 任何平台头：
+  <windows.h> 只允许在 src/rhi/gl/win32/
+  <EGL/egl.h> / <EGL/eglext.h> / <dlfcn.h> 只允许在 src/rhi/gl/egl/
+  <GL 头一律禁止>  // 不 include <GL/gl.h> / <GL/glcorearb.h> / <GL/wglext.h>
 ```
 
 > 项目自己的头（`ct_rhi_types.h`、`ct_gl_api.h`、`ct_gl_context.h`、`ct_render_device.h` 等）与标准库（`<cstdint>`、`<memory>`、`<cstddef>`）当然照常 include；本条限制的是**平台/第三方**头。
@@ -1206,40 +1207,45 @@ endif()
 
 ```
 src/rhi/gl/
-├── ct_gl_api.h                  类型/常量/PFN 的最小自研声明（无 <GL/*>）
+├── ct_gl_api.h                  49 个公共 GL PFN/常量（无 <GL/*>、无平台头）
+├── ct_gl_platform.h             CtGlPlatform：bootstrap/resolve/surface 抽象（§18）
 ├── ct_gl_loader.h/.cpp          CtGlApi + 模块级诊断（§4.4/§4.5，可单测）
-├── ct_gl_context.h/.cpp         辅助窗口 + HDC/HGLRC 的 RAII（§3.7）
+├── ct_gl_context.h/.cpp         平台上下文 RAII 的公共转发层
 ├── ct_gl_shaders.h              两条内嵌 GLSL 源（constexpr char[]）
-└── ct_render_device_gl.h/.cpp   CtRenderDeviceGl（§5 逐方法 + §7 wrapper）
-tests/rhi/test_rhi_gl.cpp        §10.2 的 24 项用例
+├── ct_render_device_gl.h/.cpp   CtRenderDeviceGl（§5 逐方法 + §7 wrapper）
+├── win32/ct_gl_platform_win32.h/.cpp   WGL/HWND/HDC/PFN/模块/surface
+├── win32/ct_gl_context_win32.cpp       WGL bootstrap 与 context RAII
+└── egl/ct_gl_platform_egl.cpp          Linux EGL surfaceless 单 TU（§18）
+tests/rhi/test_rhi_gl.cpp        §10.2 的 24 项用例（Linux 同样注册）
+tests/rhi/test_rhi_gl_present.cpp Win32-only present 用例
 ```
 
 ```cmake
-# NOTE (read before editing src/rhi/CMakeLists.txt):
-# ct_render_device_factory.cpp ALREADY has CRISP_RHI_D3D11 set by the D3D11
-# block. set_source_files_properties REPLACES the whole COMPILE_DEFINITIONS
-# value rather than appending, so a RHI4 block that sets only CRISP_RHI_OPENGL
-# on that file would silently disable the D3D11 branch. (Verified in
-# build/src/rhi/CMakeFiles/crisp_rhi.dir/flags.make: the factory currently has
-# CRISP_RHI_D3D11 only - the D3D11 block already replaced its
-# CRISP_RHI_NO_PLATFORM.)
-option(CRISP_RHI_OPENGL "Build the OpenGL backend (WGL)" ON)
-if(WIN32 AND CRISP_RHI_OPENGL)
-    target_sources(crisp_rhi PRIVATE
-        gl/ct_gl_loader.cpp gl/ct_gl_context.cpp gl/ct_render_device_gl.cpp)
-    set_source_files_properties(gl/ct_gl_loader.cpp gl/ct_gl_context.cpp
-        gl/ct_render_device_gl.cpp
-        PROPERTIES COMPILE_DEFINITIONS "CRISP_RHI_OPENGL")
-    target_link_libraries(crisp_rhi PRIVATE opengl32 gdi32 user32)
+option(CRISP_RHI_OPENGL "Build the OpenGL backend" ON)
+set(GL_COMMON_SOURCES
+    gl/ct_gl_loader.cpp gl/ct_gl_context.cpp gl/ct_gl_resources.cpp
+    gl/ct_render_device_gl.cpp gl/ct_gl_shaders.h)
+if(CRISP_RHI_OPENGL)
+    if(WIN32)
+        set(GL_PLATFORM_SOURCES
+            gl/win32/ct_gl_platform_win32.cpp gl/win32/ct_gl_context_win32.cpp)
+        target_link_libraries(crisp_rhi PRIVATE opengl32 gdi32 user32)
+    elseif(UNIX AND NOT APPLE)
+        set(GL_PLATFORM_SOURCES gl/egl/ct_gl_platform_egl.cpp)
+        target_link_libraries(crisp_rhi PRIVATE EGL ${CMAKE_DL_LIBS})
+        # --no-as-needed keeps libGL visible to dlsym(RTLD_DEFAULT).
+    endif()
+    target_sources(crisp_rhi PRIVATE ${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES})
+    set_source_files_properties(${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES}
+        PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_OPENGL)
 endif()
 
-# The factory must see BOTH backends: build the combined definition list once,
-# AFTER the D3D11 block that already set CRISP_RHI_D3D11.
-set(CRISP_FACTORY_DEFS "")
+# Factory definitions are assembled EXACTLY ONCE, after both option blocks.
+set(CRISP_FACTORY_DEFS CRISP_RHI_NO_PLATFORM)
 if(WIN32 AND CRISP_RHI_D3D11)
     list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_D3D11)
 endif()
-if(WIN32 AND CRISP_RHI_OPENGL)
+if(CRISP_RHI_OPENGL)
     list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_OPENGL)
 endif()
 set_source_files_properties(ct_render_device_factory.cpp
@@ -1250,10 +1256,10 @@ set_source_files_properties(ct_render_device_factory.cpp
 
 | 检查 | 方式 |
 |------|------|
-| `gl/` 下不得出现 `<GL/` | `grep -rn "include <GL/" src/rhi/gl` 必须为空 |
-| `gl/` 源**不**加 `CRISP_RHI_NO_PLATFORM` | 与 `d3d11/` 同：它合法 include `<windows.h>`，加了该宏就自相矛盾 |
+| 公共 `gl/` 不得出现 `<GL/` 或平台头 | `grep -rn "include <GL/\|include <windows.h\|include <EGL/" src/rhi/gl --include='*.h' --include='*.cpp' --exclude-dir=win32 --exclude-dir=egl` 必须为空 |
+| `gl/` 源**不**加 `CRISP_RHI_NO_PLATFORM` | 与 `d3d11/` 同：它合法 include 平台头，加了该宏就自相矛盾 |
 | `gl/` 不得 include `ui/*` | `grep -rn "ui/" src/rhi/gl` 必须为空（11 §3.2） |
-| 只有 `gl/` 与 `d3d11/` 可以 `include <windows.h>` | `grep -rln "windows.h" src/rhi` 只应命中这两个目录 |
+| 平台头只出现在平台目录 | `windows.h` 只命中 `gl/win32/` / `d3d11/`；`EGL/egl.h` / `EGL/eglext.h` / `dlfcn.h` 只命中 `gl/egl/` |
 
 **其它文件改动（最小集）**：
 
@@ -1523,10 +1529,49 @@ set_source_files_properties(ct_render_device_factory.cpp
 | 2 | `Impl` 在步 4 建好、步 5 才有 context，构造期若碰 GL 会出问题 | 断言表新增"**`Impl` 构造函数只成员置 0，不调用任何 GL**" | §3.6b |
 | 3 | `destroyGlObjects()` 幂等未覆盖 `id == 0` | 幂等条目补"删后置 0；对 `id == 0` **跳过**" | §3.6b |
 | 4 | 设备析构必须在创建线程未写 | 新增 **不变量 I5** | §3.4b |
-| 5 | 步 5/8 的 `module` 实参来源未写 | 注明 `module` = `GetModuleHandleW(L"opengl32.dll")`，在 `CtGlContext::create` 内取得 | §3.2 |
+| 5 | 步 5/8 的 `module` 实参来源未写 | 注明 `module` = `GetModuleHandleW(L"opengl32.dll")`；B 阶段该句柄已移入 `CtGlPlatformWin32` 私有成员，公共层不再出现，见 §18 | §3.2, §18 |
 | 6 | §17.4/§17.5 历史行会误导追溯 | §17.5 P2 行加注"此'例外'已被 rev.7 取消，见 §17.6 P2-2" | §17.5 |
 | 7 | 用例 23 的注入点在 GL 名字创建之前，空壳删对象分支未覆盖 | 用例 23 增加"**已知覆盖缺口（登记）**"，并说明由用例 20 间接验证 + 可选额外注入 | §10.2 |
 | 8 | `uploadTexture` 的"空指针"歧义（`tex` 是引用） | 拆成"`dynamic_cast` 失败 → `kUnsupportedFormat`"与"**`pixels == nullptr`** → `kUnsupportedFormat`" | §5.2 |
+
+---
+
+## 18. rev.10：B 阶段跨平台 GL 平台抽象回写
+
+> 本节为 rev.10 的权威增量，**覆盖** §1.2 / §4.1 / §4.4 / §11 / §17 中
+> “只交付 Win32/WGL”“公共 `gl/` 可 include `<windows.h>`”“构建条件
+> `if(WIN32 AND CRISP_RHI_OPENGL)`”等历史表述；RHI4 的像素契约、49 GL 入口、
+> 着色器与状态基线不变。架构依据 `docs/portability/02` rev.3。
+
+- **槽归属**：`CtGlApi` 只保留 49 个公共 GL PFN；原 2 个 WGL bootstrap 槽
+  （`wglGetExtensionsStringARB` / `wglCreateContextAttribsARB`）与 5 个直接链接的
+  `wgl*` 全部留在 `gl/win32/`。公共 `ct_gl_loader.h` 删除 `glResolveWgl()`，
+  改为 `glResolve(CtGlApi&, CtGlPlatform&)`。
+- **平台接口**：`ct_gl_platform.h` 以 `GlNativeHandle` / `GlDrawable` / `GlContext`
+  不透明句柄提供 bootstrap / resolve / bootstrap-ext / surface 四组服务；
+  `CtGlContext` 只持有 `std::unique_ptr<CtGlPlatform>` 并转发 `isCurrent` /
+  `ensureCurrent` / `resetCurrent` / `dispose`，`dc()` / `coreContext()` 访问器删除。
+- **Win32**：`gl/win32/ct_gl_platform_win32.cpp` 持有 `opengl32` 模块、隐藏窗口 /
+  HDC、临时 + core HGLRC、WGL PFN 与 surface 生命周期；
+  `wglGetProcAddress + GetProcAddress` 回退和 1/2/3/-1 哨兵过滤原样保留。
+  WGL 扩展必须在临时 context current 期间解析，因此 `resolveBootstrapEntries()`
+  落在平台 bootstrap 内，`CtGlContext::create()` 签名不变。
+- **Linux EGL**：`gl/egl/ct_gl_platform_egl.cpp` 是唯一包含 `<EGL/egl.h>` /
+  `<EGL/eglext.h>` / `<dlfcn.h>` 的 TU；优先 surfaceless display（失败回退
+  `EGL_DEFAULT_DISPLAY`），EGL 1.5 用核心属性名，旧版走
+  `EGL_KHR_create_context`；无 surface 时用 1×1 pbuffer。不依赖 X11/GBM/Qt。
+- **CMake**：公共源与平台源拆为 `GL_COMMON_SOURCES` / `GL_PLATFORM_SOURCES`；
+  `CRISP_RHI_OPENGL` 为唯一开关，工厂宏在 option 块之后唯一一次组装，
+  初值为 `CRISP_RHI_NO_PLATFORM`。
+- **测试 / CI**：`rhi_gl_tests` 在 Win32 与 Linux 均注册并须非 skip；
+  `rhi_gl_present_tests` 仍 Win32-only；`portable.yml` 的 `linux-gl` job 运行
+  全量 ctest 并执行三条显式 no-skip 门禁（D6）。51 个 GL 入口仍是同一份
+  49 槽 loader，不存在第二个 loader 实现。
+
+**部署证据**：CI #28（run `47477886430`）、Portable #28（run `47477886373`，
+含 `linux-gl` no-skip 门禁）、Quality #28（run `47477886325`）均 SUCCESS。
+#26/#27 的 `dual_run_qt` 两次瞬时失败已在 #28 消失；CI 增加失败时 dump
+`dual_qt.log` / `dual_bridge.log` 的诊断步骤便于追溯。
 
 ---
 

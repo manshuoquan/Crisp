@@ -1,6 +1,6 @@
 # CRISP 可移植性 P1：非 Win32 宿主架构规范
 
-> 版本：**rev.1**（rev.0 架构审查 CONDITIONAL：D2 表述、D4 开关命名、D6 时间戳理由逐条闭合）
+> 版本：**rev.2**（rev.1 为 P1 部署回写；rev.2 按 B 阶段跨平台 GL 交叉引用更新 §11 D7）
 > 基线：`docs/status.md` 路线项「Qt 宿主模式完整双跑（非 Win32 环境验证）」。
 > 目标：在 Linux / GCC headless 环境编译并运行核心测试与 Qt 侧 dual-run；
 > Win32 平台层与 GPU 后端保持现有行为不变。
@@ -128,7 +128,9 @@ CTest 自动读取构建根目录的 `CTestCustom.cmake`，因此所有 `QApplic
 ### D7：不改造项
 
 - `src/ui/platform/` 5 个 Win32 源保持 `if(WIN32)` 不构建，不写 POSIX 替身。
-- `src/rhi/gl` / `src/rhi/d3d11` 保持 Win32-only，不引入 GBM/EGL/X11/Vulkan。
+- P1 范围内 `src/rhi/gl` / `src/rhi/d3d11` 保持 Win32-only，不引入 GBM/EGL/X11/Vulkan；
+  后续 B 阶段（`docs/portability/02`）在独立平台实现中扩展 Linux headless GL，
+  P1 范围与 `DEPLOYED_OK` 不变。
 - `CtBackingStore`、字体、文件路径当前无硬 Win32 依赖，不做预防性重构。
 
 ---

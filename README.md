@@ -62,11 +62,12 @@ cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
 
-非 Windows 配置会自动生成 `build/CTestCustom.cmake`，把 Qt 设为 `offscreen` 平台插件；
-GPU 后端与 Win32 平台目标不注册（P1 范围）。后续 Linux EGL headless GL 规范见
-`docs/portability/02-linux-gl-backend.md`（rev.3 架构审查 PASS；B1 Win32 抽象、
-B2 Linux EGL surfaceless 与 B3 Linux CI no-skip 门禁已本地落地，远端 CI 验证 /
-B4 回写待推进）。
+非 Windows 配置会自动生成 `build/CTestCustom.cmake`，把 Qt 设为 `offscreen` 平台插件，
+并设置 `EGL_PLATFORM=surfaceless` / `LIBGL_ALWAYS_SOFTWARE=1`。P1 的 core-only
+配置（`CRISP_RHI_OPENGL=OFF`）不注册 GPU/Win32 目标；B 阶段新增 Linux EGL
+headless 后端与 `rhi_gl_tests`（`rhi_gl_present_tests` 仍 Win32-only）。详见
+`docs/portability/02-linux-gl-backend.md`（rev.3 + B1-B4，**DEPLOYED_OK**；
+CI/Portable/Quality #28 全绿，no-skip 门禁生效）。
 
 质量 CI：`.github/workflows/quality.yml` 提供 ASan/UBSan、GCC/Clang × Debug/Release
 矩阵和 5 次重复测试；结果以 GitHub Actions 日志为准。规范见 `docs/quality/01-p2-quality-hardening.md`。

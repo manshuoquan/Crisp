@@ -8,9 +8,9 @@
 > `docs/ui/15-rhi7-srgb-framebuffer.md` rev.2，均 `DEPLOYED_OK`。
 > 目标：不改动 Win32 行为、不引入第三个 GPU 开关，让 `CRISP_RHI_OPENGL` 在 Linux
 > 上构建并跑离屏像素一致测试；窗口 present 延后到 B3。
-> 状态：架构审查 rev.3 **PASS**；B1 Win32 抽象、B2 Linux EGL headless 与 B3
-> Linux CI no-skip 门禁均已本地实现并通过审查/Win32 回归
-> （`B3_LOCAL_OK_AWAITING_REMOTE_CI`）；远端 CI 验证与 B4 `DEPLOYED_OK` 回写仍待推进。
+> 状态：架构审查 rev.3 **PASS**；B1 Win32 抽象、B2 Linux EGL headless、B3
+> Linux CI no-skip 门禁与 B4 文档回写全部闭合；远端 CI/Portable/Quality #28 全绿，
+> **DEPLOYED_OK**。
 
 ---
 
@@ -298,7 +298,25 @@ grep -q 'rhi_gl_tests' Test.log
 
 ---
 
+## 7. B4 部署回写（DEPLOYED_OK）
+
+- **远端证据**：
+  - CI #28，run `47477886430`，SUCCESS（core-only Windows GPU/CPU 回归）。
+  - Portable #28，run `47477886373`，SUCCESS；`linux-headless` 与
+    `Linux GL (EGL surfaceless, no skip)` 两 job 全绿，`rhi_gl_tests` 非 skip，
+    `rhi_gl_present_tests` 未注册。
+  - Quality #28，run `47477886325`，SUCCESS（分配/长稳 + clang/Debug 矩阵）。
+- **瞬时抖动**：#26/#27 的 `linux-gl` job 两次在 `dual_run_qt` / `dual_compare`
+  失败（与 GL 断言无关），#28 未复现；CI 追加失败时 dump
+  `dual_qt.log` / `dual_bridge.log` / `Test.log` tail 的诊断步骤，便于后续追溯。
+- **文档同步**：`docs/ui/12` rev.10（§18）、`docs/ui/13` rev.5（§15）、
+  `docs/portability/01` rev.2（D7 交叉引用）已按 D7 回写。
+- **状态**：`docs/portability/02` rev.3 架构 + B1-B4 全链闭合，**DEPLOYED_OK**。
+
+---
+
 ARCH_REVIEW_PASS_READY_FOR_IMPLEMENTATION
 B1_LOCAL_OK_AWAITING_CI
 B2_LOCAL_OK_AWAITING_LINUX_CI
 B3_LOCAL_OK_AWAITING_REMOTE_CI
+DEPLOYED_OK
