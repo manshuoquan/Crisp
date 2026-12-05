@@ -31,3 +31,49 @@ jobs:
 
       - name: Test
         run: bash ci/ci_step.sh Test ctest --test-dir build --output-on-failure
+
+  linux-gl:
+    name: Linux GL (EGL surfaceless, no skip)
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    env:
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev \
+            libegl-dev libegl-mesa0 libgl1-mesa-dev libgl1-mesa-dri
+
+      - name: Configure OpenGL backend
+        run: |
+          bash ci/ci_step.sh Configure cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCRISP_RHI_D3D11=OFF \
+            -DCRISP_RHI_OPENGL=ON
+
+      - name: Verify headless EGL CTest config
+        run: |
+          grep -q 'QT_QPA_PLATFORM.*offscreen' build/CTestCustom.cmake
+          grep -q 'EGL_PLATFORM.*surfaceless' build/CTestCustom.cmake
+          grep -q 'LIBGL_ALWAYS_SOFTWARE.*1' build/CTestCustom.cmake
+
+      - name: Verify GL test registration
+        run: |
+          grep -q 'rhi_gl_tests' build/tests/rhi/CTestTestfile.cmake
+          ! grep -q 'rhi_gl_present_tests' build/tests/rhi/CTestTestfile.cmake
+
+      - name: Build OpenGL backend
+        run: bash ci/ci_step.sh Build cmake --build build --parallel 2
+
+      - name: Test with no-skip gate
+        run: |
+          bash ci/ci_step.sh Test ctest --test-dir build --output-on-failure
+          grep -q 'rhi_gl_tests' Test.log
+          ! grep -q 'rhi_gl_tests.*\*\*\*Skipped' Test.log
+          ! grep -q 'rhi_gl_present_tests' Test.log

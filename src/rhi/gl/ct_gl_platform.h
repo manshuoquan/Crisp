@@ -30,8 +30,8 @@ public:
     virtual ~CtGlPlatform() = default;
 
     /// Create an off-screen context of the requested version and make it
-    /// current. Resolves the platform bootstrap entries before creating the
-    /// core context.
+    /// current. Bootstrap is platform-specific: Win32 resolves WGL entries
+    /// before creating the core context; EGL performs no bootstrap resolution.
     virtual bool createOffscreenContext(int major, int minor,
                                         CtRhiError& err) noexcept = 0;
 
@@ -81,6 +81,10 @@ public:
     /// True while the native handle and its drawable are still usable.
     virtual bool isValidSurface(GlNativeHandle native,
                                 GlDrawable drawable) const noexcept = 0;
+
+    /// False on platforms that only support off-screen contexts (B2 Linux).
+    /// registerSurface() still maps invalid handles to kSurfaceNotAttached.
+    virtual bool supportsSurfaces() const noexcept = 0;
 
     /// Refresh the client area of an already-registered native handle.
     virtual bool getSurfaceSize(GlNativeHandle native, int* outWidth,

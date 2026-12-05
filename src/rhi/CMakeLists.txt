@@ -60,17 +60,29 @@ set(GL_COMMON_SOURCES
     gl/ct_gl_resources.cpp
     gl/ct_render_device_gl.cpp
     gl/ct_gl_shaders.h)
-if(WIN32 AND CRISP_RHI_OPENGL)
-    # B1: WGL stays the only Win32 platform implementation. B2 adds the EGL
-    # branch and removes the WIN32 guard from this option block.
-    set(GL_PLATFORM_SOURCES
-        gl/win32/ct_gl_platform_win32.cpp
-        gl/win32/ct_gl_context_win32.cpp)
+if(CRISP_RHI_OPENGL)
+    if(WIN32)
+        set(GL_PLATFORM_SOURCES
+            gl/win32/ct_gl_platform_win32.cpp
+            gl/win32/ct_gl_context_win32.cpp)
+        target_link_libraries(crisp_rhi PRIVATE opengl32 gdi32 user32)
+    elseif(UNIX AND NOT APPLE)
+        set(GL_PLATFORM_SOURCES gl/egl/ct_gl_platform_egl.cpp)
+        target_link_libraries(crisp_rhi PRIVATE EGL ${CMAKE_DL_LIBS})
+        # No direct GL symbol is referenced: all 49 entries are resolved at
+        # runtime. Keep libGL in DT_NEEDED so dlsym(RTLD_DEFAULT) can see it.
+        if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            target_link_libraries(crisp_rhi PRIVATE
+                "-Wl,--no-as-needed" GL "-Wl,--as-needed")
+        else()
+            target_link_libraries(crisp_rhi PRIVATE GL)
+        endif()
+    else()
+        message(FATAL_ERROR "CRISP_RHI_OPENGL has no platform backend")
+    endif()
     target_sources(crisp_rhi PRIVATE ${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES})
     set_source_files_properties(${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES}
         PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_OPENGL)
-    # No third-party GL headers: only the opengl32/gdi32/user32 system libs.
-    target_link_libraries(crisp_rhi PRIVATE opengl32 gdi32 user32)
 endif()
 
 # Factory sees the combined list (NO_PLATFORM + D3D11 + OpenGL), assembled
@@ -79,7 +91,7 @@ set(CRISP_FACTORY_DEFS CRISP_RHI_NO_PLATFORM)
 if(WIN32 AND CRISP_RHI_D3D11)
     list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_D3D11)
 endif()
-if(WIN32 AND CRISP_RHI_OPENGL)
+if(CRISP_RHI_OPENGL)
     list(APPEND CRISP_FACTORY_DEFS CRISP_RHI_OPENGL)
 endif()
 set_source_files_properties(ct_render_device_factory.cpp

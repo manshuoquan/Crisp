@@ -61,7 +61,7 @@ add_test(NAME rhi_tests COMMAND rhi_tests)
 # on rhi_tests would make main.cpp's `return 77` skip all 59 GPU-free cases
 # (doc 12 section 1.1 R4-G2 / section 10.1).
 # ---------------------------------------------------------------------------
-if(WIN32 AND CRISP_RHI_OPENGL)
+if(CRISP_RHI_OPENGL)
     add_executable(rhi_gl_tests
         gl_main.cpp
         test_rhi_gl.cpp

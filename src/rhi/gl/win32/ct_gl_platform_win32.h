@@ -58,6 +58,7 @@ public:
                         GlDrawable drawable) noexcept override;
     bool isValidSurface(GlNativeHandle native,
                         GlDrawable drawable) const noexcept override;
+    bool supportsSurfaces() const noexcept override;
     bool getSurfaceSize(GlNativeHandle native, int* outWidth,
                         int* outHeight) const noexcept override;
     bool swapBuffers(GlDrawable drawable) noexcept override;

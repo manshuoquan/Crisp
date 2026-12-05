@@ -8,8 +8,9 @@
 > `docs/ui/15-rhi7-srgb-framebuffer.md` rev.2，均 `DEPLOYED_OK`。
 > 目标：不改动 Win32 行为、不引入第三个 GPU 开关，让 `CRISP_RHI_OPENGL` 在 Linux
 > 上构建并跑离屏像素一致测试；窗口 present 延后到 B3。
-> 状态：架构审查 rev.3 **PASS**；B1 Win32 平台抽象已本地实现并通过审计/审查/回归
-> （`B1_LOCAL_OK_AWAITING_CI`）；B2 EGL / B3 Linux CI / B4 文档回写仍待推进。
+> 状态：架构审查 rev.3 **PASS**；B1 Win32 抽象、B2 Linux EGL headless 与 B3
+> Linux CI no-skip 门禁均已本地实现并通过审查/Win32 回归
+> （`B3_LOCAL_OK_AWAITING_REMOTE_CI`）；远端 CI 验证与 B4 `DEPLOYED_OK` 回写仍待推进。
 
 ---
 
@@ -245,5 +246,59 @@ grep -q 'rhi_gl_tests' Test.log
 
 ---
 
+## 5. B2 实现回写（Linux EGL headless）
+
+> 状态：`B2_LOCAL_OK_AWAITING_LINUX_CI`（2026-12-05）。EGL TU 已完成静态审计与
+> 设计审查；本机无 WSL/Linux 工具链，尚未编译运行 Linux 侧 `rhi_gl_tests`。
+> B3 的 Linux CI no-skip 门禁与 B4 的 `DEPLOYED_OK` 回写仍待推进。
+
+- 新增 `gl/egl/ct_gl_platform_egl.cpp`：唯一包含 `<EGL/egl.h>` / `<EGL/eglext.h>`
+  与 `<dlfcn.h>` 的 TU。按 D2 顺序完成 `eglBindAPI` → surfaceless 平台显示
+  （失败回退 `EGL_DEFAULT_DISPLAY`）→ EGL 1.5 / `EGL_KHR_surfaceless_context`
+  判定 → RGBA8/depth24 config → 3.3 core context（1.5 用核心属性名，旧版用
+  `EGL_KHR_create_context` 别名）→ `EGL_NO_SURFACE` / 1x1 pbuffer → 49 GL PFN。
+- `resolveEntry()` 使用 `eglGetProcAddress` + `dlsym(RTLD_DEFAULT, name)`；
+  CMake 用 `--no-as-needed` 包住 `GL`，确保 libGL 留在 `DT_NEEDED` 供 `dlsym` 可见。
+- `resolveBootstrapEntries()` 为 no-op，不产生第二个 loader 路径。
+- Linux 降级：`supportsSurfaces()` 为 false；伪 handle 仍返回
+  `kSurfaceNotAttached`，`selectSurface` / `unregisterSurface` 返回
+  `kUnsupportedOperation`，`readDefaultFramebufferForTest()` 为 false，
+  离屏 `present()` / blit 仍为成功 no-op。共享 GL 测试用平台能力探针覆盖这些断言。
+- `src/rhi/CMakeLists.txt` 改为纯 `if(CRISP_RHI_OPENGL)` 门控，Win32 走 WGL 两 TU、
+  `UNIX AND NOT APPLE` 走 EGL 单 TU；工厂宏仍在两个 option 块之后唯一一次组装。
+- `tests/rhi/CMakeLists.txt` 注册 Linux `rhi_gl_tests`，`rhi_gl_present_tests`
+  仍限 Win32；`CTestCustom.cmake.in` 注入 `EGL_PLATFORM=surfaceless` 与
+  `LIBGL_ALWAYS_SOFTWARE=1`。
+
+验证：Win32 MinGW 8.1 全量构建与 `ctest` 18/18 在 B2 改动后仍全绿；代码审计
+`CONDITIONAL` 的四条 WARN 与全部 SUGGEST 已修复；代码审查 PASS。Linux 实机
+编译与非 skip 运行留待 B3 CI 门禁。
+
+---
+
+## 6. B3 实现回写（Linux CI no-skip 门禁）
+
+> 状态：`B3_LOCAL_OK_AWAITING_REMOTE_CI`（2026-12-05）。CI 配置已完成静态审查；
+> 本机无 Linux runner，需远端 `Portable` workflow 全绿后再进入 B4 `DEPLOYED_OK`。
+
+- `.github/workflows/portable.yml` 保留原 `linux-headless` core-only job不变，
+  新增 `linux-gl` job：`ubuntu-22.04` + `cmake/ninja/g++/qt6-base-dev` +
+  `libegl-dev libegl-mesa0 libgl1-mesa-dev libgl1-mesa-dri`，配置
+  `CRISP_RHI_D3D11=OFF` / `CRISP_RHI_OPENGL=ON`。
+- job 级 `defaults.run.shell` 明确为 `bash -eo pipefail {0}`，使 D6 的三条
+  `! grep` 门禁不依赖隐式的 Actions 默认 shell；77-skip 无法静默全绿。
+- 配置后校验 `CTestCustom.cmake` 的三项环境变量，并校验
+  `tests/rhi/CTestTestfile.cmake` 注册 `rhi_gl_tests`、不注册 `rhi_gl_present_tests`。
+- 构建后运行**全量** `ctest`（不经 `-R` 过滤），随后按 D6 字面执行三条门禁：
+  `Test.log` 中出现 `rhi_gl_tests`，且没有 `rhi_gl_tests.*\*\*\*Skipped`，
+  也没有 `rhi_gl_present_tests`。
+- 代码审查对 CI 配置给出 PASS；三条 P3 加固建议中“显式 shell”已采纳，另两条
+  （更严格的 Test.log / CTestTestfile 正则）因 D6 字面门禁已足够且未发现实际
+  旁路，暂不改动。
+
+---
+
 ARCH_REVIEW_PASS_READY_FOR_IMPLEMENTATION
 B1_LOCAL_OK_AWAITING_CI
+B2_LOCAL_OK_AWAITING_LINUX_CI
+B3_LOCAL_OK_AWAITING_REMOTE_CI

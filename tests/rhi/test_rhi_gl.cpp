@@ -477,13 +477,23 @@ TEST_CASE(rhi_gl_attach_surface_semantics)
               static_cast<int>(CtRhiError::kSurfaceNotAttached));
 
     CtRhiSurfaceHandle fakeHandle;
-    fakeHandle.native = reinterpret_cast<void*>(1); // non-null, not a window
-    // RHI5: a non-null but invalid HWND is refused as kSurfaceNotAttached
-    // (IsWindow check); RHI4's kUnsupportedOperation only applied to the
-    // off-screen-only backend and is now obsolete for this case.
+    fakeHandle.native = reinterpret_cast<void*>(1); // non-null, invalid handle
+    // RHI5: a non-null but invalid native handle is refused as
+    // kSurfaceNotAttached by platform validation on both WGL and EGL hosts.
     EXPECT_EQ(static_cast<int>(dev->attachSurface(fakeHandle)),
               static_cast<int>(CtRhiError::kSurfaceNotAttached));
     EXPECT_EQ(static_cast<int>(dev->present()), static_cast<int>(CtRhiError::kOk));
+
+    auto platform = crisp::rhi::gl::createGlPlatform();
+    if (platform != nullptr && !platform->supportsSurfaces()) {
+        EXPECT_EQ(static_cast<int>(dev->selectSurface(1)),
+                  static_cast<int>(CtRhiError::kUnsupportedOperation));
+        EXPECT_EQ(static_cast<int>(dev->unregisterSurface(1)),
+                  static_cast<int>(CtRhiError::kUnsupportedOperation));
+        std::uint8_t top[4] = {};
+        std::uint8_t bottom[4] = {};
+        EXPECT_FALSE(dev->readDefaultFramebufferForTest(top, bottom, 1, 1));
+    }
 }
 
 // --- Case 14: resource validation ------------------------------------------
@@ -693,7 +703,7 @@ TEST_CASE(rhi_gl_bootstrap_failure_leaves_no_residue)
     EXPECT_EQ(CtRenderDeviceGl::liveDeviceCountForTest(), 0);
     CtRhiError err = CtRhiError::kOk;
     auto good = CtRenderDeviceGl::create(makeDesc(32, 32), err);
-    EXPECT_TRUE(good != nullptr); // no leaked HWND/HGLRC blocking later boot
+    EXPECT_TRUE(good != nullptr); // no leaked platform context blocking later boot
 }
 
 // --- Case 24: I1 - a second same-thread device is refused ------------------

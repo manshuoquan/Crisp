@@ -104,6 +104,8 @@ bool CtGlPlatformWin32::isValidSurface(GlNativeHandle native,
     return native != nullptr && ::IsWindow(static_cast<HWND>(native)) != FALSE;
 }
 
+bool CtGlPlatformWin32::supportsSurfaces() const noexcept { return true; }
+
 bool CtGlPlatformWin32::getSurfaceSize(GlNativeHandle native, int* outWidth,
                                        int* outHeight) const noexcept {
     if (native == nullptr || outWidth == nullptr || outHeight == nullptr)

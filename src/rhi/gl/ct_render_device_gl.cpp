@@ -585,6 +585,8 @@ CtRhiError CtRenderDeviceGl::registerSurface(const CtRhiSurfaceHandle& h,
 CtRhiError CtRenderDeviceGl::selectSurface(CtRhiSurfaceId id) noexcept {
     if (!enter())
         return CtRhiError::kNotInitialized;
+    // Returning to the off-screen drawable is always valid, including on
+    // platforms without surface support.
     if (id == kNoSurfaceId) {
         if (m_impl->activeRealId == kNoSurfaceId)
             return CtRhiError::kOk;
@@ -597,6 +599,8 @@ CtRhiError CtRenderDeviceGl::selectSurface(CtRhiSurfaceId id) noexcept {
         return CtRhiError::kOk;
     }
 
+    if (!m_ctx.platform().supportsSurfaces())
+        return CtRhiError::kUnsupportedOperation;
     const CtRhiSurfaceId realId = resolveSurfaceId(*m_impl, id);
     if (realId == kNoSurfaceId)
         return CtRhiError::kSurfaceNotAttached;
@@ -614,6 +618,8 @@ CtRhiSurfaceId CtRenderDeviceGl::activeSurface() const noexcept {
 CtRhiError CtRenderDeviceGl::unregisterSurface(CtRhiSurfaceId id) noexcept {
     if (!enter())
         return CtRhiError::kNotInitialized;
+    if (!m_ctx.platform().supportsSurfaces())
+        return CtRhiError::kUnsupportedOperation;
     const CtRhiSurfaceId realId = resolveSurfaceId(*m_impl, id);
     if (realId == kNoSurfaceId || findSurface(*m_impl, realId) == nullptr)
         return CtRhiError::kSurfaceNotAttached;
