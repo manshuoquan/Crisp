@@ -1,9 +1,9 @@
 # CRISP UI 原生平台层：非 Win32 主线上第一步（X11）
 
-> 版本：**rev.2**（rev.0 REJECT → rev.1 REJECT；rev.1 的 P1/P2/P3 逐条闭合，见 §8）
-> 状态：`ARCH_REVIEW_PASS` + B-UI1/B-UI2 实现完成（`IMPLEMENTED_READY_FOR_CI`）；
+> 版本：**rev.3**（rev.0 REJECT → rev.1 REJECT → rev.2 实现完成；rev.3 写入 B-UI3 验收回写，见 §10）
+> 状态：`ARCH_REVIEW_PASS` + B-UI1/B-UI2/B-UI3 全部完成，**`DEPLOYED_OK`**；
 > 代码审计 REJECT 打回后全部 MUST/WARN 修复并复审 PASS，代码审查 PASS；
-> 待 `linux-ui-native` job 实机编译与 xvfb 运行后回写 `DEPLOYED_OK`。
+> `linux-ui-native` job 已在 `7f1e745` 上实机编译并经 xvfb 运行全绿，证据见 §10。
 > 权威前置：`AGENTS.md` 六原则；`docs/ui/06-ui3-architecture.md` §4.1–§4.3 / D1–D12；
 > `docs/ui/09-ui3-o4-dual-run.md` §6；`docs/portability/01-non-win32-host-architecture.md` D7；
 > `docs/portability/02-linux-gl-backend.md` D1 的不透明句柄/平台单 TU 模式。
@@ -197,7 +197,9 @@ RHI 离屏后端。原生 X11 present 需另立规范，避免把 GL/EGL 决策�
   `ui3_x11_platform_tests` 链接；`activate()` 的事件缓存为固定容量数组，不分配。
 - `dual_run_ui_x11`：新后端用 `mapX11*` 产出 core payload，驱动同一
   `CtUiDualModel`；`dual_run_ui_qt` 不变；新增 `dual_ui_x11_compare` 逐字节比对，
-  使用 `DEPENDS` 保证顺序并拒绝空日志。X11 序列只含单击，不含双击与 text 字节比较。
+  使用 `DEPENDS` 保证顺序并拒绝空日志。若配置时 Qt6 不可用，比较器退回
+  golden trace（与 Win32/Qt 双跑日志同形），避免 native 路径静默漏检。
+  X11 序列只含单击，不含双击与 text 字节比较。
 - `linux-ui-native` job：
   1. 配置后 grep `ui3_x11_platform_tests` 与 `dual_run_ui_x11` / `dual_ui_x11_compare`
      在 `CTestTestfile.cmake` 注册（注册门禁只验“出现”，不验通过）；
@@ -209,7 +211,7 @@ RHI 离屏后端。原生 X11 present 需另立规范，避免把 GL/EGL 决策�
 
 ### D10：文档同步
 
-- 本文件升 rev.1 并在 §10 写实现回写，最终 `DEPLOYED_OK`。
+- 本文件升 rev.3 并在 §10 写实现回写，最终状态为 `DEPLOYED_OK`。
 - `docs/ui/06` 追加“原生非 Win32 平台实现”交叉引用，不改写 D1–D12 历史决策。
 - `docs/ui/09` 追加“X11 vs Qt 控件树双跑”用例说明。
 - `docs/portability/01` D7 保持 P1 历史不变量，追加“B-UI 阶段已扩展 X11 原生层”的交叉引用。
@@ -284,5 +286,20 @@ enum class CtKeySourceKind : std::uint8_t {
 
 ---
 
+## 10. B-UI3 验收回写（rev.3）
+
+| 项 | 结果 |
+|---|---|
+| 实现范围 | B-UI0 架构审查 PASS；B-UI1 X11 窗口/事件源/mapper 落地；B-UI2 单测 + X11/Qt 控件树双跑落地；B-UI3 远端验收完成 |
+| 质量门禁 | 代码审计多次 REJECT 后全部 MUST/WARN 修复并复审 PASS；代码审查 PASS；本地 Win32 18/18；`thread_tests` 本地 50 次重复通过 |
+| Linux 实机 | `linux-ui-native` job 在 xvfb 下编译并运行全量 CTest；`ui3_x11_platform_tests`、`dual_run_ui_x11`、`dual_ui_x11_compare` 均注册且未 `***Skipped` |
+| 关键修复 | Qt6Gui 依赖 `libgl1-mesa-dev`；比较器在配置期按 `Qt6_FOUND` 选择 Qt 日志或 golden trace；Xlib 头/`Atom`/`XClientMessageEvent` 编译修正；X11 时间戳按毫秒换算并补齐 2^31 严格回绕边界；CI annotation 输出断言行；work-stealing 优先级用例先等待 gate 进入 `kRunning` 再提交被测任务 |
+| 远端证据 | `7f1e745` 上 CI #40（`47519948334`）、Portable #40（`47519948213`）、Quality #40（`47519948355`）全绿，无错误 annotation |
+
+结论：B-UI 主线（非 Win32 原生 UI 平台层）满足 D10 文档同步与全部验收清单，状态回写为 `DEPLOYED_OK`。
+
+---
+
 ARCH_REVIEW_PASS_READY_FOR_IMPLEMENTATION
 IMPLEMENTED_READY_FOR_CI
+DEPLOYED_OK

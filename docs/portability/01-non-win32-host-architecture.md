@@ -131,6 +131,8 @@ CTest 自动读取构建根目录的 `CTestCustom.cmake`，因此所有 `QApplic
 - P1 范围内 `src/rhi/gl` / `src/rhi/d3d11` 保持 Win32-only，不引入 GBM/EGL/X11/Vulkan；
   后续 B 阶段（`docs/portability/02`）在独立平台实现中扩展 Linux headless GL，
   P1 范围与 `DEPLOYED_OK` 不变。
+- B-UI 阶段（`docs/ui/16` rev.3）另在独立 `src/ui/platform/x11/` 落地 X11 原生平台层，
+  不改写本文 P1 范围。
 - `CtBackingStore`、字体、文件路径当前无硬 Win32 依赖，不做预防性重构。
 
 ---

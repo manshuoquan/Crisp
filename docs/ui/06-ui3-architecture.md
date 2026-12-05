@@ -781,6 +781,10 @@ add_test(NAME ui_tests COMMAND ui_tests)
 
 **UI3 交付平台窗口双模式：`CtPlatformWindow` 统一接口（Win32 原生 + Qt 宿主）+ `CtWin32EventSource`（消息泵 = CtEventSource）+ `ct_input_mapper` 唯一映射点（Win32/Qt 桥共用，载荷字段级一致）+ timestamp 落地——打通"平台输入 → crisp::input → 控件树"全链路，核心层零 Qt/Win32 依赖，待审计/审查门禁后 `DEPLOYED_OK`。**
 
+## 18. 原生非 Win32 平台实现交叉引用
+
+B-UI 阶段（`docs/ui/16` rev.3）在 Win32 原生 + Qt 宿主之外新增 X11 原生窗口/事件源/mapper 与 X11/Qt 控件树双跑；本文 §4.1–§4.3 / D1–D12 历史决策不变。验收证据与 `DEPLOYED_OK` 状态见 `docs/ui/16` §10。
+
 ---
 
 READY_FOR_REVIEW
