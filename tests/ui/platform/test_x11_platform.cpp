@@ -123,7 +123,7 @@ TEST_CASE(x11_timestamp_wrap_and_bounded)
         {1000u, 1005u, 0u, 5},
         {0xffff'fffbu, 0xffff'ffffu, 0u, 4},
         {0xffff'fffbu, 0u, 1u, 5},
-        {0u, 0x8000'0000u, 0u, 0x7fff'ffffLL},
+        {0u, 0x7fff'ffffu, 0u, 0x7fff'ffffLL},
     };
     for (const Row& row : rows) {
         CtX11TimeAnchor anchor;
@@ -186,6 +186,28 @@ TEST_CASE(x11_source_wrap_detection)
     source.injectMessageForTest(queue, msg, size);
     EXPECT_EQ(source.epochForTest(), static_cast<std::uint32_t>(0));
     msg.time = 0u; // true low-32-bit wrap
+    source.injectMessageForTest(queue, msg, size);
+    EXPECT_EQ(source.epochForTest(), static_cast<std::uint32_t>(1));
+}
+
+TEST_CASE(x11_source_wrap_strict_threshold)
+{
+    using clock = std::chrono::steady_clock;
+    crisp::ui::CtX11EventSource<crisp::ui::CtUiEventSet> source(nullptr, 0);
+    crisp::event::CtQueue<crisp::ui::CtUiEventSet> queue;
+    CtX11Msg msg;
+    msg.type = CtX11MsgType::kMotionNotify;
+    msg.x = 1;
+    msg.y = 1;
+    const crisp::ui::CtSize size{100, 100};
+
+    source.setTimeAnchorForTest(clock::now(), 0x9000'0000u);
+    msg.time = 0x1000'0000u; // exactly 2^31 behind: no wrap
+    source.injectMessageForTest(queue, msg, size);
+    EXPECT_EQ(source.epochForTest(), static_cast<std::uint32_t>(0));
+
+    source.setTimeAnchorForTest(clock::now(), 0x9000'0000u);
+    msg.time = 0x0fff'ffffu; // one past 2^31 behind: wrap
     source.injectMessageForTest(queue, msg, size);
     EXPECT_EQ(source.epochForTest(), static_cast<std::uint32_t>(1));
 }
