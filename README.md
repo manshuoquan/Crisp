@@ -70,9 +70,10 @@ headless 后端与 `rhi_gl_tests`（`rhi_gl_present_tests` 仍 Win32-only）。�
 CI/Portable/Quality #28 全绿，no-skip 门禁生效）。
 
 质量 CI：`.github/workflows/quality.yml` 提供 ASan/UBSan、GCC/Clang × Debug/Release
-矩阵和 5 次重复测试；Qt-enabled 的 Portable job 与 Quality repeat job 另对
+矩阵和 5 次重复测试；Portable 的 `linux-gl` job 与 Quality repeat job 另对
 `dual_run_qt` / `dual_run_bridge` / `dual_compare` 做 3x/5x 重复门禁，
-并使用 `--no-tests=error` 防止空跑。结果以 GitHub Actions 日志为准。
+并使用 `--no-tests=error` 防止空跑。core-only `linux-headless` job 保留全量 ctest
+与失败日志 dump，不重复 dual 目标。结果以 GitHub Actions 日志为准。
 规范见 `docs/quality/01-p2-quality-hardening.md` 与
 `docs/event-system/05-qt-bridge.md` rev.6。
 

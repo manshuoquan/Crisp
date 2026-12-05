@@ -32,12 +32,6 @@ jobs:
       - name: Test
         run: bash ci/ci_step.sh Test ctest --test-dir build --output-on-failure
 
-      - name: Repeat dual-run
-        run: |
-          bash ci/ci_step.sh Repeat ctest --test-dir build --output-on-failure \
-            --repeat until-fail:3 --no-tests=error \
-            -R '^(dual_run_qt|dual_run_bridge|dual_compare)$'
-
       - name: Dump dual-run logs on failure
         if: failure()
         run: |

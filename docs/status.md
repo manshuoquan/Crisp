@@ -219,7 +219,7 @@
 | 质量硬化 | ASan/UBSan + GCC/Clang × Debug/Release + 重复测试（P2，`docs/quality/01`） | ✅ 已落地（`8c7724c` 上 CI#11 / Portable#11 / Quality#11 全绿；本地 Release/Debug 18/18，`DEPLOYED_OK`） |
 | GPU CI 覆盖 | Windows `gpu-d3d11` / `gpu-opengl` 独立 job + 跳过目标注解（P3，`docs/quality/02`） | ✅ 已落地（`be66fd9`：CI #19 / Portable #19 / Quality #19 全绿；`DEPLOYED_OK`） |
 | 分配与长稳门禁 | Null/Ref 稳态零分配 + RHI7 sRGB 编码路径 + 256 次格式切换长稳（C1，`docs/quality/03`） | ✅ 已落地（`rhi_tests` 74/74、repeat until-fail:5 全绿；`5c47074` 上 CI/Portable/Quality #22 全绿，`DEPLOYED_OK`） |
-| CI 抖动治理（C2） | `dual_run_qt` 同步 `QTimerEvent` + golden trace + Qt-enabled repeat 门禁（`docs/event-system/05` rev.6） | ✅ 已落地（消除 `QBasicTimer`/`processEvents` 墙钟依赖；审计 REJECT→PASS、审查 PASS；Win32 18/18 + dual 20x 稳定；Qt-enabled CI `until-fail:3/5` + `--no-tests=error`，`DEPLOYED_OK`） |
+| CI 抖动治理（C2） | `dual_run_qt` 同步 `QTimerEvent` + golden trace + Qt-enabled repeat 门禁（`docs/event-system/05` rev.6） | ✅ 已落地（消除 `QBasicTimer`/`processEvents` 墙钟依赖；审计 REJECT→PASS、审查 PASS；Win32 18/18 + dual 20x 稳定；`linux-gl` / Quality repeat 门禁 `until-fail:3/5` + `--no-tests=error`，`DEPLOYED_OK`） |
 | RHI7 | sRGB framebuffer（`docs/ui/15` rev.2：`kRgba8UnormSrgb=2` + 确定性 CPU 编码 + 四端 format 钩子 + G1-sRGB） | ✅ 已落地（审计/审查全闭合；`rhi_tests` 74 / `rhi_d3d11_tests` 11 / `rhi_gl_tests` 27 / `rhi_gl_present_tests` 11；ctest 18/18，`DEPLOYED_OK`） |
 | RHI 后续 | MSAA / D3D12 / Vulkan 仍延后 | ⬜ 可选 |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |
