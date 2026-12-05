@@ -59,6 +59,8 @@ TEST_CASE(ws_single_worker_priority_preserved) {
     pool.start(1, CtSchedulingPolicy::kWorkStealing);
     std::atomic<bool> release{false};
     auto barrier = submitGate(pool, release);
+    EXPECT_TRUE(waitUntil(
+        [&] { return barrier.phase() == CtTaskPhase::kRunning; }));
 
     std::atomic<int> first{0}, second{0};
     std::atomic<int> order{0};
