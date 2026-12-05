@@ -135,9 +135,16 @@ jobs:
 
       - name: Verify native UI test registration
         run: |
-          grep -q 'ui3_x11_platform_tests' build/tests/ui/CTestTestfile.cmake
-          grep -q 'dual_run_ui_x11' build/tests/ui/CTestTestfile.cmake
-          grep -q 'dual_ui_x11_compare' build/tests/ui/CTestTestfile.cmake
+          echo "=== CRISP_UI_X11 cache ==="
+          grep 'CRISP_UI_X11' build/CMakeCache.txt || true
+          echo "=== ui CTestTestfile.cmake ==="
+          cat build/tests/ui/CTestTestfile.cmake || true
+          for target in ui3_x11_platform_tests dual_run_ui_x11 dual_ui_x11_compare; do
+            grep -q "$target" build/tests/ui/CTestTestfile.cmake || {
+              echo "::error::missing registered target: $target"
+              exit 1
+            }
+          done
 
       - name: Build X11 UI platform
         run: bash ci/ci_step.sh Build cmake --build build --parallel 2
