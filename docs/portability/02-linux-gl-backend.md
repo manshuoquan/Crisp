@@ -1,16 +1,18 @@
 # B：跨平台 OpenGL 后端（Linux EGL headless）
 
-> 版本：**rev.3**（rev.0/1/2 架构审查逐轮 REJECT/CONDITIONAL；rev.3 闭合源文件边界、
-> 上下文访问器、EGL core 上下文属性、工厂定义组装与文档锚点）
+> 版本：**rev.4**（rev.0/1/2 架构审查逐轮 REJECT/CONDITIONAL；rev.3 闭合源文件边界、
+> 上下文访问器、EGL core 上下文属性、工厂定义组装与文档锚点；rev.4 同步 A 阶段
+> Linux X11/EGL 窗口 present，见 §8）
 > 基线：`docs/portability/01-non-win32-host-architecture.md` P1 `DEPLOYED_OK`、
 > `docs/ui/11-rhi-architecture.md`、`docs/ui/12-rhi4-opengl-architecture.md` rev.9、
 > `docs/ui/13-rhi5-window-presentation.md` rev.4、
 > `docs/ui/15-rhi7-srgb-framebuffer.md` rev.2，均 `DEPLOYED_OK`。
 > 目标：不改动 Win32 行为、不引入第三个 GPU 开关，让 `CRISP_RHI_OPENGL` 在 Linux
-> 上构建并跑离屏像素一致测试；窗口 present 延后到 B3。
+> 上构建并跑离屏像素一致测试；X11 窗口 present 在 A 阶段由
+> `docs/ui/13` rev.6 §16–§17 完成。
 > 状态：架构审查 rev.3 **PASS**；B1 Win32 抽象、B2 Linux EGL headless、B3
-> Linux CI no-skip 门禁与 B4 文档回写全部闭合；远端 CI/Portable/Quality #28 全绿，
-> **DEPLOYED_OK**。
+> Linux CI no-skip 门禁与 B4 文档回写全部闭合；A 阶段 X11/EGL 窗口 present 亦已
+> 全绿。远端 CI/Portable/Quality #28 与 #43 全绿，**DEPLOYED_OK**。
 
 ---
 
@@ -116,10 +118,13 @@ Linux 实现为空；两者均由 `CtGlContext::create()` 统一调用，故其�
 
 Linux 降级行为：
 
-- `CtGlPlatform::isValidSurface()` 恒为 false；`registerSurface()` 先做该校验并返回
-  `kSurfaceNotAttached`，从而兼容 `test_rhi_gl.cpp` 的伪 handle 用例。
-- 其余 RHI5 surface API 保留签名并返回 `kUnsupportedOperation`；
-  `readDefaultFramebufferForTest()` 返回 false。B3 再实现真实 Linux surface。
+- 未启用 X11 桥接时，`CtGlPlatform::isValidSurface()` 恒为 false；
+  `registerSurface()` 先做该校验并返回 `kSurfaceNotAttached`，从而兼容
+  `test_rhi_gl.cpp` 的伪 handle 用例。
+- 未启用 X11 桥接时，其余 RHI5 surface API 保留签名并返回
+  `kUnsupportedOperation`，`readDefaultFramebufferForTest()` 返回 false。
+  真实 Linux surface 由 A 阶段在 `linux-gl-present` job 中启用 `CRISP_UI_X11=ON`
+  实现，不改写本 headless 降级门禁。
 - 离屏 `present()` 仍为成功 no-op。
 
 ### D5：CMake 平台拆分与工厂宏合并
@@ -211,8 +216,9 @@ grep -q 'rhi_gl_tests' Test.log
    G1 / G1-sRGB / loader / 资源用例全通过；无 GL 3.3 时探针失败，CI 门禁按 D6 失败。
 3. 公共 GL 头与 `.cpp` 中无非 Win32 可编译路径依赖 `windows.h` / `HWND` / `HDC` /
    `HGLRC` / `__stdcall` / WGL 调用；WGL 只出现在 `gl/win32/`。
-4. Linux 不注册 `rhi_gl_present_tests`；伪 handle 用例仍返回 `kSurfaceNotAttached`，
-   其它 surface API 返回 `kUnsupportedOperation`。
+4. Linux headless 配置（`CRISP_UI_X11=OFF`）不注册 `rhi_gl_present_tests`；
+   伪 handle 用例仍返回 `kSurfaceNotAttached`，其它 surface API 返回
+   `kUnsupportedOperation`。X11 窗口 present 由 A 阶段的独立 job 覆盖。
 5. 远端 `linux-gl` job 与既有 CI/Portable/Quality 全绿后回写 `DEPLOYED_OK`。
 
 ---
@@ -315,8 +321,25 @@ grep -q 'rhi_gl_tests' Test.log
 
 ---
 
+## 8. A 阶段回写（Linux X11/EGL window present）
+
+- 新增无 Xlib 依赖的 `src/platform/ct_x11_window_handle.h`，由 `CtPlatformWindowX11`
+  借用给 EGL 平台；世代计数区分地址复用，生命周期归窗口对象。
+- `gl/egl/ct_gl_platform_egl.cpp` 仅在 `CRISP_RHI_EGL_X11` 且 `EGL_PLATFORM=x11`
+  时选择 X11 display 并请求 `EGL_WINDOW_BIT`；默认 surfaceless-first 路径不变。
+- `tests/rhi/test_rhi_gl_present.cpp` 用平台适配层覆盖 HWND 与 X11 窗口，
+  P1–P6 / RHI6 双窗口 / RHI7 sRGB 镜像在 xvfb 下全部通过。
+- `portable.yml` 新增 `linux-gl-present` job，与 `linux-gl`、`linux-ui-native`
+  并列且互不替代；两个 GL 测试目标均注册且非 skip。
+- 远端证据：`6625979` 上 CI #43（`47605569722`）、Portable #43（`47605569701`）、
+  Quality #43（`47605569681`）全绿；架构/代码审计/代码审查 PASS。状态
+  `DEPLOYED_OK`。
+
+---
+
 ARCH_REVIEW_PASS_READY_FOR_IMPLEMENTATION
 B1_LOCAL_OK_AWAITING_CI
 B2_LOCAL_OK_AWAITING_LINUX_CI
 B3_LOCAL_OK_AWAITING_REMOTE_CI
 DEPLOYED_OK
+A_DEPLOYED_OK

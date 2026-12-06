@@ -15,7 +15,7 @@ CRISP 的目标是用**纯标准 C++17** 逐步替代 Qt 的各个模块，摆�
 3. **UI 控件子系统**（`crisp::ui`）——替代 Qt 的 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 + 布局 + 焦点链 ✅、UI5 样式系统 ✅、UI6 扩展控件 + 声明式 UI 生成器 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
 4. **RHI 渲染层**（`crisp::rhi`）——GPU 后端抽象 + 实心/文本合批 + 字形 atlas + trace（RHI1a/1b 设备接口/Null 捕获/Ref 参考光栅/atlas ✅、RHI2 D3D11 离屏像素一致 ✅、RHI3 D3D11 窗口交换链 present ✅、RHI4 OpenGL 3.3 core 离屏后端含纹理路径 ✅、RHI5 GL 窗口 present ✅、RHI6 一设备多窗口 + 共享顶点缓冲 ✅、RHI7 sRGB framebuffer ✅）。
 
-设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present → 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范 → 02 Linux EGL headless GL 架构，rev.3 审查 PASS）、`docs/quality/`（01 P2 质量硬化规范 → 02 P3 GPU CI 实机覆盖 → 03 分配与长稳门禁）。
+设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present（rev.6，含 Linux X11/EGL）→ 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范 → 02 Linux EGL headless GL 架构，rev.4 含 A 阶段 X11 present）、`docs/quality/`（01 P2 质量硬化规范 → 02 P3 GPU CI 实机覆盖 → 03 分配与长稳门禁）。
 
 ## 2. 环境要求
 
@@ -65,9 +65,10 @@ ctest --test-dir build --output-on-failure
 非 Windows 配置会自动生成 `build/CTestCustom.cmake`，把 Qt 设为 `offscreen` 平台插件，
 并设置 `EGL_PLATFORM=surfaceless` / `LIBGL_ALWAYS_SOFTWARE=1`。P1 的 core-only
 配置（`CRISP_RHI_OPENGL=OFF`）不注册 GPU/Win32 目标；B 阶段新增 Linux EGL
-headless 后端与 `rhi_gl_tests`（`rhi_gl_present_tests` 仍 Win32-only）。详见
-`docs/portability/02-linux-gl-backend.md`（rev.3 + B1-B4，**DEPLOYED_OK**；
-CI/Portable/Quality #28 全绿，no-skip 门禁生效）。
+headless 后端与 `rhi_gl_tests`（headless 配置不注册 `rhi_gl_present_tests`；X11
+窗口 present 由独立 `linux-gl-present` job 覆盖）。详见
+`docs/portability/02-linux-gl-backend.md`（rev.4 + B1-B4 + A 阶段 X11 present，
+**DEPLOYED_OK**；CI/Portable/Quality #28 与 #43 全绿，no-skip 门禁生效）。
 
 质量 CI：`.github/workflows/quality.yml` 提供 ASan/UBSan、GCC/Clang × Debug/Release
 矩阵和 5 次重复测试；Portable 的 `linux-gl` job 与 Quality repeat job 另对
@@ -243,11 +244,11 @@ Qt 事件系统（`QEvent` + `QCoreApplication::notify`）的痛点（详见 `do
 | RHI3 | D3D11 窗口交换链 present + resize（经典 `Present`/DISCARD） | ✅ 同上，真机 5/5 稳定 |
 | RHI4a | OpenGL 3.3 core 离屏后端：loader/context/设备骨架/实心路径 | ✅ 已落地（审计+审查修复完成，GL vs Ref 像素一致） |
 | RHI4b | 纹理路径 + R8 行距零拷贝 + 端到端 | ✅ 已落地（端到端 GL vs PixelBuffer/D3D11 一致，RHI4 `DEPLOYED_OK`） |
-| RHI5 | GL 窗口 present（WGL drawable 切换 + 1-v 镜像 + 真实窗口校验） | ✅ 已落地（`docs/ui/13` rev.3，`DEPLOYED_OK`） |
+| RHI5 | GL 窗口 present（WGL drawable 切换 / Linux X11/EGL + 1-v 镜像 + 真实窗口校验） | ✅ 已落地（`docs/ui/13` rev.6，`DEPLOYED_OK`） |
 | RHI7 | sRGB framebuffer（确定性 CPU 编码 + G1-sRGB，`docs/ui/15`） | ✅ 已落地（`DEPLOYED_OK`；旧 G1 UNORM 用例零修改仍全绿） |
 | RHI 后续 | MSAA / D3D12 / Vulkan | ⬜ 可选（sRGB 已由 RHI7 落地） |
 
-> RHI 架构规范：`docs/ui/11-rhi-architecture.md`（rev.9）、`docs/ui/12-rhi4-opengl-architecture.md`（rev.9）、`docs/ui/13-rhi5-window-presentation.md`（rev.4）、`docs/ui/14-rhi6-multi-window-and-shared-vb.md`（rev.1）与 `docs/ui/15-rhi7-srgb-framebuffer.md`（rev.2）。
+> RHI 架构规范：`docs/ui/11-rhi-architecture.md`（rev.9）、`docs/ui/12-rhi4-opengl-architecture.md`（rev.9）、`docs/ui/13-rhi5-window-presentation.md`（rev.6）、`docs/ui/14-rhi6-multi-window-and-shared-vb.md`（rev.1）与 `docs/ui/15-rhi7-srgb-framebuffer.md`（rev.2）。
 
 ## 5. 目录结构
 

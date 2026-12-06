@@ -3,7 +3,8 @@
 > 版本：**rev.6**（rev.0 REJECT→rev.1 闭合 B1-B5；rev.1 REJECT→rev.2 闭合
 > BLOCK-1/2/3；rev.2 终审 REJECT→rev.3 闭合 B-NEW-1，见 §13；rev.4 为 RHI7
 > sRGB present 镜像回写；rev.5 为 B 阶段平台句柄与 Linux 降级回写，见 §15；
-> rev.6 提出 A 阶段 Linux X11/EGL 窗口 present 架构，见 §16）。
+> rev.6 提出并完成 A 阶段 Linux X11/EGL 窗口 present 架构，见 §16–§17）。
+> 状态：A 阶段架构审查 PASS、实现/审计/审查 PASS，`DEPLOYED_OK`；远端证据见 §17。
 > 定位：`docs/ui/11` 把 RHI5 登记为“可选”且验收列为 `—`；本文件首次为
 > **GL 窗口 present** 给出可验收的边界。RHI5 其它候选（MSAA / D3D12 /
 > Vulkan）**明确不在范围**，见 §1.2。
@@ -575,10 +576,26 @@ D1-D11 与全文字段/错误码无残留矛盾。
 | V2 | `linux-gl` job 的 `rhi_gl_tests` 注册且非 skip，`rhi_gl_present_tests` 不注册 |
 | V3 | `linux-gl-present` job 的 `rhi_gl_tests` / `rhi_gl_present_tests` 均注册且非 skip |
 | V4 | X11 present P1–P6、RHI6 双窗口、RHI7 sRGB 镜像用例全部通过 |
-| V5 | 伪句柄 `0x1` / `0x1234` 在 X11 分支仍返回 `kSurfaceNotAttached`，无越界解引用 |
+| V5 | 伪句柄 `0x1` / `0x100` / `0x1234` 在 X11 分支仍返回 `kSurfaceNotAttached`，无越界解引用 |
 | V6 | 窗口生命周期、`EGL_PLATFORM=x11` env 隔离与非 present job 的 OFF 门禁均被文档与 CI 覆盖 |
 | V7 | 代码审计与代码审查 PASS；CI / Portable / Quality 全绿后回写 `DEPLOYED_OK` |
 
 ---
 
+## 17. A 阶段验收回写（rev.6）
+
+| 项 | 结果 |
+|----|------|
+| 实现范围 | `src/platform/ct_x11_window_handle.h` 共享 POD；X11 窗口借用句柄与世代；EGL X11 窗口 surface 表；跨平台 present 测试适配；`linux-gl-present` job |
+| 质量门禁 | 代码审计多轮 REJECT/WARN 全部修复至 PASS；代码审查 PASS；本地 Win32 全量 ctest 18/18 |
+| Linux 无回归 | `linux-gl` 保持 `CRISP_UI_X11=OFF` 与 surfaceless，`rhi_gl_tests` 注册且非 skip，`rhi_gl_present_tests` 不注册 |
+| Linux 窗口 present | `linux-gl-present` 在 xvfb 下同时启用 `CRISP_RHI_OPENGL` / `CRISP_UI_X11`，`rhi_gl_tests` 与 `rhi_gl_present_tests` 均注册且非 skip，P1–P6 / RHI6 / RHI7 全通过 |
+| 远端证据 | `6625979` 上 CI #43（`47605569722`）、Portable #43（`47605569701`）、Quality #43（`47605569681`）全绿，无错误 annotation |
+
+结论：A 阶段满足 A-D1–A-D6 全部验收项，Linux GL 窗口 present 状态为 `DEPLOYED_OK`。
+
+---
+
 ARCH_PROPOSED_READY_FOR_REVIEW
+IMPLEMENTED_READY_FOR_CI
+DEPLOYED_OK

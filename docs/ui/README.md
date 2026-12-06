@@ -18,7 +18,7 @@
 | 10 | [10-ui6-architecture.md](./10-ui6-architecture.md) | UI6 架构规范：扩展控件（复选框/滚动条/组合框）+ 声明式 UI 生成器 |
 | 11 | [11-rhi-architecture.md](./11-rhi-architecture.md) | RHI 架构规范：设备抽象 + Null/Ref/D3D11 后端 + 合批/atlas/trace（rev.9，RHI7 回写） |
 | 12 | [12-rhi4-opengl-architecture.md](./12-rhi4-opengl-architecture.md) | RHI4 架构规范：OpenGL 3.3 core 离屏后端（自研 loader + 像素一致），rev.10（B 阶段平台抽象/EGL 回写，`DEPLOYED_OK`） |
-| 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.5（平台句柄与 Linux 降级回写，`DEPLOYED_OK`） |
+| 13 | [13-rhi5-window-presentation.md](./13-rhi5-window-presentation.md) | RHI5 架构规范：OpenGL 窗口 present（drawable 切换 + 1-v 镜像 + 真实窗口像素校验），rev.6（Linux X11/EGL 窗口 present 回写，`DEPLOYED_OK`） |
 | 14 | [14-rhi6-multi-window-and-shared-vb.md](./14-rhi6-multi-window-and-shared-vb.md) | RHI6 架构规范：一设备多窗口 present + 共享 streaming vertex buffer（additive API），rev.1 `DEPLOYED_OK` |
 | 15 | [15-rhi7-srgb-framebuffer.md](./15-rhi7-srgb-framebuffer.md) | RHI7 架构规范：additive sRGB 编码 framebuffer（确定性 CPU 编码 + G1-sRGB），rev.2 `DEPLOYED_OK` |
 | 16 | [16-native-ui-platform-layer.md](./16-native-ui-platform-layer.md) | 非 Win32 原生 UI 平台层（X11 窗口/输入/事件源 + X11/Qt 控件树双跑），rev.3；B-UI1/2/3 全部完成，`DEPLOYED_OK` |
