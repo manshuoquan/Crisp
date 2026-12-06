@@ -38,8 +38,11 @@ public:
     bool closeRequested() const noexcept;
 
     /// Borrowed native handle for the RHI window-present backend. The pointer
-    /// is owned by this window and stays valid until destruction.
-    void* nativeHandle() const noexcept { return &m_nativeHandle; }
+    /// is owned by this window and stays valid until destruction. The RHI
+    /// handle type is non-const void* but the backend only reads the POD.
+    void* nativeHandle() const noexcept {
+        return const_cast<void*>(static_cast<const void*>(&m_nativeHandle));
+    }
 
     /// Resize the native window and wait for the X server to apply it.
     void resize(int width, int height) noexcept;
