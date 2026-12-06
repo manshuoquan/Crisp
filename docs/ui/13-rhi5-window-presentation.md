@@ -1,8 +1,9 @@
 # RHI5：OpenGL 窗口 present（架构规范）
 
-> 版本：**rev.5**（rev.0 REJECT→rev.1 闭合 B1-B5；rev.1 REJECT→rev.2 闭合
+> 版本：**rev.6**（rev.0 REJECT→rev.1 闭合 B1-B5；rev.1 REJECT→rev.2 闭合
 > BLOCK-1/2/3；rev.2 终审 REJECT→rev.3 闭合 B-NEW-1，见 §13；rev.4 为 RHI7
-> sRGB present 镜像回写；rev.5 为 B 阶段平台句柄与 Linux 降级回写，见 §15）。
+> sRGB present 镜像回写；rev.5 为 B 阶段平台句柄与 Linux 降级回写，见 §15；
+> rev.6 提出 A 阶段 Linux X11/EGL 窗口 present 架构，见 §16）。
 > 定位：`docs/ui/11` 把 RHI5 登记为“可选”且验收列为 `—`；本文件首次为
 > **GL 窗口 present** 给出可验收的边界。RHI5 其它候选（MSAA / D3D12 /
 > Vulkan）**明确不在范围**，见 §1.2。
@@ -471,3 +472,113 @@ D1-D11 与全文字段/错误码无残留矛盾。
   离屏 `present()` / `blitColorTargetToBackbuffer()` 仍为成功 no-op。
 - **CI**：`portable.yml` 的 `linux-gl` job 全量 ctest 并显式拒绝
   `rhi_gl_tests` 77-skip；Win32 GPU CI 的 `rhi_gl_present_tests` 注册门禁不变。
+
+---
+
+## 16. rev.6：A 阶段 Linux X11/EGL 窗口 present 架构
+
+> B-UI 已提供原生 X11 窗口；本节把 B2 的“Linux 无 surface”降级收窄为
+> “未启用 X11 桥接时降级”。§15 的历史表述仅对 `CRISP_UI_X11=OFF` 构建成立，
+> Win32 WGL 行为与公共 RHI 接口零改动。本节是 `docs/ui/16` D7 预见的
+> “另立 present 规范”，只扩展 RHI 消费路径，不改写 UI 平台不变量。
+
+### A-D1：共享原生句柄载体
+
+- 新增无 Xlib 依赖的 POD `crisp::platform::CtX11WindowHandle`，字段用项目
+  `m_` 前缀：`m_magic` / `m_generation` / `m_display`（不透明 `void*`）/
+  `m_window`（`std::uintptr_t`），放在 `src/platform/`，通过既有 `src/`
+  include root 由 UI 与 RHI 共同包含。`m_generation` 由 UI 创建窗口时用进程内
+  atomic 计数分配，用来区分地址复用；公开注释必须是英文 Doxygen，明确借用/
+  不得释放。
+- `CtPlatformWindowX11` 持有该 POD，构造成功后填字段，并提供**借用语义**的
+  `void* nativeHandle() const noexcept`。访问器只存在于具体 X11 类，不进入
+  `CtPlatformWindow` 基类或 `CtRhiPaintBackend` 路径；所有权仍归窗口对象。
+- EGL 读取顺序固定为：非空 → 对齐 → 低地址阈值拒绝 → 读取 `m_magic` →
+  `m_window != 0`。伪句柄 `0x1` / `0x1234` 在读取 magic 前被拒绝，绝不解引用。
+- 生命周期契约：窗口对象必须活到对应 surface `unregisterSurface()` /
+  `detachSurface()` 与设备析构之后；表项只借用 native 指针，不拥有窗口。
+
+### A-D2：EGL 平台分支与配置
+
+- 仅在 `UNIX AND NOT APPLE AND CRISP_UI_X11` 时给 EGL TU 定义
+  `CRISP_RHI_EGL_X11`，并通过 source property 与 `CRISP_RHI_OPENGL` 一并
+  组装；不新增第三个 GPU/UI 开关。
+- 保持既有 `initializeDisplay()` 的 surfaceless-first 默认路径不变。仅当
+  `CRISP_RHI_EGL_X11` 且运行时 `EGL_PLATFORM=x11`（只由 present 测试 target
+  设置）时，改走 `eglGetPlatformDisplayEXT(EGL_PLATFORM_X11_KHR,
+  EGL_DEFAULT_DISPLAY, nullptr)`；失败则回退原路径并令窗口能力为 false。
+- `chooseConfig()` 按**实际选中的 display**决定 surface bit：X11 display 成功
+  才用 `EGL_WINDOW_BIT | EGL_PBUFFER_BIT`，否则逐字维持仅 `EGL_PBUFFER_BIT`，
+  保证 `rhi_gl_tests` 的离屏探针不回归。
+- `supportsSurfaces()` 返回“X11 display 已选中且窗口配置成功”，不是编译期 true。
+
+### A-D3：surface 生命周期
+
+- EGL 平台内用固定容量数组（4 项，对齐 RHI6 表面上限）记录
+  `EGLSurface` / native 指针 / magic / window / generationSnapshot；不在热路径
+  分配。`generationSnapshot` 直接复制窗口 POD 的 `m_generation`，不使用全局
+  EGL 计数，避免一个窗口的 create/destroy 让其它已登记项失效。设备层仍是
+  surface id 与上限的唯一真相，数组只镜像 EGL 对象绑定。
+- 无窗口能力态（`m_x11Display == false` 或配置无 window bit）下，
+  `isValidSurface()` 对任何句柄返回 false，`createSurface()` 返回
+  `kUnsupportedOperation`，保持 rev.5 降级语义。
+- `isValidSurface(native, nullptr)` 是设备 `createSurface()` 前的**句柄准入**：
+  执行 A-D1 的 POD 校验与 `m_window != 0`，不查表；新窗口才不会被拒绝。
+  `drawable != nullptr` 时额外要求表项 magic/window/native 匹配且
+  `generationSnapshot` 等于当前句柄 POD 的 `m_generation`。
+- `createSurface()` 通过准入后调用 `eglCreateWindowSurface`，用
+  `eglQuerySurface(EGL_WIDTH/EGL_HEIGHT)` 回填客户区并登记表项；表满返回
+  `kResourceLimit`，创建失败返回 `kDeviceCreationFailed` 且输出全零。
+- `destroySurface()` 清表并 `eglDestroySurface`；`getSurfaceSize()` 每次重新
+  `eglQuerySurface`；`swapBuffers()` 只按登记项生效，对离屏 pbuffer 仍成功
+  no-op；`destroyContext()` 先清全部窗口 surface 再销毁 context/display。
+- P6 的 X11 失败用例使用 `m_window = 0` 的合法载体，禁止使用已销毁窗口地址。
+
+### A-D4：公共契约与降级不变量
+
+- `GlNativeHandle` / `GlDrawable` / `GlContext` 仍是 `void*`；`CtGlPlatform`
+  与 `CtRhiSurfaceHandle` 接口零改动。设备层不保存 generation，以 A-D1 的
+  生命周期契约为前提：窗口对象不得先于 `unregisterSurface()` / `detachSurface()`
+  或设备析构被销毁。
+- `CRISP_UI_X11=OFF` 的 Linux 构建完全不包含 X11 符号，降级行为与 rev.5 一致：
+  `supportsSurfaces()` false、伪句柄 `kSurfaceNotAttached`、离屏 present no-op。
+- 不引入 Qt / moc / qmake；X11 窗口由 `crisp::ui` 提供，RHI 只消费 POD 句柄。
+
+### A-D5：测试与 CI
+
+- `rhi_gl_present_tests` 守卫放宽为
+  `CRISP_RHI_OPENGL AND (WIN32 OR (UNIX AND NOT APPLE AND CRISP_UI_X11))`；
+  X11 分支给该 target 链接 `crisp::rhi` / `crisp::ui` / `crisp::event`，并沿用
+  `crisp::ui` 的 `src/` include root 与 `CRISP_UI_X11` 定义。
+- 测试文件用平台适配层统一 `createPresentWindow` / `attachWindow` /
+  `registerWindow` / `clientSize` / `resizeWindow` / `destroyWindow`：
+  Win32 仍走 HWND，X11 走 `std::unique_ptr<CtPlatformWindowX11>` 与
+  `nativeHandle()`；窗口析构前必须先 `kit.dev.reset()`。X11 `resizeWindow`
+  在 XResizeWindow 后调用 XSync，保证 `eglQuerySurface` 观察到新客户区。
+- 新增 `portable.yml` 的 `linux-gl-present` job：apt 安装
+  `libx11-dev libegl-dev libegl-mesa0 libgl1-mesa-dri libgl1-mesa-dev xvfb xauth`；
+  同时打开 `CRISP_RHI_OPENGL=ON` 与 `CRISP_UI_X11=ON`，在 `xvfb-run -a` 下
+  运行全量 CTest。present target 的 `ENVIRONMENT` 设为
+  `EGL_PLATFORM=x11;LIBGL_ALWAYS_SOFTWARE=1`，其余 target 仍用全局
+  `EGL_PLATFORM=surfaceless`。
+- 注册门禁要求 `rhi_gl_tests` 与 `rhi_gl_present_tests` 均出现；运行门禁要求
+  二者均非 `***Skipped`，并用 `--no-tests=error` 拒绝空过滤。
+- 现有 `linux-gl` 保持 `CRISP_UI_X11=OFF`、`linux-ui-native` 保持
+  `CRISP_RHI_OPENGL=OFF`，`ci.yml` / `quality.yml` 所有非 X11-present job 继续
+  显式 `CRISP_UI_X11=OFF`；三者互不替代。
+
+### A-D6：验收清单
+
+| ID | 判据 |
+|----|------|
+| V1 | Win32 本地全量 ctest 18/18，WGL present 用例与 `gpu-opengl` job 无回归 |
+| V2 | `linux-gl` job 的 `rhi_gl_tests` 注册且非 skip，`rhi_gl_present_tests` 不注册 |
+| V3 | `linux-gl-present` job 的 `rhi_gl_tests` / `rhi_gl_present_tests` 均注册且非 skip |
+| V4 | X11 present P1–P6、RHI6 双窗口、RHI7 sRGB 镜像用例全部通过 |
+| V5 | 伪句柄 `0x1` / `0x1234` 在 X11 分支仍返回 `kSurfaceNotAttached`，无越界解引用 |
+| V6 | 窗口生命周期、`EGL_PLATFORM=x11` env 隔离与非 present job 的 OFF 门禁均被文档与 CI 覆盖 |
+| V7 | 代码审计与代码审查 PASS；CI / Portable / Quality 全绿后回写 `DEPLOYED_OK` |
+
+---
+
+ARCH_PROPOSED_READY_FOR_REVIEW

@@ -81,8 +81,12 @@ if(CRISP_RHI_OPENGL)
         message(FATAL_ERROR "CRISP_RHI_OPENGL has no platform backend")
     endif()
     target_sources(crisp_rhi PRIVATE ${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES})
+    set(GL_COMPILE_DEFS CRISP_RHI_OPENGL)
+    if(UNIX AND NOT APPLE AND CRISP_UI_X11)
+        list(APPEND GL_COMPILE_DEFS CRISP_RHI_EGL_X11)
+    endif()
     set_source_files_properties(${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES}
-        PROPERTIES COMPILE_DEFINITIONS CRISP_RHI_OPENGL)
+        PROPERTIES COMPILE_DEFINITIONS "${GL_COMPILE_DEFS}")
 endif()
 
 # Factory sees the combined list (NO_PLATFORM + D3D11 + OpenGL), assembled

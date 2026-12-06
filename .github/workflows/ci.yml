@@ -83,7 +83,7 @@ jobs:
       - name: Test D3D11 pixel contract
         run: |
           bash ci/ci_step.sh Test ctest --test-dir build-gpu-d3d11 --output-on-failure \
-            -R '^rhi_d3d11_tests$'
+            --no-tests=error -R '^rhi_d3d11_tests$'
 
   gpu-opengl:
     name: GPU OpenGL (desktop skip allowed)
@@ -125,4 +125,4 @@ jobs:
       - name: Test OpenGL pixel and present contracts
         run: |
           bash ci/ci_step.sh Test ctest --test-dir build-gpu-gl --output-on-failure \
-            -R '^(rhi_gl_tests|rhi_gl_present_tests)$'
+            --no-tests=error -R '^(rhi_gl_tests|rhi_gl_present_tests)$'

@@ -85,7 +85,8 @@ enum class CtRhiError : std::uint8_t {
 const char* toString(CtRhiError e) noexcept;
 
 /// A native window handle, interpreted by the backend (HWND, GL context...).
-/// The RHI never owns the window; UI3's CtPlatformWindow does.
+/// The RHI never owns the window; UI3's CtPlatformWindow does. The owner must
+/// keep the handle valid until detach/unregister or device destruction.
 struct CtRhiSurfaceHandle {
     void* native = nullptr;
 };

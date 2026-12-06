@@ -85,14 +85,15 @@ endif()
 # rhi_tests). SKIP_RETURN_CODE 77: headless desktops skip window cases, but
 # failures still take priority (gl_present_main.cpp).
 # ---------------------------------------------------------------------------
-if(WIN32 AND CRISP_RHI_OPENGL)
+if(CRISP_RHI_OPENGL AND (WIN32 OR (UNIX AND NOT APPLE AND CRISP_UI_X11)))
     add_executable(rhi_gl_present_tests
         gl_present_main.cpp
         test_rhi_gl_present.cpp
     )
     target_include_directories(rhi_gl_present_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../event)
-    target_link_libraries(rhi_gl_present_tests PRIVATE crisp::rhi)
+    target_link_libraries(rhi_gl_present_tests PRIVATE
+        crisp::rhi crisp::ui crisp::event)
     target_compile_definitions(rhi_gl_present_tests PRIVATE CRISP_RHI_OPENGL)
     target_compile_features(rhi_gl_present_tests PRIVATE cxx_std_17)
     # test_rhi_gl_present.cpp uses std::unique_ptr (via FrameKit).
@@ -101,4 +102,8 @@ if(WIN32 AND CRISP_RHI_OPENGL)
     endif()
     add_test(NAME rhi_gl_present_tests COMMAND rhi_gl_present_tests)
     set_tests_properties(rhi_gl_present_tests PROPERTIES SKIP_RETURN_CODE 77)
+    if(UNIX AND NOT APPLE AND CRISP_UI_X11)
+        set_tests_properties(rhi_gl_present_tests PROPERTIES ENVIRONMENT
+            "EGL_PLATFORM=x11;LIBGL_ALWAYS_SOFTWARE=1")
+    endif()
 endif()

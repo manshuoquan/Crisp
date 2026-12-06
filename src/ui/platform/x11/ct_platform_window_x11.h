@@ -10,6 +10,7 @@
 
 #include "../../../event/ct_event_source.h"
 #include "../../ct_platform_window.h"
+#include "platform/ct_x11_window_handle.h"
 #include "ct_x11_event_source.h"
 
 namespace crisp::ui {
@@ -36,9 +37,17 @@ public:
     /// True after a WM_DELETE_WINDOW ClientMessage was observed.
     bool closeRequested() const noexcept;
 
+    /// Borrowed native handle for the RHI window-present backend. The pointer
+    /// is owned by this window and stays valid until destruction.
+    void* nativeHandle() const noexcept { return &m_nativeHandle; }
+
+    /// Resize the native window and wait for the X server to apply it.
+    void resize(int width, int height) noexcept;
+
 private:
     void* m_display = nullptr;
     std::uintptr_t m_window = 0;
+    crisp::platform::CtX11WindowHandle m_nativeHandle{};
     std::shared_ptr<CtX11EventSource<CtUiEventSet>> m_eventSource;
 };
 

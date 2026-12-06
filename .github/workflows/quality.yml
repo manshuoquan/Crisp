@@ -44,6 +44,7 @@ jobs:
       - name: Test core targets only
         run: |
           bash ci/ci_step.sh Test ctest --test-dir build-sanitize --output-on-failure \
+            --no-tests=error \
             -R '^(event_tests|thread_tests|ui_tests|rhi_tests|ui6_builder_tests|ui6_golden_tests)$'
 
   matrix:

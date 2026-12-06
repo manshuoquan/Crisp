@@ -7,6 +7,7 @@
 
 #include <X11/Xlib.h>
 
+#include <atomic>
 #include <utility>
 
 #include "../../../event/ct_event_loop.h"
@@ -39,8 +40,13 @@ CtPlatformWindowX11::CtPlatformWindowX11(const char* title, int width,
     if (title != nullptr)
         XStoreName(display, window, title);
 
+    static std::atomic<std::uint64_t> s_generation{0};
     m_display = display;
     m_window = static_cast<std::uintptr_t>(window);
+    m_nativeHandle.m_generation =
+        s_generation.fetch_add(1, std::memory_order_relaxed) + 1;
+    m_nativeHandle.m_display = m_display;
+    m_nativeHandle.m_window = m_window;
     m_eventSource =
         std::make_shared<CtX11EventSource<CtUiEventSet>>(m_display, m_window);
 }
@@ -82,6 +88,16 @@ void CtPlatformWindowX11::hide() noexcept {
     XUnmapWindow(static_cast<Display*>(m_display),
                  static_cast<Window>(m_window));
     XFlush(static_cast<Display*>(m_display));
+}
+
+void CtPlatformWindowX11::resize(int width, int height) noexcept {
+    if (m_display == nullptr || m_window == 0)
+        return;
+    Display* display = static_cast<Display*>(m_display);
+    XResizeWindow(display, static_cast<Window>(m_window),
+                  width > 0 ? static_cast<unsigned int>(width) : 1u,
+                  height > 0 ? static_cast<unsigned int>(height) : 1u);
+    XSync(display, False);
 }
 
 std::shared_ptr<crisp::event::CtEventSource>

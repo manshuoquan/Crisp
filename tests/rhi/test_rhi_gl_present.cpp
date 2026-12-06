@@ -17,7 +17,12 @@
 
 #ifdef CRISP_RHI_OPENGL
 
+#if defined(CRISP_UI_X11)
+#include "ui/platform/x11/ct_platform_window_x11.h"
+#include "platform/ct_x11_window_handle.h"
+#else
 #include <windows.h>
+#endif
 
 using crisp::rhi::CtRhiDeviceDesc;
 using crisp::rhi::CtRhiDrawCmd;
@@ -37,6 +42,7 @@ namespace {
 /// The single cross-TU skip flag (doc 13 section 7 / B-NEW-1).
 bool s_headless = false;
 
+#if !defined(CRISP_UI_X11)
 constexpr wchar_t kPresentWindowClass[] = L"CRISP_RHI_GL_PRESENT_TEST";
 
 /// Register the process-wide window class; never unregistered (a window may
@@ -53,15 +59,30 @@ bool ensureWindowClass() noexcept {
     }();
     return s_ok;
 }
+#endif
 
-/// Create a visible (not activated) test window so WGL SwapBuffers has a real
-/// surface on interactive desktops. Returns nullptr on headless systems.
-HWND createPresentWindow(int clientW, int clientH) noexcept {
+#if defined(CRISP_UI_X11)
+using PresentWindow = std::unique_ptr<crisp::ui::CtPlatformWindowX11>;
+crisp::platform::CtX11WindowHandle s_invalidHandle{};
+#else
+using PresentWindow = HWND;
+#endif
+
+/// Create a visible test window. Returns nullptr when no desktop is available.
+PresentWindow createPresentWindow(int clientW, int clientH) noexcept {
+#if defined(CRISP_UI_X11)
+    auto window = std::make_unique<crisp::ui::CtPlatformWindowX11>(
+        "rhi_gl_present_test", clientW, clientH);
+    if (!window || window->isNull())
+        return nullptr;
+    window->show();
+    return window;
+#else
     if (!ensureWindowClass())
         return nullptr;
     RECT rc{0, 0, clientW, clientH};
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    HWND hwnd = CreateWindowExW(
+    PresentWindow hwnd = CreateWindowExW(
         0, kPresentWindowClass, L"rhi_gl_present_test", WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
         rc.bottom - rc.top, nullptr, nullptr, GetModuleHandleW(nullptr),
@@ -69,22 +90,34 @@ HWND createPresentWindow(int clientW, int clientH) noexcept {
     if (hwnd)
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     return hwnd;
+#endif
 }
 
-/// Attach a window to the device. Once CreateWindowExW has succeeded, an
+CtRhiSurfaceHandle surfaceHandle(const PresentWindow& window) noexcept {
+    CtRhiSurfaceHandle h;
+#if defined(CRISP_UI_X11)
+    h.native = window ? window->nativeHandle() : nullptr;
+#else
+    h.native = reinterpret_cast<void*>(window);
+#endif
+    return h;
+}
+
+/// Attach a window to the device. Once window creation has succeeded, an
 /// attach failure is a REAL failure (doc 13 section 7 / audit WARN): it must
 /// be asserted, never converted to an environment skip.
-CtRhiError attachWindow(CtRenderDeviceGl& dev, HWND hwnd) noexcept {
-    CtRhiSurfaceHandle h;
-    h.native = reinterpret_cast<void*>(hwnd);
-    return dev.attachSurface(h);
+CtRhiError attachWindow(CtRenderDeviceGl& dev,
+                        const PresentWindow& window) noexcept {
+    if (!window)
+        return CtRhiError::kSurfaceNotAttached;
+    return dev.attachSurface(surfaceHandle(window));
 }
 
-CtRhiError registerWindow(CtRenderDeviceGl& dev, HWND hwnd,
+CtRhiError registerWindow(CtRenderDeviceGl& dev, const PresentWindow& window,
                           crisp::rhi::CtRhiSurfaceId& id) noexcept {
-    CtRhiSurfaceHandle h;
-    h.native = reinterpret_cast<void*>(hwnd);
-    return dev.registerSurface(h, id);
+    if (!window)
+        return CtRhiError::kSurfaceNotAttached;
+    return dev.registerSurface(surfaceHandle(window), id);
 }
 
 CtRhiDeviceDesc presentDesc(int w, int h) noexcept {
@@ -94,15 +127,57 @@ CtRhiDeviceDesc presentDesc(int w, int h) noexcept {
     return d;
 }
 
-/// The CLIENT area is authoritative for present (doc 13 section 5.4): DPI
-/// scaling may make it differ from the requested window size. The device
-/// targets MUST be sized to the actual client rect, or blit returns
-/// kTargetSizeInvalid.
-void clientSize(HWND hwnd, int& w, int& h) noexcept {
+/// The CLIENT area is authoritative for present (doc 13 section 5.4).
+void clientSize(const PresentWindow& window, int& w, int& h) noexcept {
+#if defined(CRISP_UI_X11)
+    if (!window) {
+        w = 0;
+        h = 0;
+        return;
+    }
+    const auto size = window->surfaceSize();
+    w = size.width;
+    h = size.height;
+#else
     RECT rc{};
-    GetClientRect(hwnd, &rc);
+    GetClientRect(window, &rc);
     w = rc.right - rc.left;
     h = rc.bottom - rc.top;
+#endif
+}
+
+void resizeWindow(const PresentWindow& window, int w, int h) noexcept {
+#if defined(CRISP_UI_X11)
+    if (window)
+        window->resize(w, h);
+#else
+    SetWindowPos(window, nullptr, 0, 0, w, h,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+#endif
+}
+
+void destroyWindow(PresentWindow& window) noexcept {
+    if (!window)
+        return;
+#if defined(CRISP_UI_X11)
+    window.reset();
+#else
+    DestroyWindow(window);
+    window = nullptr;
+#endif
+}
+
+CtRhiSurfaceHandle invalidPresentHandle() noexcept {
+    CtRhiSurfaceHandle h;
+#if defined(CRISP_UI_X11)
+    s_invalidHandle.m_generation = 1;
+    s_invalidHandle.m_display = reinterpret_cast<void*>(0x1000);
+    s_invalidHandle.m_window = 0;
+    h.native = &s_invalidHandle;
+#else
+    h.native = reinterpret_cast<void*>(0x1234);
+#endif
+    return h;
 }
 
 void makeQuad(CtRhiVertex out[6], int x, int y, int w, int h,
@@ -148,6 +223,12 @@ FrameKit makeFrame(int w, int h,
     return kit;
 }
 
+bool requireFrameKit(const FrameKit& kit) noexcept {
+    EXPECT_TRUE(kit.dev != nullptr && kit.target != nullptr &&
+                kit.pipe != nullptr);
+    return kit.dev != nullptr && kit.target != nullptr && kit.pipe != nullptr;
+}
+
 /// Draw one solid quad into the kit's target and end the frame.
 void drawFrame(FrameKit& kit, int x, int y, int w, int h,
                std::uint32_t rgba) noexcept {
@@ -174,6 +255,7 @@ TEST_CASE(rhi_present_offscreen_noop)
 {
     CtRhiError err = CtRhiError::kOk;
     auto dev = CtRenderDeviceGl::create(presentDesc(16, 16), err);
+    EXPECT_TRUE(dev != nullptr);
     if (!dev) return;
     EXPECT_EQ(static_cast<int>(dev->blitColorTargetToBackbuffer(CtRhiRect{})),
               static_cast<int>(CtRhiError::kOk));
@@ -185,26 +267,34 @@ TEST_CASE(rhi_present_invalid_handles)
 {
     CtRhiError err = CtRhiError::kOk;
     auto dev = CtRenderDeviceGl::create(presentDesc(16, 16), err);
+    EXPECT_TRUE(dev != nullptr);
     if (!dev) return;
     CtRhiSurfaceHandle nullHandle;
     EXPECT_EQ(static_cast<int>(dev->attachSurface(nullHandle)),
               static_cast<int>(CtRhiError::kSurfaceNotAttached));
-    CtRhiSurfaceHandle fake;
-    fake.native = reinterpret_cast<void*>(0x1234);
-    EXPECT_EQ(static_cast<int>(dev->attachSurface(fake)),
-              static_cast<int>(CtRhiError::kSurfaceNotAttached));
+    void* fakeAddresses[] = {
+        reinterpret_cast<void*>(1),    // unaligned low address
+        reinterpret_cast<void*>(0x100), // aligned but below handle threshold
+        reinterpret_cast<void*>(0x1234),
+    };
+    for (void* address : fakeAddresses) {
+        CtRhiSurfaceHandle fake;
+        fake.native = address;
+        EXPECT_EQ(static_cast<int>(dev->attachSurface(fake)),
+                  static_cast<int>(CtRhiError::kSurfaceNotAttached));
+    }
 }
 
 // --- P3: real window lifecycle + resize + detach ----------------------------
 TEST_CASE(rhi_present_window_lifecycle)
 {
-    HWND hwnd = createPresentWindow(64, 48);
+    PresentWindow hwnd = createPresentWindow(64, 48);
     if (!hwnd) { s_headless = true; return; } // environment skip (not a failure)
     int cw = 0, ch = 0;
     clientSize(hwnd, cw, ch); // client area is authoritative (DPI scaling)
 
     FrameKit kit = makeFrame(cw, ch);
-    if (!kit.dev) { DestroyWindow(hwnd); return; } // GL probe already handled
+    if (!requireFrameKit(kit)) { destroyWindow(hwnd); return; } // GL probe already handled
     // Window creation succeeded: attach failure is a real defect, not skip.
     EXPECT_EQ(static_cast<int>(attachWindow(*kit.dev, hwnd)),
               static_cast<int>(CtRhiError::kOk));
@@ -214,8 +304,7 @@ TEST_CASE(rhi_present_window_lifecycle)
     EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
 
     // Resize the window; target must be rebuilt before blit.
-    SetWindowPos(hwnd, nullptr, 0, 0, cw + 16, ch + 8,
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    resizeWindow(hwnd, cw + 16, ch + 8);
     EXPECT_EQ(static_cast<int>(kit.dev->resizeTarget(cw + 16, ch + 8)),
               static_cast<int>(CtRhiError::kOk));
     EXPECT_EQ(static_cast<int>(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{})),
@@ -225,19 +314,19 @@ TEST_CASE(rhi_present_window_lifecycle)
     kit.dev->detachSurface();
     EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
     kit.dev.reset();
-    DestroyWindow(hwnd);
+    destroyWindow(hwnd);
 }
 
 // --- P4: mirror direction via default-framebuffer glReadPixels --------------
 TEST_CASE(rhi_present_mirror_direction)
 {
-    HWND hwnd = createPresentWindow(32, 32);
+    PresentWindow hwnd = createPresentWindow(32, 32);
     if (!hwnd) { s_headless = true; return; }
     int W = 0, H = 0;
     clientSize(hwnd, W, H);
 
     FrameKit kit = makeFrame(W, H);
-    if (!kit.dev) { DestroyWindow(hwnd); return; }
+    if (!requireFrameKit(kit)) { destroyWindow(hwnd); return; }
     EXPECT_EQ(static_cast<int>(attachWindow(*kit.dev, hwnd)),
               static_cast<int>(CtRhiError::kOk));
     // UI top row red, bottom row blue.
@@ -256,19 +345,19 @@ TEST_CASE(rhi_present_mirror_direction)
     EXPECT_GE(bottom[2], 200u);
     EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
     kit.dev.reset();
-    DestroyWindow(hwnd);
+    destroyWindow(hwnd);
 }
 
 // --- RHI7/T5: an sRGB target keeps the exact same 1-v present mirror --------
 TEST_CASE(rhi7_present_mirror_direction_srgb)
 {
-    HWND hwnd = createPresentWindow(32, 32);
+    PresentWindow hwnd = createPresentWindow(32, 32);
     if (!hwnd) { s_headless = true; return; }
     int W = 0, H = 0;
     clientSize(hwnd, W, H);
 
     FrameKit kit = makeFrame(W, H, CtRhiPixelFormat::kRgba8UnormSrgb);
-    if (!kit.dev) { DestroyWindow(hwnd); return; }
+    if (!requireFrameKit(kit)) { destroyWindow(hwnd); return; }
     EXPECT_EQ(static_cast<int>(attachWindow(*kit.dev, hwnd)),
               static_cast<int>(CtRhiError::kOk));
     drawFrame(kit, 0, 0, W, 1, packRgba(255, 0, 0, 255));
@@ -284,18 +373,18 @@ TEST_CASE(rhi7_present_mirror_direction_srgb)
     EXPECT_LE(bottom[0], 55u);
     EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
     kit.dev.reset();
-    DestroyWindow(hwnd);
+    destroyWindow(hwnd);
 }
 
 // --- P5: target size mismatch is refused ------------------------------------
 TEST_CASE(rhi_present_size_mismatch)
 {
     constexpr int W = 32, H = 32;
-    HWND hwnd = createPresentWindow(W, H);
+    PresentWindow hwnd = createPresentWindow(W, H);
     if (!hwnd) { s_headless = true; return; }
 
     FrameKit kit = makeFrame(W, H);
-    if (!kit.dev) { DestroyWindow(hwnd); return; }
+    if (!requireFrameKit(kit)) { destroyWindow(hwnd); return; }
     EXPECT_EQ(static_cast<int>(attachWindow(*kit.dev, hwnd)),
               static_cast<int>(CtRhiError::kOk));
     // Create a target of the WRONG size (16x16 vs window 32x32).
@@ -303,28 +392,27 @@ TEST_CASE(rhi_present_size_mismatch)
     CtRhiTextureDesc td;
     td.width = 16; td.height = 16; td.renderTarget = true;
     auto small = kit.dev->createTexture(td, err);
-    if (!small) { kit.dev.reset(); DestroyWindow(hwnd); return; }
+    EXPECT_TRUE(small != nullptr);
+    if (!small) { kit.dev.reset(); destroyWindow(hwnd); return; }
     kit.dev->beginFrame(small.get());
     kit.dev->endFrame();
     EXPECT_EQ(static_cast<int>(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{})),
               static_cast<int>(CtRhiError::kTargetSizeInvalid));
     kit.dev.reset();
-    DestroyWindow(hwnd);
+    destroyWindow(hwnd);
 }
 
 // --- P6: failed attach leaves the device fully usable off-screen ------------
 TEST_CASE(rhi_present_failed_attach_leaves_no_residue)
 {
-    // Use a valid window class but an already-destroyed HWND to force a
-    // deterministic failure, then verify off-screen rendering still works.
-    HWND hwnd = createPresentWindow(16, 16);
+    // Use a deterministically invalid native handle to force a failure, then
+    // verify off-screen rendering still works.
+    PresentWindow hwnd = createPresentWindow(16, 16);
     if (!hwnd) { s_headless = true; return; }
     FrameKit kit = makeFrame(16, 16);
-    if (!kit.dev) { DestroyWindow(hwnd); return; }
-    HWND destroyed = hwnd;
-    DestroyWindow(destroyed);
-    CtRhiSurfaceHandle h;
-    h.native = reinterpret_cast<void*>(destroyed);
+    if (!requireFrameKit(kit)) { destroyWindow(hwnd); return; }
+    destroyWindow(hwnd);
+    CtRhiSurfaceHandle h = invalidPresentHandle();
     EXPECT_EQ(static_cast<int>(kit.dev->attachSurface(h)),
               static_cast<int>(CtRhiError::kSurfaceNotAttached));
     // Off-screen path still functional after the failed attach.
@@ -335,15 +423,20 @@ TEST_CASE(rhi_present_failed_attach_leaves_no_residue)
 // --- RHI6 W2: two windows share one vertex upload ----------------------------
 TEST_CASE(rhi6_gl_two_windows_share_vertex_upload)
 {
-    HWND a = createPresentWindow(32, 32);
-    HWND b = createPresentWindow(32, 32);
-    if (!a || !b) { s_headless = true; if (a) DestroyWindow(a); if (b) DestroyWindow(b); return; }
+    PresentWindow a = createPresentWindow(32, 32);
+    PresentWindow b = createPresentWindow(32, 32);
+    if (!a || !b) { s_headless = true; if (a) destroyWindow(a); if (b) destroyWindow(b); return; }
     int w = 0, h = 0, bw = 0, bh = 0;
     clientSize(a, w, h);
     clientSize(b, bw, bh);
     FrameKit kit = makeFrame(w, h);
-    if (!kit.dev || w != bw || h != bh) {
-        kit.dev.reset(); DestroyWindow(a); DestroyWindow(b); return;
+    if (!requireFrameKit(kit)) {
+        destroyWindow(a); destroyWindow(b); return;
+    }
+    EXPECT_EQ(w, bw);
+    EXPECT_EQ(h, bh);
+    if (w != bw || h != bh) {
+        kit.dev.reset(); destroyWindow(a); destroyWindow(b); return;
     }
     CtRhiSurfaceId idA = crisp::rhi::kNoSurfaceId;
     CtRhiSurfaceId idB = crisp::rhi::kNoSurfaceId;
@@ -382,17 +475,17 @@ TEST_CASE(rhi6_gl_two_windows_share_vertex_upload)
     EXPECT_EQ(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{}), CtRhiError::kOk);
     EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
     kit.dev.reset();
-    DestroyWindow(a);
-    DestroyWindow(b);
+    destroyWindow(a);
+    destroyWindow(b);
 }
 
 // --- RHI6 W3: duplicate HWND reuses the existing target id ------------------
 TEST_CASE(rhi6_gl_duplicate_window_reuses_id)
 {
-    HWND hwnd = createPresentWindow(32, 32);
+    PresentWindow hwnd = createPresentWindow(32, 32);
     if (!hwnd) { s_headless = true; return; }
     FrameKit kit = makeFrame(32, 32);
-    if (!kit.dev) { DestroyWindow(hwnd); return; }
+    if (!requireFrameKit(kit)) { destroyWindow(hwnd); return; }
     CtRhiSurfaceId first = crisp::rhi::kNoSurfaceId;
     CtRhiSurfaceId again = crisp::rhi::kNoSurfaceId;
     EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, hwnd, first)),
@@ -402,16 +495,16 @@ TEST_CASE(rhi6_gl_duplicate_window_reuses_id)
     EXPECT_TRUE(first == again);
     EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 1u);
     kit.dev.reset();
-    DestroyWindow(hwnd);
+    destroyWindow(hwnd);
 }
 
 // --- RHI6 W4: kNoSurfaceId is an off-screen selection, not a release ---------
 TEST_CASE(rhi6_gl_no_surface_selection)
 {
-    HWND hwnd = createPresentWindow(32, 32);
+    PresentWindow hwnd = createPresentWindow(32, 32);
     if (!hwnd) { s_headless = true; return; }
     FrameKit kit = makeFrame(32, 32);
-    if (!kit.dev) { DestroyWindow(hwnd); return; }
+    if (!requireFrameKit(kit)) { destroyWindow(hwnd); return; }
     CtRhiSurfaceId id = crisp::rhi::kNoSurfaceId;
     EXPECT_EQ(static_cast<int>(registerWindow(*kit.dev, hwnd, id)),
               static_cast<int>(CtRhiError::kOk));
@@ -423,23 +516,23 @@ TEST_CASE(rhi6_gl_no_surface_selection)
     EXPECT_EQ(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{}), CtRhiError::kOk);
     EXPECT_EQ(static_cast<int>(kit.dev->present()), static_cast<int>(CtRhiError::kOk));
     kit.dev.reset();
-    DestroyWindow(hwnd);
+    destroyWindow(hwnd);
 }
 
 // --- RHI6 W6/W7: unregister, limit and failure rollback ----------------------
 TEST_CASE(rhi6_gl_unregister_and_limit)
 {
-    HWND windows[5] = {};
+    PresentWindow windows[5] = {};
     for (auto& hwnd : windows)
         hwnd = createPresentWindow(16, 16);
     if (!windows[0]) {
         s_headless = true;
-        for (auto hwnd : windows) if (hwnd) DestroyWindow(hwnd);
+        for (auto& hwnd : windows) if (hwnd) destroyWindow(hwnd);
         return;
     }
     FrameKit kit = makeFrame(16, 16);
-    if (!kit.dev) {
-        for (auto hwnd : windows) if (hwnd) DestroyWindow(hwnd);
+    if (!requireFrameKit(kit)) {
+        for (auto& hwnd : windows) if (hwnd) destroyWindow(hwnd);
         return;
     }
     CtRhiSurfaceId ids[5] = {};
@@ -465,7 +558,7 @@ TEST_CASE(rhi6_gl_unregister_and_limit)
     EXPECT_EQ(kit.dev->registeredSurfaceCountForTest(), 0u);
     kit.dev.reset();
     EXPECT_EQ(CtRenderDeviceGl::liveDeviceCountForTest(), 0);
-    for (auto hwnd : windows) if (hwnd) DestroyWindow(hwnd);
+    for (auto& hwnd : windows) if (hwnd) destroyWindow(hwnd);
 }
 
 #endif // CRISP_RHI_OPENGL

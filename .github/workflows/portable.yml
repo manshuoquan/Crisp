@@ -168,3 +168,51 @@ jobs:
           cat build/tests/ui/ui_qt.log || true
           echo "=== Test.log tail ==="
           tail -n 80 Test.log || true
+
+  linux-gl-present:
+    name: Linux GL X11 window present (xvfb, no skip)
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ \
+            libegl-dev libegl-mesa0 libgl1-mesa-dev libgl1-mesa-dri \
+            libx11-dev xvfb xauth
+
+      - name: Configure X11 GL backend
+        run: |
+          bash ci/ci_step.sh Configure cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCRISP_RHI_D3D11=OFF \
+            -DCRISP_RHI_OPENGL=ON \
+            -DCRISP_UI_X11=ON
+
+      - name: Verify GL present test config
+        run: |
+          grep -q 'EGL_PLATFORM.*surfaceless' build/CTestCustom.cmake
+          grep -q 'EGL_PLATFORM=x11' build/tests/rhi/CTestTestfile.cmake
+          grep -q 'rhi_gl_tests' build/tests/rhi/CTestTestfile.cmake
+          grep -q 'rhi_gl_present_tests' build/tests/rhi/CTestTestfile.cmake
+
+      - name: Build X11 GL backend
+        run: bash ci/ci_step.sh Build cmake --build build --parallel 2
+
+      - name: Test with no-skip gate
+        run: |
+          xvfb-run -a bash ci/ci_step.sh Test ctest --test-dir build --output-on-failure --no-tests=error
+          grep -q 'rhi_gl_tests' Test.log
+          ! grep -q 'rhi_gl_tests.*\*\*\*Skipped' Test.log
+          grep -q 'rhi_gl_present_tests' Test.log
+          ! grep -q 'rhi_gl_present_tests.*\*\*\*Skipped' Test.log
+
+      - name: Dump GL logs on failure
+        if: failure()
+        run: |
+          echo "=== Test.log tail ==="
+          tail -n 100 Test.log || true
