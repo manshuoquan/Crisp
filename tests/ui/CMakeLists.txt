@@ -17,6 +17,7 @@ endif()
 
 add_executable(ui_tests
     main.cpp
+    alloc_tracking.cpp
     test_ct_geometry.cpp
     test_ct_widget_trace.cpp
     test_ct_widget_base.cpp
@@ -37,6 +38,7 @@ add_executable(ui_tests
     test_ct_check_box.cpp        # UI6: checkbox toggle + payload + paint
     test_ct_scroll_bar.cpp       # UI6: scroll value/drag/step + paint
     test_ct_combo_box.cpp        # UI6: combo open/close + selection + paint
+    test_ct_ui7_widgets.cpp      # UI7: tri-state, checkable and radio group
 )
 
 # Reuse the event test harness header (project rule: hand-written, no mock).
@@ -48,6 +50,9 @@ target_link_libraries(ui_tests PRIVATE crisp::ui crisp::event)
 # MinGW: crisp_ui's Win32 platform layer (GDI/user32) pulls the GUI
 # subsystem; force the console subsystem so the test main() links.
 if(MINGW)
+    # MinGW 8.1 is a 32-bit compiler; the combined UI test TU set can
+    # exhaust its heap under -O3.
+    target_compile_options(ui_tests PRIVATE -O0)
     target_link_options(ui_tests PRIVATE -mconsole)
 endif()
 
@@ -139,6 +144,9 @@ if(WIN32)
         ${CMAKE_CURRENT_SOURCE_DIR}/dual)
     target_link_libraries(dual_run_ui_win32 PRIVATE crisp::ui crisp::event)
     if(MINGW)
+        # MinGW 8.1 is a 32-bit compiler; the O4 driver TU includes the
+        # full widget stack and can exhaust its heap under -O3.
+        target_compile_options(dual_run_ui_win32 PRIVATE -O0)
         target_link_options(dual_run_ui_win32 PRIVATE -mconsole)
     endif()
     add_test(NAME dual_run_ui_win32
@@ -155,6 +163,7 @@ if(Qt6_FOUND AND CRISP_UI_QT_HOST_ENABLED)
     target_link_libraries(dual_run_ui_qt PRIVATE
         crisp::ui crisp::event Qt6::Core Qt6::Gui Qt6::Widgets)
     if(MINGW)
+        target_compile_options(dual_run_ui_qt PRIVATE -O0)
         target_link_options(dual_run_ui_qt PRIVATE -mconsole)
     endif()
     add_test(NAME dual_run_ui_qt

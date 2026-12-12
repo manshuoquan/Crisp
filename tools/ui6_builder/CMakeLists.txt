@@ -34,6 +34,8 @@ target_include_directories(ui6_builder_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/event)
 target_compile_features(ui6_builder_tests PRIVATE cxx_std_17)
 if(MINGW)
+    # MinGW 8.1 (32-bit) can exhaust its heap on this single-TU harness.
+    target_compile_options(ui6_builder_tests PRIVATE -O0)
     target_link_options(ui6_builder_tests PRIVATE -mconsole)
 endif()
 add_test(NAME ui6_builder_tests COMMAND ui6_builder_tests)
@@ -54,6 +56,7 @@ target_link_libraries(ui6_golden_tests PRIVATE
     crisp::ui)
 target_compile_features(ui6_golden_tests PRIVATE cxx_std_17)
 if(MINGW)
+    target_compile_options(ui6_golden_tests PRIVATE -O0)
     target_link_options(ui6_golden_tests PRIVATE -mconsole)
 endif()
 add_test(NAME ui6_golden_tests COMMAND ui6_golden_tests)

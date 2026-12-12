@@ -30,35 +30,7 @@ using crisp::ui::CtRect;
 using crisp::ui::CtWidgetBase;
 using crisp::ui::CtWidgetPhase;
 
-#include "alloc_tracking.h" // g_allocCount / g_counting (defined below)
-
-// Global counting operators (scoped to this test binary — the single
-// definition, see alloc_tracking.h). markDamage's hot path must not
-// allocate; registration/construction allocate BEFORE the counter is
-// armed.
-std::atomic<std::size_t> g_allocCount{0};
-std::atomic<bool> g_counting{false};
-
-void* operator new(std::size_t size) {
-    if (g_counting.load(std::memory_order_relaxed))
-        g_allocCount.fetch_add(1, std::memory_order_relaxed);
-    void* p = std::malloc(size);
-    if (!p)
-        throw std::bad_alloc();
-    return p;
-}
-void* operator new[](std::size_t size) {
-    if (g_counting.load(std::memory_order_relaxed))
-        g_allocCount.fetch_add(1, std::memory_order_relaxed);
-    void* p = std::malloc(size);
-    if (!p)
-        throw std::bad_alloc();
-    return p;
-}
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "alloc_tracking.h" // g_allocCount / g_counting (alloc_tracking.cpp)
 
 namespace {
 

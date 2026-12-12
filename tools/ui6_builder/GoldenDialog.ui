@@ -10,5 +10,12 @@ window "GoldenDialog" {
       button "OK" id=ok
       combobox "select" id=choice { item "A" item "B" }
     }
+    checkbox "Tri" id=triState tristate
+    hbox {
+      radio "One" id=radioOne group=mainChoice checked
+      radio "Two" id=radioTwo group=mainChoice
+      toolbutton "Tool" id=toolButton checkable checked
+      button "Toggle" id=toggleButton checked
+    }
   }
 }

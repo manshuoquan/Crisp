@@ -42,6 +42,13 @@ window "GoldenDialog" {
       button "OK" id=ok
       combobox "select" id=choice { item "A" item "B" }
     }
+    checkbox "Tri" id=triState tristate
+    hbox {
+      radio "One" id=radioOne group=mainChoice checked
+      radio "Two" id=radioTwo group=mainChoice
+      toolbutton "Tool" id=toolButton checkable checked
+      button "Toggle" id=toggleButton checked
+    }
   }
 }
 )ui";
@@ -149,11 +156,52 @@ TEST_CASE(parser_rejects_bad_identifier)
     EXPECT_TRUE(threw);
 }
 
-TEST_CASE(parser_rejects_checked_on_non_checkbox)
+TEST_CASE(parser_rejects_checked_on_label)
 {
     bool threw = false;
     try {
-        parseUi("window \"X\" { vbox { button \"B\" checked } }", "x.ui");
+        parseUi("window \"X\" { vbox { label \"L\" checked } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+TEST_CASE(parser_parses_ui7_controls_and_attributes)
+{
+    const CtUi6Window win = parseUi(kGolden, "GoldenDialog.ui");
+    const auto& second = *win.root.entries[4].layout;
+    EXPECT_EQ(second.entries.size(), 4u);
+
+    const auto& r1 = second.entries[0].widget;
+    EXPECT_EQ(r1.kind, "radio");
+    EXPECT_EQ(r1.group, "mainChoice");
+    EXPECT_TRUE(r1.checked);
+
+    const auto& tool = second.entries[2].widget;
+    EXPECT_EQ(tool.kind, "toolbutton");
+    EXPECT_TRUE(tool.checkable);
+    EXPECT_TRUE(tool.checked);
+
+    const auto& tri = win.root.entries[3].widget;
+    EXPECT_TRUE(tri.tristate);
+}
+
+TEST_CASE(parser_rejects_ui7_attribute_misuse)
+{
+    bool threw = false;
+    try {
+        parseUi(
+            "window \"X\" { vbox { checkbox \"C\" group=main } }",
+            "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    threw = false;
+    try {
+        parseUi("window \"X\" { vbox { button \"B\" tristate } }", "x.ui");
     } catch (const std::runtime_error&) {
         threw = true;
     }
@@ -165,13 +213,15 @@ TEST_CASE(parser_builds_golden_tree_structure)
     const CtUi6Window win = parseUi(kGolden, "GoldenDialog.ui");
     EXPECT_EQ(win.name, "GoldenDialog");
 
-    // Root: one vbox with two direct entries (label, lineedit) + one
-    // nested hbox (the golden sample's layout nesting is preserved).
+    // Root: label, lineedit, two nested hboxes, and the tri-state checkbox.
     EXPECT_FALSE(win.root.horizontal);
-    EXPECT_EQ(win.root.entries.size(), 3u);
+    EXPECT_EQ(win.root.entries.size(), 5u);
     EXPECT_FALSE(win.root.entries[0].isLayout);
     EXPECT_FALSE(win.root.entries[1].isLayout);
     EXPECT_TRUE(win.root.entries[2].isLayout);
+    EXPECT_EQ(win.root.entries[3].widget.kind, "checkbox");
+    EXPECT_TRUE(win.root.entries[3].widget.tristate);
+    EXPECT_TRUE(win.root.entries[4].isLayout);
 
     const auto& nested = *win.root.entries[2].layout;
     EXPECT_TRUE(nested.horizontal);
@@ -219,6 +269,19 @@ TEST_CASE(generator_emits_expected_header_shape)
     EXPECT_NE(h.find("struct CtGoldenDialogUi"), std::string::npos);
     EXPECT_NE(h.find("std::shared_ptr<CtCheckBox> enabled"), std::string::npos);
     EXPECT_NE(h.find("std::shared_ptr<CtComboBox> choice"), std::string::npos);
+    EXPECT_NE(h.find("std::shared_ptr<CtButtonGroup> groupMainChoice"),
+              std::string::npos);
+    EXPECT_NE(h.find("std::shared_ptr<CtRadioButton> radioOne"),
+              std::string::npos);
+    EXPECT_NE(h.find("std::shared_ptr<CtToolButton> toolButton"),
+              std::string::npos);
+    EXPECT_NE(h.find("ui.groupMainChoice = CtButtonGroup::create()"),
+              std::string::npos);
+    EXPECT_NE(h.find("CtRadioButton::create(ui.root, u\"One\", "
+                     "ui.groupMainChoice)"),
+              std::string::npos);
+    EXPECT_NE(h.find("w8->setCheckable(true);\n        w8->setChecked(true);"),
+              std::string::npos);
     EXPECT_NE(h.find("inline CtGoldenDialogUi buildGoldenDialogUi("),
               std::string::npos);
     EXPECT_NE(h.find("CtCheckBox::create(ui.root, u\"Enable\")"),
@@ -340,8 +403,13 @@ TEST_CASE(generator_output_is_byte_stable_golden)
     EXPECT_NE(h.find("inline CtGoldenDialogUi buildGoldenDialogUi("),
               std::string::npos);
 
-    // Statement order == DSL source order, ids wired right after creation.
+    // Named groups are strong-held and created before any widget.
+    const std::size_t group =
+        h.find("ui.groupMainChoice = CtButtonGroup::create()");
     const std::size_t label = h.find("auto w0 = CtLabel::create");
+    EXPECT_TRUE(group != std::string::npos && group < label);
+
+    // Statement order == DSL source order, ids wired right after creation.
     const std::size_t lineEdit = h.find("auto w1 = CtLineEdit::create");
     const std::size_t nested = h.find("auto l1 = std::make_unique<CtBoxLayout>");
     const std::size_t checkBox = h.find("auto w2 = CtCheckBox::create");
@@ -389,6 +457,89 @@ TEST_CASE(checked_in_golden_header_matches_offline_tool_output)
     const CtUi6Window win =
         parseUi(dslBuffer.str(), UI6_GOLDEN_DSL_PATH);
     EXPECT_EQ(headerBuffer.str(), generateHeader(win));
+}
+
+TEST_CASE(parser_rejects_extended_ui7_attribute_misuse)
+{
+    bool threw = false;
+    try {
+        parseUi("window \"X\" { vbox { checkbox \"C\" checkable } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    threw = false;
+    try {
+        parseUi("window \"X\" { vbox { radio \"R\" checkable } }", "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    threw = false;
+    try {
+        parseUi("window \"X\" { vbox { toolbutton \"T\" group=main } }",
+                "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    threw = false;
+    try {
+        parseUi("window \"X\" { vbox { radio \"R\" group=\"main\" } }",
+                "x.ui");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+}
+
+TEST_CASE(generator_emits_valid_control_escapes)
+{
+    const CtUi6Window win = parseUi(
+        "window \"X\" { vbox { label \"A\\nB\\tC\" id=labelOne } }", "x.ui");
+    const std::string header = generateHeader(win);
+    EXPECT_NE(header.find("u\"A\\nB\\tC\""), std::string::npos);
+    EXPECT_EQ(header.find("\\u000A"), std::string::npos);
+    EXPECT_EQ(header.find("\\u0009"), std::string::npos);
+}
+
+TEST_CASE(generator_rejects_malformed_unicode_text)
+{
+    bool threw = false;
+    try {
+        const CtUi6Window win =
+            parseUi("window \"X\" { vbox { label \"A\xC0\xAF\" id=bad } }",
+                    "x.ui");
+        (void)generateHeader(win);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    threw = false;
+    try {
+        const CtUi6Window win =
+            parseUi("window \"X\" { vbox { label \"A\xED\xA0\x80\" id=bad } }",
+                    "x.ui");
+        (void)generateHeader(win);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
+
+    threw = false;
+    try {
+        const CtUi6Window win = parseUi(
+            "window \"X\" { vbox { label \"A\xF0\x9F\x98\x80\" id=bad } }",
+            "x.ui");
+        (void)generateHeader(win);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT_TRUE(threw);
 }
 
 } // namespace (anonymous)

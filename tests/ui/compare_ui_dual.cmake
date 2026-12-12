@@ -26,9 +26,28 @@ if(NOT EXISTS "${qt_log}")
     message(FATAL_ERROR "ui_qt.log not found at ${qt_log}")
 endif()
 
-# Byte-for-byte comparison. WARN-3 fix: an EMPTY log is a failure (the
-# backend removed its stale log then failed to write — an empty-vs-empty
-# byte match would be a false green).
+# Authoritative 15-line golden from docs/ui/09 section 4. This is the ONLY
+# golden source; both backends must match it before they are compared with
+# each other, so two identically wrong logs cannot pass.
+set(golden_trace [=[F 4
+C 40 15
+F 4
+F 3
+F 3
+F 4
+C 10 12
+T 7 2
+C 10 12
+T 8 2
+T 9 1
+T 9 2
+T 5 2
+T 6 2
+T 5 0
+]=])
+
+# WARN-3 fix: an EMPTY log is a failure (the backend removed its stale log
+# then failed to write — an empty-vs-empty byte match would be a false green).
 file(READ "${win32_log}" win32_contents)
 file(READ "${qt_log}" qt_contents)
 string(LENGTH "${win32_contents}" win32_len)
@@ -39,10 +58,17 @@ endif()
 if(qt_len EQUAL 0)
     message(FATAL_ERROR "ui_qt.log is EMPTY (backend failed to write?)")
 endif()
+if(NOT win32_contents STREQUAL golden_trace)
+    message(FATAL_ERROR
+        "ui_win32.log does not match golden trace:\n--- actual ---\n${win32_contents}\n--- expected ---\n${golden_trace}")
+endif()
+if(NOT qt_contents STREQUAL golden_trace)
+    message(FATAL_ERROR
+        "ui_qt.log does not match golden trace:\n--- actual ---\n${qt_contents}\n--- expected ---\n${golden_trace}")
+endif()
 if(NOT win32_contents STREQUAL qt_contents)
     message(FATAL_ERROR
         "UI dual-run mismatch:\n--- ui_win32.log ---\n${win32_contents}\n--- ui_qt.log ---\n${qt_contents}")
 endif()
 
-message(STATUS "ui dual-run: widget-tree semantic logs byte-identical "
-               "(${qt_contents} lines)")
+message(STATUS "ui dual-run: both logs byte-identical to the 15-line golden")

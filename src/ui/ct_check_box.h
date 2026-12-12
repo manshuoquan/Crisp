@@ -15,6 +15,7 @@
 #include "ct_paint_types.h"  // kFixedLineHeightPx (sizeHint text metrics)
 #include "ct_extended_style_metrics.h"
 #include "ct_widget_base.h"
+#include "event/ct_check_state_payload.h" // CtCheckState / CtCheckStatePayload (UI7)
 
 namespace crisp::ui {
 class CtPainter; ///< fwd: paint() takes the owner-provided painter (UI5)
@@ -35,12 +36,30 @@ public:
     explicit CtCheckBox(const std::shared_ptr<CtWidgetBase>& parent,
                         std::u16string text);
 
-    /// The current checked state (explicit data, observable).
-    bool isChecked() const noexcept { return m_checked; }
+    /// The current bool checked state (explicit data, observable).
+    /// True only for CtCheckState::kChecked; partial counts as unchecked.
+    bool isChecked() const noexcept {
+        return m_state == crisp::input::CtCheckState::kChecked;
+    }
 
-    /// Set the checked state; emits CtToggledPayload (semantic event)
-    /// when the state actually changes. Triggers markDamage.
+    /// The explicit three-state value (UI7). Observable state, not a
+    /// paint-time guess.
+    crisp::input::CtCheckState checkState() const noexcept { return m_state; }
+
+    /// Set the three-state value. Emits CtCheckStatePayload on every real
+    /// state change and CtToggledPayload when the bool checked value flips.
+    void setCheckState(crisp::input::CtCheckState state);
+
+    /// Set the bool checked state (two-state compatible entry point):
+    /// true maps to kChecked, false maps to kUnchecked.
     void setChecked(bool checked);
+
+    /// True when the tri-state click cycle is enabled.
+    bool isTristate() const noexcept { return m_tristate; }
+
+    /// Enable or disable the tri-state click cycle. Disabling from
+    /// kPartiallyChecked collapses the state to kUnchecked (UI7 D2).
+    void setTristate(bool enabled);
 
     /// The checkbox text (UTF-16; empty = no text).
     std::u16string_view text() const noexcept { return m_text; }
@@ -57,6 +76,13 @@ public:
         return bindToggledHandler(std::move(handler), name);
     }
 
+    /// (UI7) Semantic event emitted on every real CtCheckState change;
+    /// fires BEFORE onToggled when both events apply.
+    crisp::event::CtHandlerToken onCheckStateChanged(
+        crisp::event::CtHandler<crisp::input::CtCheckStatePayload> handler,
+        std::string_view name = {}) {
+        return bindCheckStateChangedHandler(std::move(handler), name);
+    }
 
     /// (UI6) Preferred size: the checkbox box (16x16) + text gap + the
     /// backend font metrics for the current text plus the style's frame
@@ -87,15 +113,20 @@ private:
     /// falling back to kCheckBoxBoxSizePx when a style leaves it at zero.
     int boxSize() const noexcept;
 
-    /// Transition the explicit checked state; marks damage on change and
-    /// emits the semantic event. NOT noexcept: emitSemantic invokes the
-    /// user handler (std::function), which may throw.
-    void setCheckedInternal(bool next);
+    /// Transition the explicit check state; marks damage on change and
+    /// emits check-state first, toggled second when the bool flips. NOT
+    /// noexcept: semantic handlers may throw.
+    void setCheckStateInternal(crisp::input::CtCheckState next);
+
+    /// The next state for a press, from the current state and tri-state flag.
+    crisp::input::CtCheckState nextClickState() const noexcept;
 
     /// The checkbox text (UTF-16). Not on the hot path.
     std::u16string m_text;
-    /// The checked state (explicit data, P3/P8).
-    bool m_checked = false;
+    /// The explicit three-state value (UI7 D2).
+    crisp::input::CtCheckState m_state = crisp::input::CtCheckState::kUnchecked;
+    /// True when the tri-state click cycle is enabled.
+    bool m_tristate = false;
 };
 
 

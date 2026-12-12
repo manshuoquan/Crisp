@@ -11,7 +11,7 @@
 | `tests/ui/dual/ui_dual_driver.cpp` | `buildTree` + `drivePayloads`（childAt 命中 → 坐标翻译 → dispatchInput；kTab 步进焦点链；key 仅 press 路由） |
 | `tests/ui/dual/dual_main_win32.cpp` | Win32 后端：合成 `CtRawMsg` → `mapWin32Key/Mouse` → 核心载荷 |
 | `tests/ui/dual/dual_main_qt.cpp` | Qt-host 后端：Qt 字段桥载荷 → `mapBridgeKey/Mouse` → 核心载荷 |
-| `tests/ui/compare_ui_dual.cmake` | 字节比对 + 空文件 FATAL（防假绿） |
+| `tests/ui/compare_ui_dual.cmake` | 15 行 golden 强制校验 + 双后端字节比对 + 空文件 FATAL（防假绿） |
 | `src/ui/ct_widget_base.h` | `localHitTest` 新增（widget-local 命中；`hitTest` 保持 parent-local 不动） |
 | `src/ui/ct_push_button.cpp` | `onMouseInput` 改用 `localHitTest`（载荷 widget-local 契约） |
 
@@ -21,11 +21,17 @@
 1. `focusChain()->setFocus(edit)` → 焦点进入编辑框（F）
 2. 鼠标 press+release 于按钮 (50,55)（root-local）→ 按钮点击完成（C 40 15，widget-local 翻译后）
 3. Tab ×2 → 焦点步进 edit→button→edit（F ×3）
+4. UI7 工具按钮 (20,122) → `C 10 12` + `T 7 2`
+5. UI7 checkable push button (110,122) → `C 10 12` + `T 8 2`
+6. UI7 三态 checkbox (20,155) 点击两次 → `T 9 1` + `T 9 2`
+7. UI7 radio1 (20,90) → `T 5 2`
+8. UI7 radio2 (110,90) → `T 6 2` + `T 5 0`（互斥通知按插入顺序）
 
 **日志格式**（MUST-3/D12/WARN-2 排除契约如实落地）：
 - `C x y`：点击（widget-local 坐标，无时间字段）
 - `E <len>`：文本变更（事件种类 + **长度**——text 字节在 Win32 映射器按 MUST-3 留空、Qt 桥映射器携带，故只比长度）
 - `F <objectId>`：焦点进入（objectId 由 CtReceiver 原子计数器分配，两后端同序）
+- `T <objectId> <state>`：UI7 逻辑状态（0=Unchecked / 1=PartiallyChecked / 2=Checked；checkbox 绑定 check-state 事件，其他 checkable 控件绑定 toggled 事件映射 0/2）
 
 timestamp 完全不进日志（Win32 steady_clock 推导 vs Qt 桥透传——WARN-2/D6 排除）。
 
@@ -55,9 +61,9 @@ timestamp 完全不进日志（Win32 steady_clock 推导 vs Qt 桥透传——WA
 
 ## 4. 测试现状
 
-ctest **12/12 全绿**，新增：
+ctest **18/18 全绿**（UI7 扩展后），新增：
 - `dual_run_ui_win32` / `dual_run_ui_qt`（WIN32 / Qt6 条件编译）
-- `dual_ui_compare`（`cmake -P` 字节比对，DEPENDS 两后端）
+- `dual_ui_compare`（`cmake -P` 先做 15 行 golden 校验，再做字节比对，DEPENDS 两后端）
 
 两后端日志字节一致：
 ```
@@ -67,6 +73,15 @@ F 4
 F 3
 F 3
 F 4
+C 10 12
+T 7 2
+C 10 12
+T 8 2
+T 9 1
+T 9 2
+T 5 2
+T 6 2
+T 5 0
 ```
 
 ## 5. 关联

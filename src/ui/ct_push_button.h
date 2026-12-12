@@ -40,6 +40,20 @@ public:
     /// The explicit state (data, observable).
     CtButtonState state() const noexcept { return m_buttonState; }
 
+    /// (UI7) True when clicks toggle the orthogonal checked flag.
+    bool isCheckable() const noexcept { return m_checkable; }
+
+    /// (UI7) Enable or disable checkable behavior. Disabling forces the
+    /// checked flag to false (emitting toggled(false) when it was true).
+    void setCheckable(bool checkable);
+
+    /// (UI7) The orthogonal checked flag; false when not checkable.
+    bool isChecked() const noexcept { return m_checked; }
+
+    /// (UI7) Programmatic checked-state write. No-op unless checkable;
+    /// emits CtToggledPayload on a real change, never CtClickPayload.
+    void setChecked(bool checked);
+
     /// The button text (UTF-16; empty = no text).
     std::u16string_view text() const noexcept { return m_text; }
 
@@ -56,6 +70,13 @@ public:
         crisp::event::CtHandler<crisp::input::CtClickPayload> handler,
         std::string_view name = {}) {
         return bindClickHandler(std::move(handler), name);
+    }
+
+    /// (UI7) Semantic event emitted when the checked flag changes.
+    crisp::event::CtHandlerToken onToggled(
+        crisp::event::CtHandler<crisp::input::CtToggledPayload> handler,
+        std::string_view name = {}) {
+        return bindToggledHandler(std::move(handler), name);
     }
 
     /// Enable/disable the button (flips kNormal/kHovered → kDisabled;
@@ -88,6 +109,9 @@ private:
     /// Transition the explicit state; marks damage on change.
     void setState(CtButtonState next) noexcept;
 
+    /// (UI7) Change the orthogonal checked flag; emits toggled on change.
+    void setCheckedInternal(bool next);
+
     /// True while a press is armed (button pressed, release pending).
     bool m_armed = false;
     /// The press position/button (completes the click on a release inside).
@@ -98,6 +122,10 @@ private:
     /// guesses). Distinct from CtWidgetBase::m_state (the base's widget
     /// state struct).
     CtButtonState m_buttonState{CtButtonState::kNormal};
+    /// (UI7) Orthogonal checkable flag; does not alter CtButtonState.
+    bool m_checkable = false;
+    /// (UI7) Orthogonal checked flag; meaningful only when m_checkable.
+    bool m_checked = false;
     /// The button text (UTF-16). Not on the hot path (setText is a user
     /// action).
     std::u16string m_text;

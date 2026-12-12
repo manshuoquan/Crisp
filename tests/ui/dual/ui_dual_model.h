@@ -18,19 +18,26 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "ui/ct_widget_base.h"
 #include "ui/ct_push_button.h"
+#include "ui/ct_tool_button.h"
+#include "ui/ct_check_box.h"
+#include "ui/ct_radio_button.h"
+#include "ui/ct_button_group.h"
 #include "ui/ct_line_edit.h"
 #include "ui/ct_label.h"
 #include "ui/ct_focus_chain.h"
+#include "event/ct_check_state_payload.h"
 #include "event/ct_click_payload.h"
 #include "event/ct_focus_payload.h"
 #include "event/ct_handler_token.h" // CtHandlerToken (RAII, kept alive)
 #include "event/ct_key_payload.h"
 #include "event/ct_mouse_payload.h"
 #include "event/ct_text_changed_payload.h"
+#include "event/ct_toggled_payload.h"
 
 namespace crisp::ui::dual {
 
@@ -45,6 +52,7 @@ using CtDualInput =
 ///   E <len>        line-edit text-changed (event KIND + text LENGTH —
 ///                   text BYTES excluded per MUST-3/D12/WARN-2)
 ///   F <objectId>   focus entered a widget (its objectId)
+///   T <objectId> <state>  UI7 check state (0=unchecked/1=partial/2=checked)
 /// text/timestamp are mode-agnostic in this log (MUST-3/D12/WARN-2: the
 /// raw payload's text bytes differ between modes by design — the SEMANTIC
 /// event's KIND + length are compared, which both modes produce
@@ -64,6 +72,11 @@ struct CtUiDualModel {
     std::shared_ptr<CtLineEdit> edit() const { return m_editStrong; }
     /// The focus chain (owned by the model — the tree does not hold it).
     std::shared_ptr<CtFocusChain> focusChain() const { return m_focusChain; }
+    /// UI7 controls (all model-owned, like root/button/edit).
+    std::shared_ptr<CtRadioButton> radioOne() const { return m_radioOneStrong; }
+    std::shared_ptr<CtRadioButton> radioTwo() const { return m_radioTwoStrong; }
+    std::shared_ptr<CtToolButton> toolButton() const { return m_toolStrong; }
+    std::shared_ptr<CtCheckBox> triState() const { return m_triStateStrong; }
 
     /// Button click recorded (widget-local press coords).
     void onButtonClick(int x, int y) {
@@ -85,20 +98,34 @@ struct CtUiDualModel {
         mLog.push_back("F " + std::to_string(objectId));
     }
 
+    /// (UI7) One mode-agnostic check-state line per logical state change.
+    void onToggle(std::uint64_t objectId, int state) {
+        mLog.push_back("T " + std::to_string(objectId) + " " +
+                       std::to_string(state));
+    }
+
     /// Deterministic log (stable order). Const access (WARN-5: the log is
     /// model-owned; callers must not mutate it).
     const std::vector<std::string>& log() const { return mLog; }
 
 private:
+    /// Create/wire the UI7 controls after the UI4 baseline (stable ids).
+    void buildUi7Controls(const std::shared_ptr<CtWidgetBase>& root);
+
     // The model OWNS the widgets it needs beyond the tree (the tree
     // stores weak refs only — the P5 contract: strong ownership lives
-    // outside the tree). root/button/edit are held strongly; the LABEL
-    // is not (it participates in no hit-testing and dies with the tree
-    // scope — P3 note: the ownership comment covers the held widgets).
+    // outside the tree). root/button/edit and the UI7 controls are held
+    // strongly; the LABEL is not (it participates in no hit-testing).
     std::shared_ptr<CtWidgetBase> m_rootStrong;
     std::shared_ptr<CtPushButton> m_buttonStrong;
     std::shared_ptr<CtLineEdit> m_editStrong;
     std::shared_ptr<CtFocusChain> m_focusChain;
+    std::shared_ptr<CtButtonGroup> m_radioGroupStrong;
+    std::shared_ptr<CtRadioButton> m_radioOneStrong;
+    std::shared_ptr<CtRadioButton> m_radioTwoStrong;
+    std::shared_ptr<CtToolButton> m_toolStrong;
+    std::shared_ptr<CtPushButton> m_toggleStrong;
+    std::shared_ptr<CtCheckBox> m_triStateStrong;
     /// The semantic-handler tokens (RAII, §7.7): KEPT alive so the
     /// handlers stay registered for the model's lifetime.
     std::vector<crisp::event::CtHandlerToken> m_tokens;

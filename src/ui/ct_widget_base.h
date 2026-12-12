@@ -266,6 +266,14 @@ public:
             std::move(handler), name);
     }
 
+    /// (UI7) Bind a check-state handler (CtCheckStatePayload).
+    crisp::event::CtHandlerToken bindCheckStateChangedHandler(
+        crisp::event::CtHandler<crisp::input::CtCheckStatePayload> handler,
+        std::string_view name = {}) {
+        return bindSemantic<crisp::input::CtCheckStatePayload>(
+            std::move(handler), name);
+    }
+
     /// True if `px`/`py` (widget-local) is inside this widget's bounds.
     bool hitTest(int px, int py) const noexcept {
         return m_geometry.contains(px, py);

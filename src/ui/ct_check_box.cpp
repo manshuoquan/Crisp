@@ -1,9 +1,10 @@
-// ct_check_box.cpp - UI6 checkbox implementation (crisp::ui).
+// ct_check_box.cpp - UI6/UI7 checkbox implementation (crisp::ui).
 //
-// The checked-state machine is PURE logic (no platform calls): the toggle
-// happens from the onMouseInput hook (CtWidgetBase::dispatchInput forwards
+// The check-state machine is PURE logic (no platform calls): transitions
+// happen from the onMouseInput hook (CtWidgetBase::dispatchInput forwards
 // the raw mouse payload after the disabled gate). Painting asks the style
-// (UI5 P3). Authoritative spec: docs/ui/10-ui6-architecture.md section 3.1.
+// (UI5). Authoritative specs: docs/ui/10-ui6-architecture.md section 3.1
+// and docs/ui/18-ui7-basic-widgets-architecture.md D2.
 
 #include "ct_check_box.h"
 
@@ -15,6 +16,28 @@
 #include "ct_style_basic.h"   // defaultStyle() (UI5)
 
 namespace crisp::ui {
+namespace {
+
+using CtCheckState = crisp::input::CtCheckState;
+
+CtCheckState nextTwoState(CtCheckState current) noexcept {
+    return current == CtCheckState::kChecked ? CtCheckState::kUnchecked
+                                             : CtCheckState::kChecked;
+}
+
+CtCheckState nextTriState(CtCheckState current) noexcept {
+    switch (current) {
+    case CtCheckState::kUnchecked:
+        return CtCheckState::kPartiallyChecked;
+    case CtCheckState::kPartiallyChecked:
+        return CtCheckState::kChecked;
+    case CtCheckState::kChecked:
+        return CtCheckState::kUnchecked;
+    }
+    return CtCheckState::kUnchecked;
+}
+
+} // namespace
 
 std::shared_ptr<CtCheckBox> CtCheckBox::create(
     const std::shared_ptr<CtWidgetBase>& parent, std::u16string text) {
@@ -29,11 +52,22 @@ CtCheckBox::CtCheckBox(const std::shared_ptr<CtWidgetBase>& parent,
     : CtWidgetBase(parent), m_text(std::move(text)) {}
 
 void CtCheckBox::setChecked(bool checked) {
+    setCheckState(checked ? CtCheckState::kChecked
+                          : CtCheckState::kUnchecked);
+}
+
+void CtCheckBox::setCheckState(CtCheckState state) {
     if (!assertSameThread())
         return;
-    if (m_checked == checked)
+    setCheckStateInternal(state);
+}
+
+void CtCheckBox::setTristate(bool enabled) {
+    if (!assertSameThread())
         return;
-    setCheckedInternal(checked);
+    m_tristate = enabled;
+    if (!enabled && m_state == CtCheckState::kPartiallyChecked)
+        setCheckStateInternal(CtCheckState::kUnchecked);
 }
 
 void CtCheckBox::setText(std::u16string text) {
@@ -46,22 +80,21 @@ void CtCheckBox::setText(std::u16string text) {
 }
 
 int CtCheckBox::boxSize() const noexcept {
-    const int styled = effectiveStyle().extendedControlStyle(*this)
-                           .checkBoxBoxSizePx;
-    return styled > 0 ? styled : kCheckBoxBoxSizePx;
+    return controlIndicatorSize(*this);
 }
 
 CtRect CtCheckBox::boxRect(const CtRect& rect) const noexcept {
-    // Widget-local rect: the box sits at the left of the content area
-    // (after the style's horizontal frame) and is vertically centered.
-    const CtSize frame = effectiveStyle().sizeHint(*this);
-    const int size = boxSize();
-    return CtRect{rect.x + frame.width / 2,
-                  rect.y + (rect.height - size) / 2, size, size};
+    // One shared source for indicator geometry (UI7 D6): hit-test, paint
+    // and sizeHint cannot drift apart when the style changes.
+    return controlIndicatorRect(*this, rect);
+}
+
+CtCheckState CtCheckBox::nextClickState() const noexcept {
+    return m_tristate ? nextTriState(m_state) : nextTwoState(m_state);
 }
 
 void CtCheckBox::onMouseInput(const crisp::input::CtMousePayload& payload) {
-    // A press inside the BOX toggles the checked state (section 3.1).
+    // A press inside the BOX advances the explicit state machine (UI7 D2).
     // Coordinates are widget-local, and the hit-test uses the very same
     // boxRect() the painter uses — so a style-chosen box size moves both
     // the ink and the clickable area together.
@@ -71,18 +104,27 @@ void CtCheckBox::onMouseInput(const crisp::input::CtMousePayload& payload) {
         return;
     const CtRect local{0, 0, geometry().width, geometry().height};
     if (!boxRect(local).contains(payload.x, payload.y))
-        return; // press outside the box: not a toggle
-    setCheckedInternal(!m_checked);
+        return; // press outside the box: not a state change
+    setCheckStateInternal(nextClickState());
 }
 
-void CtCheckBox::setCheckedInternal(bool next) {
-    if (m_checked == next)
+void CtCheckBox::setCheckStateInternal(CtCheckState next) {
+    if (m_state == next)
         return;
-    m_checked = next;
+    const bool wasChecked = isChecked();
+    m_state = next;
     markDamage(geometry());
-    crisp::input::CtToggledPayload payload;
-    payload.checked = m_checked;
-    emitSemantic(payload);
+
+    // UI7 D2 event order: check-state first, toggled second.
+    crisp::input::CtCheckStatePayload statePayload;
+    statePayload.state = m_state;
+    emitSemantic(statePayload);
+
+    if (isChecked() != wasChecked) {
+        crisp::input::CtToggledPayload togglePayload;
+        togglePayload.checked = isChecked();
+        emitSemantic(togglePayload);
+    }
 }
 
 CtSize CtCheckBox::sizeHint(CtPaintBackend& backend) const noexcept {
@@ -99,9 +141,9 @@ CtSize CtCheckBox::sizeHint(CtPaintBackend& backend) const noexcept {
 
 void CtCheckBox::paint(CtPainter& painter, const CtRect& rect) const {
     // The checkbox paints its own surface by ASKING the style (P3). The
-    // box + check mark come from the style's extendedControlStyle
-    // (U6-D6); the label text from the regular text palette. The painter
-    // is owned by the backing store (WARN-2 ruling); already active.
+    // box + mark come from the style's extendedControlStyle (U6-D6); the
+    // label text from the regular text palette. The painter is owned by
+    // the backing store (WARN-2 ruling); already active.
     const CtStyle& s = effectiveStyle();
     const CtExtendedControlStyle ext = s.extendedControlStyle(*this);
 
@@ -116,10 +158,6 @@ void CtCheckBox::paint(CtPainter& painter, const CtRect& rect) const {
         painter.fillRect(CtRect{rect.right() - bw, rect.y, bw, rect.height}, border);
     }
 
-    // The box: a checkBoxBoxSizePx square at the left of the content area,
-    // vertically centered on the line. The content area starts after the
-    // style's horizontal frame (padding+border, WARN-1 - same inset rule
-    // as CtLineEdit's text origin).
     // The box geometry comes from boxRect() — the same rect the hit-test
     // uses (section 3.1: ink and clickable area cannot diverge).
     const CtRect box = boxRect(rect);
@@ -130,11 +168,11 @@ void CtCheckBox::paint(CtPainter& painter, const CtRect& rect) const {
     painter.fillRect(CtRect{box.x, box.y, 1, box.height}, ext.checkBoxBoxBorder);
     painter.fillRect(CtRect{box.right() - 1, box.y, 1, box.height}, ext.checkBoxBoxBorder);
 
-    // The check mark (a solid inner square when checked).
-    if (m_checked) {
-        // The mark inset scales with the box so a smaller style box still
-        // shows a visible mark (3px at the default 16px box).
-        const int inset = boxEdge / 5;
+    // The mark: a full inner square when checked, a smaller one when
+    // partially checked (UI7 D2). Both reuse the existing checkMark color.
+    if (m_state != CtCheckState::kUnchecked && boxEdge > 0) {
+        const int inset = m_state == CtCheckState::kChecked ? boxEdge / 5
+                                                            : boxEdge / 3;
         const int markLen = boxEdge - 2 * inset;
         if (markLen > 0) {
             painter.fillRect(

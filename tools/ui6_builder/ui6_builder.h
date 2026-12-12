@@ -25,10 +25,13 @@ struct CtUi6Item {
 
 /// One generated widget declaration (a DSL control line).
 struct CtUi6Widget {
-    std::string kind;         ///< label/lineedit/checkbox/button/combobox
+    std::string kind;         ///< label/lineedit/checkbox/button/toolbutton/radio/...
     std::string text;         ///< the display text (may be empty)
     std::string id;           ///< the id attribute (may be empty)
-    bool checked = false;     ///< checkbox: initial checked state
+    bool checked = false;     ///< initial checked state (UI7 kinds)
+    bool checkable = false;   ///< UI7: button/toolbutton checkable flag
+    bool tristate = false;    ///< UI7: checkbox tri-state flag
+    std::string group;        ///< UI7: radio group identifier (may be empty)
     std::vector<CtUi6Item> items; ///< combobox: item list
 };
 

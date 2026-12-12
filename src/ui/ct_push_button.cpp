@@ -1,10 +1,11 @@
-// ct_push_button.cpp — UI4 push button implementation (crisp::ui).
+// ct_push_button.cpp — UI4/UI7 push button implementation (crisp::ui).
 //
 // The state machine is PURE logic (no platform calls): transitions happen
 // from the onMouseInput hook (CtWidgetBase::dispatchInput forwards the
 // raw mouse payload after the disabled gate). Painting is a thin
-// fixed-palette pass (UI5 wires the style). Authoritative spec:
-// docs/ui/03-rewrite-proposal.md §4.4.2.
+// style-driven pass (UI5). Authoritative specs:
+// docs/ui/03-rewrite-proposal.md §4.4.2 and
+// docs/ui/18-ui7-basic-widgets-architecture.md D3.
 
 #include "ct_push_button.h"
 
@@ -35,7 +36,35 @@ void CtPushButton::setText(std::u16string text) {
     if (m_text == text)
         return;
     m_text = std::move(text);
-    markDamage(geometry()); // the full widget (no per-glyph damage yet)
+    markDamage(geometry());
+}
+
+void CtPushButton::setCheckable(bool checkable) {
+    if (!assertSameThread())
+        return;
+    if (m_checkable == checkable)
+        return;
+    m_checkable = checkable;
+    if (!checkable)
+        setCheckedInternal(false);
+}
+
+void CtPushButton::setChecked(bool checked) {
+    if (!assertSameThread())
+        return;
+    if (!m_checkable)
+        return;
+    setCheckedInternal(checked);
+}
+
+void CtPushButton::setCheckedInternal(bool next) {
+    if (m_checked == next)
+        return;
+    m_checked = next;
+    markDamage(geometry());
+    crisp::input::CtToggledPayload payload;
+    payload.checked = m_checked;
+    emitSemantic(payload);
 }
 
 void CtPushButton::setEnabled(bool enabled) noexcept {
@@ -44,7 +73,7 @@ void CtPushButton::setEnabled(bool enabled) noexcept {
     // Explicit disable transition: kPressed -> kNormal (a press never
     // survives disable); kNormal/kHovered -> kDisabled; kDisabled -> the
     // matching enabled state (kNormal). An armed press is disarmed on
-    // disable.
+    // disable. The orthogonal checked flag is preserved (UI7 D3).
     const CtButtonState before = m_buttonState;
     if (!enabled) {
         m_buttonState = CtButtonState::kDisabled;
@@ -67,7 +96,7 @@ void CtPushButton::onMouseInput(const crisp::input::CtMousePayload& payload) {
     switch (payload.action) {
     case crisp::input::CtMouseAction::kPress: {
         if (!inside)
-            break; // press outside: ignore
+            break;
         m_armed = true;
         m_pressX = payload.x;
         m_pressY = payload.y;
@@ -77,17 +106,12 @@ void CtPushButton::onMouseInput(const crisp::input::CtMousePayload& payload) {
         break;
     }
     case crisp::input::CtMouseAction::kRelease: {
-        // P2-5 fix: a release without a CHANGED button (e.g. a mapper that
-        // sends kRelease + nullopt button) must not complete a click — the
-        // complete condition requires the released button to MATCH the
-        // armed press button.
+        // P2-5 fix: a release without a CHANGED button must not click.
         const bool complete =
             m_armed && inside && payload.button.has_value() &&
             payload.button.value() == m_pressButton;
         m_armed = false;
         if (complete) {
-            // The click completes: emit the semantic event (the app's
-            // onClick handlers receive it).
             crisp::input::CtClickPayload click;
             click.x = m_pressX;
             click.y = m_pressY;
@@ -95,14 +119,15 @@ void CtPushButton::onMouseInput(const crisp::input::CtMousePayload& payload) {
             click.buttons = payload.buttons;
             click.modifiers = payload.modifiers;
             click.timestamp = payload.timestamp;
-            emitSemantic(click);
+            emitSemantic(click); // UI7 D3: click BEFORE toggled
+            if (m_checkable)
+                setCheckedInternal(!m_checked);
         }
         setState(inside ? CtButtonState::kHovered : CtButtonState::kNormal);
         break;
     }
     case crisp::input::CtMouseAction::kMove:
     case crisp::input::CtMouseAction::kDblClick: {
-        // Hover tracking: inside → kHovered (unless armed), outside → kNormal.
         if (!m_armed) {
             const CtButtonState target =
                 inside ? CtButtonState::kHovered : CtButtonState::kNormal;
@@ -122,40 +147,48 @@ void CtPushButton::setState(CtButtonState next) noexcept {
 
 CtSize CtPushButton::sizeHint(CtPaintBackend& backend) const noexcept {
     // The text hint + the style's frame contribution (UI5): the backend's
-    // font metrics resolve the text size (PixelBuffer: fixed 8x16; GDI:
-    // real metrics); the style adds its horizontal/vertical padding.
+    // font metrics resolve the text size; the style adds its padding.
     const CtStyle& s = effectiveStyle();
     const CtSize frame = s.sizeHint(*this);
     CtPaintMetrics metrics;
     if (!backend.fontMetrics(CtFont{}, m_text, metrics))
-        return CtSize{}; // no text support: zero hint
+        return CtSize{};
     return CtSize{metrics.width + frame.width, metrics.height + frame.height};
 }
 
 void CtPushButton::paint(CtPainter& painter, const CtRect& rect) const {
-    // The button paints ITS OWN surface by ASKING the style (P3: the
-    // control never embeds style logic — the style decides the palette,
-    // the painter records the primitives). The painter is owned by the
-    // backing store (WARN-2 ruling: no 0.5MB record buffer on the control
-    // call stack); it is ALREADY active with the widget-local transform.
+    // The button paints ITS OWN surface by ASKING the style (P3). The
+    // painter is owned by the backing store (WARN-2 ruling); it is ALREADY
+    // active with the widget-local transform.
     const CtStyle& s = effectiveStyle();
 
-    // Background fill (the border region is drawn over it — WARN-1: the
-    // style hint reserves the border so the box fits).
     painter.fillRect(rect, s.backgroundColor(*this));
 
-    // Border (style borderWidth > 0): four edge rects inside `rect`.
     const int bw = s.borderWidth(*this);
     if (bw > 0) {
         const CtColor border = s.borderColor(*this);
-        painter.fillRect(CtRect{rect.x, rect.y, rect.width, bw}, border); // top
-        painter.fillRect(CtRect{rect.x, rect.bottom() - bw, rect.width, bw}, border); // bottom
-        painter.fillRect(CtRect{rect.x, rect.y, bw, rect.height}, border); // left
-        painter.fillRect(CtRect{rect.right() - bw, rect.y, bw, rect.height}, border); // right
+        painter.fillRect(CtRect{rect.x, rect.y, rect.width, bw}, border);
+        painter.fillRect(CtRect{rect.x, rect.bottom() - bw, rect.width, bw}, border);
+        painter.fillRect(CtRect{rect.x, rect.y, bw, rect.height}, border);
+        painter.fillRect(CtRect{rect.right() - bw, rect.y, bw, rect.height}, border);
     }
 
-    // Text: centered in the content rect (the style's text color per
-    // state). The backend's font metrics give the text extent.
+    // UI7 D3: checked is an orthogonal flag, drawn as a 2px inner frame.
+    // It never changes CtButtonState, so kPressed remains distinguishable.
+    if (m_checkable && m_checked) {
+        const CtColor border = s.borderColor(*this);
+        const CtRect inner{rect.x + 2, rect.y + 2,
+                           rect.width - 4, rect.height - 4};
+        if (inner.width > 0 && inner.height > 0) {
+            painter.fillRect(CtRect{inner.x, inner.y, inner.width, 1}, border);
+            painter.fillRect(
+                CtRect{inner.x, inner.bottom() - 1, inner.width, 1}, border);
+            painter.fillRect(CtRect{inner.x, inner.y, 1, inner.height}, border);
+            painter.fillRect(
+                CtRect{inner.right() - 1, inner.y, 1, inner.height}, border);
+        }
+    }
+
     CtPaintMetrics metrics;
     if (painter.backend()->fontMetrics(CtFont{}, m_text, metrics)) {
         const int tx = rect.x + (rect.width - metrics.width) / 2;

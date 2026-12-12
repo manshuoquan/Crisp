@@ -38,8 +38,25 @@ void appendIfInput(const CtInputMapperResult& r,
 std::vector<CtDualInput> x11Sequence() {
     std::vector<CtDualInput> out;
     CtDblClickState dbl;
-    const crisp::ui::CtSize size{300, 120};
+    const crisp::ui::CtSize size{300, 220};
     const CtX11TimeAnchor anchor{};
+
+    const auto appendClick = [&](int x, int y, std::uint32_t timeMs) {
+        CtX11Msg down;
+        down.type = CtX11MsgType::kButtonPress;
+        down.button = 1;
+        down.x = x;
+        down.y = y;
+        down.time = timeMs;
+        appendIfInput(
+            crisp::ui::x11::mapX11Mouse(down, size, dbl, anchor), out);
+
+        CtX11Msg up = down;
+        up.type = CtX11MsgType::kButtonRelease;
+        up.time = timeMs + 1;
+        appendIfInput(
+            crisp::ui::x11::mapX11Mouse(up, size, dbl, anchor), out);
+    };
 
     CtX11Msg down;
     down.type = CtX11MsgType::kButtonPress;
@@ -61,6 +78,13 @@ std::vector<CtDualInput> x11Sequence() {
     tab.keySym = 0xff09; // XK_Tab
     appendIfInput(crisp::ui::x11::mapX11Key(tab, false), out);
     appendIfInput(crisp::ui::x11::mapX11Key(tab, false), out);
+
+    appendClick(20, 122, 100);  // tool button (10,12)
+    appendClick(110, 122, 200); // checkable push button (10,12)
+    appendClick(20, 155, 1000); // tri-state: Unchecked -> Partial
+    appendClick(20, 155, 3000); // tri-state: Partial -> Checked
+    appendClick(20, 90, 4000);  // radio1
+    appendClick(110, 90, 5000); // radio2 (clears radio1)
     return out;
 }
 

@@ -8,6 +8,7 @@
 // Part of the CRISP project. Authoritative spec:
 // docs/ui/06-ui3-architecture.md §17 (O4); M3 §6.2 (byte compare).
 
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <memory>
@@ -39,13 +40,30 @@ void appendIfInput(const crisp::ui::platform::CtInputMapperResult& r,
         out.emplace_back(std::get<crisp::input::CtKeyPayload>(r));
 }
 
-/// Build the semantic sequence as Qt-field bridge payloads → mapped core
-/// payloads (the SAME sequence as the Win32 backend).
-std::vector<CtDualInput> qtSequence() {
-    std::vector<CtDualInput> out;
-    const crisp::ui::CtSize widgetSize{300, 120};
+void appendQtClick(std::vector<CtDualInput>& out,
+                   const crisp::ui::CtSize& widgetSize, int x, int y,
+                   int timeMs) {
+    crisp::event::CtMousePayload down;
+    down.action = crisp::event::CtMouseAction::kPress;
+    down.x = x;
+    down.y = y;
+    down.button = Qt::LeftButton;
+    down.buttons = Qt::LeftButton;
+    down.modifiers = Qt::NoModifier;
+    down.timestamp = std::chrono::steady_clock::time_point{} +
+                     std::chrono::milliseconds(timeMs);
+    appendIfInput(mapBridgeMouse(down, widgetSize), out);
 
-    // 1) Button press at (50,55): Qt::LeftButton press.
+    crisp::event::CtMousePayload up = down;
+    up.action = crisp::event::CtMouseAction::kRelease;
+    up.buttons = Qt::NoButton;
+    up.timestamp = std::chrono::steady_clock::time_point{} +
+                   std::chrono::milliseconds(timeMs + 1);
+    appendIfInput(mapBridgeMouse(up, widgetSize), out);
+}
+
+void appendQtBaseline(std::vector<CtDualInput>& out,
+                      const crisp::ui::CtSize& widgetSize) {
     crisp::event::CtMousePayload down;
     down.action = crisp::event::CtMouseAction::kPress;
     down.x = 50;
@@ -55,19 +73,11 @@ std::vector<CtDualInput> qtSequence() {
     down.modifiers = Qt::NoModifier;
     appendIfInput(mapBridgeMouse(down, widgetSize), out);
 
-    // 2) Button release at (50,55) → click "C 50 55".
-    crisp::event::CtMousePayload up;
+    crisp::event::CtMousePayload up = down;
     up.action = crisp::event::CtMouseAction::kRelease;
-    up.x = 50;
-    up.y = 55;
-    up.button = Qt::LeftButton;
     up.buttons = Qt::NoButton;
-    up.modifiers = Qt::NoModifier;
     appendIfInput(mapBridgeMouse(up, widgetSize), out);
 
-    // 3) Tab twice: steps the focus chain edit→button→edit (empty text
-    // in BOTH modes — MUST-3/D12/WARN-2: text excluded, the focus
-    // SEMANTIC event is comparable).
     crisp::event::CtKeyPayload keyTab;
     keyTab.action = crisp::event::CtKeyAction::kPress;
     keyTab.key = Qt::Key_Tab;
@@ -75,7 +85,25 @@ std::vector<CtDualInput> qtSequence() {
     keyTab.modifiers = Qt::NoModifier;
     appendIfInput(mapBridgeKey(keyTab), out);
     appendIfInput(mapBridgeKey(keyTab), out);
+}
 
+void appendQtUi7(std::vector<CtDualInput>& out,
+                 const crisp::ui::CtSize& widgetSize) {
+    appendQtClick(out, widgetSize, 20, 122, 100);
+    appendQtClick(out, widgetSize, 110, 122, 200);
+    appendQtClick(out, widgetSize, 20, 155, 1000);
+    appendQtClick(out, widgetSize, 20, 155, 3000);
+    appendQtClick(out, widgetSize, 20, 90, 4000);
+    appendQtClick(out, widgetSize, 110, 90, 5000);
+}
+
+/// Build the semantic sequence as Qt-field bridge payloads mapped to core
+/// payloads (the SAME sequence as the Win32 backend).
+std::vector<CtDualInput> qtSequence() {
+    std::vector<CtDualInput> out;
+    const crisp::ui::CtSize widgetSize{300, 220};
+    appendQtBaseline(out, widgetSize);
+    appendQtUi7(out, widgetSize);
     return out;
 }
 

@@ -23,6 +23,7 @@
 | 15 | [15-rhi7-srgb-framebuffer.md](./15-rhi7-srgb-framebuffer.md) | RHI7 架构规范：additive sRGB 编码 framebuffer（确定性 CPU 编码 + G1-sRGB），rev.2 `DEPLOYED_OK` |
 | 16 | [16-native-ui-platform-layer.md](./16-native-ui-platform-layer.md) | 非 Win32 原生 UI 平台层（X11 窗口/输入/事件源 + X11/Qt 控件树双跑），rev.3；B-UI1/2/3 全部完成，`DEPLOYED_OK` |
 | 17 | [17-wayland-native-ui-platform-layer.md](./17-wayland-native-ui-platform-layer.md) | Wayland 原生 UI 平台层（namespace/目录/CMake 门控 + xkbcommon 输入映射 + 共享时间锚点 + xdg-shell 手写接口 + EGL wayland present + Linux/Wayland CI），rev.3.1（W-UI1 已编码：时间锚点/X11 等价迁移/registry-connection-mapper/kWaylandKeySym；W-UI2–5 待续），`W_UI1_IMPLEMENTED_READY_FOR_W_UI2` |
+| 18 | [18-ui7-basic-widgets-architecture.md](./18-ui7-basic-widgets-architecture.md) | UI7-MVP 基础控件补齐（三态 checkbox / checkable push button / text-only tool button / radio button + button group / 新 check-state 载荷 / DSL 扩展 / O4 双跑扩展），rev.2 已编码，`IMPLEMENTED_READY_FOR_CI` |
 
 ## 里程碑
 
@@ -36,6 +37,7 @@
 | UI5 | 样式系统：`CtStyle` 纯接口 + `CtBasicStyle` 三原色集 + 控件绘制委托 | ✅ 已落地（08 架构规范） |
 | O4 | 控件树级完整双跑（Win32 vs Qt 宿主字节一致，09 收尾） | ✅ 已落地 |
 | UI6 | 扩展控件 + 声明式 UI 工具（10 架构规范） | ✅ 已落地（审计+审查修复完成，测试全绿） |
+| UI7-MVP | 基础控件补齐：三态 checkbox + checkable push/tool button + radio/group + DSL/O4 扩展（18 架构规范） | 🟢 已编码，本地审计/测试完成，待 CI |
 | RHI1a/1b | 设备接口 + Null 捕获 + Ref 参考光栅 + 实心路径合批 + 字形 atlas | ✅ 已落地（11 架构规范 rev.9） |
 | RHI2/RHI3 | D3D11 离屏像素一致 + 窗口交换链 present | ✅ 已落地 |
 | RHI4a | OpenGL 3.3 core 离屏后端（loader/context/设备骨架/实心路径） | ✅ 已落地（审计+审查修复完成，ctest 17/17，GL vs Ref 像素一致） |

@@ -44,13 +44,32 @@ void appendIfInput(const crisp::ui::platform::CtInputMapperResult& r,
         out.emplace_back(std::get<crisp::input::CtKeyPayload>(r));
 }
 
-/// Build the semantic sequence as Win32 messages → mapped payloads.
-std::vector<CtDualInput> win32Sequence() {
-    std::vector<CtDualInput> out;
-    CtDblClickState dbl;
-    const crisp::ui::CtSize widgetSize{300, 120};
+void appendWin32Click(std::vector<CtDualInput>& out,
+                      const crisp::ui::CtSize& widgetSize, CtDblClickState& dbl,
+                      int x, int y, unsigned long timeMs) {
+    CtRawMsg down{};
+    down.msg = WM_LBUTTONDOWN;
+    down.wParam = MK_LBUTTON;
+    down.ptX = x;
+    down.ptY = y;
+    // mapWin32Mouse derives timestamp = now - (bootTimeMs - time).
+    // A fixed large boot base makes UI7 timestamps differ by `timeMs`, so
+    // two tri-state presses are not merged as a double click.
+    down.time = 0;
+    down.bootTimeMs = 100000UL - timeMs;
+    appendIfInput(mapWin32Mouse(down, widgetSize, dbl), out);
 
-    // 1) Button press at (50,55): WM_LBUTTONDOWN.
+    CtRawMsg up = down;
+    up.msg = WM_LBUTTONUP;
+    up.wParam = 0;
+    up.time = 0;
+    up.bootTimeMs = 100000UL - (timeMs + 1);
+    appendIfInput(mapWin32Mouse(up, widgetSize, dbl), out);
+}
+
+void appendWin32Baseline(std::vector<CtDualInput>& out,
+                         const crisp::ui::CtSize& widgetSize,
+                         CtDblClickState& dbl) {
     CtRawMsg down{};
     down.msg = WM_LBUTTONDOWN;
     down.wParam = MK_LBUTTON;
@@ -60,26 +79,41 @@ std::vector<CtDualInput> win32Sequence() {
     down.bootTimeMs = 1;
     appendIfInput(mapWin32Mouse(down, widgetSize, dbl), out);
 
-    // 2) Button release at (50,55): WM_LBUTTONUP → click "C 50 55".
     CtRawMsg up{};
     up.msg = WM_LBUTTONUP;
-    up.wParam = 0; // no buttons held after release
+    up.wParam = 0;
     up.ptX = 50;
     up.ptY = 55;
     up.time = 2;
     up.bootTimeMs = 2;
     appendIfInput(mapWin32Mouse(up, widgetSize, dbl), out);
 
-    // 3) Tab twice: steps the focus chain edit→button→edit (empty text
-    // in BOTH modes — MUST-3/D12/WARN-2: text excluded, the focus
-    // SEMANTIC event is comparable).
     CtRawMsg keyTab{};
     keyTab.msg = WM_KEYDOWN;
     keyTab.wParam = VK_TAB;
     keyTab.lParam = 0;
     appendIfInput(mapWin32Key(keyTab), out);
     appendIfInput(mapWin32Key(keyTab), out);
+}
 
+void appendWin32Ui7(std::vector<CtDualInput>& out,
+                    const crisp::ui::CtSize& widgetSize,
+                    CtDblClickState& dbl) {
+    appendWin32Click(out, widgetSize, dbl, 20, 122, 100);
+    appendWin32Click(out, widgetSize, dbl, 110, 122, 200);
+    appendWin32Click(out, widgetSize, dbl, 20, 155, 1000);
+    appendWin32Click(out, widgetSize, dbl, 20, 155, 3000);
+    appendWin32Click(out, widgetSize, dbl, 20, 90, 4000);
+    appendWin32Click(out, widgetSize, dbl, 110, 90, 5000);
+}
+
+/// Build the semantic sequence as Win32 messages mapped to payloads.
+std::vector<CtDualInput> win32Sequence() {
+    std::vector<CtDualInput> out;
+    CtDblClickState dbl;
+    const crisp::ui::CtSize widgetSize{300, 220};
+    appendWin32Baseline(out, widgetSize, dbl);
+    appendWin32Ui7(out, widgetSize, dbl);
     return out;
 }
 

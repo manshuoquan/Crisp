@@ -14,8 +14,11 @@
 
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
+#include <variant>
 
+#include "event/ct_check_state_payload.h"    // crisp::input::CtCheckStatePayload (UI7)
 #include "event/ct_click_payload.h"      // crisp::input::CtClickPayload
 #include "event/ct_dispatcher.h"         // crisp::event::CtDispatcher
 #include "event/ct_event_set.h"          // crisp::event::CtEventSet
@@ -41,7 +44,39 @@ using CtSemanticEventSet = crisp::event::CtEventSet<
     crisp::input::CtFocusPayload,
     crisp::input::CtToggledPayload,          ///< (UI6) checkbox toggle
     crisp::input::CtScrollChangedPayload,    ///< (UI6) scroll-bar value change
-    crisp::input::CtSelectionChangedPayload>; ///< (UI6) combo selection commit
+    crisp::input::CtSelectionChangedPayload, ///< (UI6) combo selection commit
+    crisp::input::CtCheckStatePayload>;      ///< (UI7) tri-state check change
+
+/// (UI7) Append-only guard: the first six slots are the UI4/UI6 types in
+/// their historical order; the new payload occupies the tail slot.
+static_assert(std::is_same_v<
+                  std::variant_alternative_t<0, CtSemanticEventSet::any_type>,
+                  crisp::event::CtEvent<crisp::input::CtClickPayload>>,
+              "slot 0 must remain CtClickPayload");
+static_assert(std::is_same_v<
+                  std::variant_alternative_t<1, CtSemanticEventSet::any_type>,
+                  crisp::event::CtEvent<crisp::input::CtTextChangedPayload>>,
+              "slot 1 must remain CtTextChangedPayload");
+static_assert(std::is_same_v<
+                  std::variant_alternative_t<2, CtSemanticEventSet::any_type>,
+                  crisp::event::CtEvent<crisp::input::CtFocusPayload>>,
+              "slot 2 must remain CtFocusPayload");
+static_assert(std::is_same_v<
+                  std::variant_alternative_t<3, CtSemanticEventSet::any_type>,
+                  crisp::event::CtEvent<crisp::input::CtToggledPayload>>,
+              "slot 3 must remain CtToggledPayload");
+static_assert(std::is_same_v<
+                  std::variant_alternative_t<4, CtSemanticEventSet::any_type>,
+                  crisp::event::CtEvent<crisp::input::CtScrollChangedPayload>>,
+              "slot 4 must remain CtScrollChangedPayload");
+static_assert(std::is_same_v<
+                  std::variant_alternative_t<5, CtSemanticEventSet::any_type>,
+                  crisp::event::CtEvent<crisp::input::CtSelectionChangedPayload>>,
+              "slot 5 must remain CtSelectionChangedPayload");
+static_assert(std::is_same_v<
+                  std::variant_alternative_t<6, CtSemanticEventSet::any_type>,
+                  crisp::event::CtEvent<crisp::input::CtCheckStatePayload>>,
+              "slot 6 must be CtCheckStatePayload");
 
 /// (UI4) Look up the semantic dispatcher for the current thread, creating
 /// it on first use (one per thread, shared across the thread's widgets).

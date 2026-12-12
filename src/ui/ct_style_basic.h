@@ -10,6 +10,7 @@
 
 #include "ct_button_state.h"          // CtButtonState (shared state enum)
 #include "ct_extended_style_metrics.h" // kCheckBox*/kComboBox*/kScrollBar*
+#include "ct_geometry.h"               // CtRect
 #include "ct_paint_types.h"            // CtColor / CtSize
 #include "ct_style.h"                  // CtStyle (base)
 
@@ -85,6 +86,15 @@ public:
 private:
     Palette m_palette{kDefaultPalette};
 };
+
+/// Shared indicator size for choice controls (UI7 D6): the style's
+/// checkBoxBoxSizePx when positive, otherwise the shared default constant.
+int controlIndicatorSize(const CtWidgetBase& widget) noexcept;
+
+/// Shared indicator geometry for choice controls (UI7 D6). Checkbox and
+/// radio hit-test, paint and sizeHint all derive from this one function.
+CtRect controlIndicatorRect(const CtWidgetBase& widget,
+                            const CtRect& rect) noexcept;
 
 /// (UI5) The default style used when a widget has none set (a single
 /// static CtBasicStyle — the default palette). Inline so all widgets

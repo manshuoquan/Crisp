@@ -304,6 +304,75 @@ void parseItemBlock(CtUi6Lexer& lex, CtUi6Widget& w) {
     }
 }
 
+/// True when `checked` is a legal initial attribute for the kind (UI7 D7).
+bool allowsChecked(const std::string& kind) {
+    return kind == "checkbox" || kind == "button" || kind == "toolbutton" ||
+           kind == "radio";
+}
+
+/// True when `checkable` is a legal attribute for the kind (UI7 D7).
+bool allowsCheckable(const std::string& kind) {
+    return kind == "button" || kind == "toolbutton";
+}
+
+/// Parse `group=<ident>` for a radio (UI7 D7). The identifier follows the
+/// same lowerCamel/reserved-word rules as widget ids.
+void parseGroupAttr(CtUi6Lexer& lex, CtUi6Widget& w) {
+    const CtUi6Token eq = lex.next();
+    if (eq.kind != CtUi6Token::Kind::kSymbol || eq.text != "=")
+        throw std::runtime_error("ui6_builder: expected '=' after 'group'");
+    const CtUi6Token group = lex.next();
+    if (group.kind != CtUi6Token::Kind::kWord ||
+        !CtUi6Lexer::isLowerId(group.text) ||
+        CtUi6Lexer::isReservedId(group.text))
+        throw std::runtime_error(
+            "ui6_builder: 'group' requires a lowerCamelCase identifier");
+    w.group = group.text;
+}
+
+/// Parse one recognized control attribute; returns false when `t` starts a
+/// new entry instead. Keeps parseControlLine within the 60-line limit.
+bool parseControlAttr(CtUi6Lexer& lex, CtUi6Widget& w,
+                      const CtUi6Token& t) {
+    if (t.kind != CtUi6Token::Kind::kWord)
+        return false;
+    if (t.text == "checked") {
+        if (!allowsChecked(w.kind))
+            throw std::runtime_error(
+                "ui6_builder: 'checked' is not valid on this control");
+        w.checked = true;
+        if (allowsCheckable(w.kind))
+            w.checkable = true; // checked implies checkable on button/toolbutton
+        return true;
+    }
+    if (t.text == "checkable") {
+        if (!allowsCheckable(w.kind))
+            throw std::runtime_error(
+                "ui6_builder: 'checkable' is only valid on button/toolbutton");
+        w.checkable = true;
+        return true;
+    }
+    if (t.text == "tristate") {
+        if (w.kind != "checkbox")
+            throw std::runtime_error(
+                "ui6_builder: 'tristate' is only valid on a checkbox");
+        w.tristate = true;
+        return true;
+    }
+    if (t.text == "group") {
+        if (w.kind != "radio")
+            throw std::runtime_error(
+                "ui6_builder: 'group' is only valid on a radio");
+        parseGroupAttr(lex, w);
+        return true;
+    }
+    if (t.text == "id") {
+        parseIdAttr(lex, w);
+        return true;
+    }
+    return false;
+}
+
 /// Parse ONE control line (label/lineedit/checkbox/button/combobox
 /// [text] [attrs] [ { item "..." ... } ]). The attribute list and the text
 /// literal may appear in EITHER order; the combobox item block, when
@@ -315,17 +384,8 @@ CtUi6Layout::Entry parseControlLine(CtUi6Lexer& lex, const std::string& kind) {
     bool seenText = false;
     for (;;) {
         CtUi6Token t = lex.next();
-        if (t.kind == CtUi6Token::Kind::kWord && t.text == "checked") {
-            if (kind != "checkbox")
-                throw std::runtime_error(
-                    "ui6_builder: 'checked' is only valid on a checkbox");
-            w.checked = true;
+        if (parseControlAttr(lex, w, t))
             continue;
-        }
-        if (t.kind == CtUi6Token::Kind::kWord && t.text == "id") {
-            parseIdAttr(lex, w);
-            continue;
-        }
         if (t.kind == CtUi6Token::Kind::kString) {
             if (seenText)
                 throw std::runtime_error(
@@ -405,7 +465,8 @@ std::unique_ptr<CtUi6Layout> parseLayoutBody(CtUi6Lexer& lex, bool horizontal,
             continue;
         }
         if (t.text == "label" || t.text == "lineedit" || t.text == "checkbox" ||
-            t.text == "button" || t.text == "combobox") {
+            t.text == "button" || t.text == "combobox" ||
+            t.text == "toolbutton" || t.text == "radio") {
             CtUi6Layout::Entry e = parseControlLine(lex, t.text);
             if (!e.widget.id.empty()) {
                 // Naming rule (section 3.5): an id is a lowerCamelCase identifier
@@ -478,10 +539,10 @@ CtUi6Window parseWindow(CtUi6Lexer& lex, std::string_view filePath) {
 
     CtUi6Window win;
     win.name = name;
-    win.source = filePath.empty()
-                     ? std::string{}
-                     : std::string{filePath.substr(filePath.find_last_of('/') +
-                                                   1)};
+    const std::size_t slash = filePath.find_last_of("/\\");
+    win.source = slash == std::string_view::npos
+                     ? std::string{filePath}
+                     : std::string{filePath.substr(slash + 1)};
     std::set<std::string> ids;
     win.root =
         std::move(*parseLayoutBlock(lex, rootTok.text == "hbox", 1, ids));
@@ -526,12 +587,16 @@ std::string kindType(const std::string& kind) {
         return "PushButton";
     if (kind == "combobox")
         return "ComboBox";
+    if (kind == "toolbutton")
+        return "ToolButton";
+    if (kind == "radio")
+        return "RadioButton";
     return "WidgetBase"; // unreachable (the parser validates kinds)
 }
 
 /// Decode one UTF-8 code point starting at `i` (advanced past the encoded
-/// sequence). Throws on malformed input: silently emitting the raw bytes
-/// would corrupt the generated u16 literal.
+/// sequence). Overlong forms, surrogates and out-of-range code points are
+/// rejected: emitting them as C++ UCN would produce an ill-formed header.
 std::uint32_t decodeUtf8(const std::string& text, std::size_t& i) {
     const auto byte = [&](std::size_t k) {
         return static_cast<unsigned char>(text[k]);
@@ -541,14 +606,13 @@ std::uint32_t decodeUtf8(const std::string& text, std::size_t& i) {
     std::size_t extra = 0;
     if (b0 < 0x80) {
         cp = b0;
-        extra = 0;
-    } else if ((b0 & 0xE0) == 0xC0) {
+    } else if (b0 >= 0xC2 && b0 <= 0xDF) {
         cp = b0 & 0x1Fu;
         extra = 1;
-    } else if ((b0 & 0xF0) == 0xE0) {
+    } else if (b0 >= 0xE0 && b0 <= 0xEF) {
         cp = b0 & 0x0Fu;
         extra = 2;
-    } else if ((b0 & 0xF8) == 0xF0) {
+    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
         cp = b0 & 0x07u;
         extra = 3;
     } else {
@@ -562,15 +626,20 @@ std::uint32_t decodeUtf8(const std::string& text, std::size_t& i) {
             throw std::runtime_error("ui6_builder: invalid UTF-8 cont. byte");
         cp = (cp << 6) | (bk & 0x3Fu);
     }
+    if ((extra == 2 && cp < 0x800u) || (extra == 3 && cp < 0x10000u))
+        throw std::runtime_error("ui6_builder: overlong UTF-8 sequence");
+    if (cp >= 0xD800u && cp <= 0xDFFFu)
+        throw std::runtime_error("ui6_builder: UTF-8 surrogate code point");
+    if (cp > 0x10FFFFu)
+        throw std::runtime_error("ui6_builder: UTF-8 code point out of range");
     i += extra + 1;
     return cp;
 }
 
-/// Escape `text` as a u16 string literal body: ASCII printable chars are
-/// verbatim, everything else becomes \uXXXX (surrogate pairs above the BMP).
-/// The DSL input is UTF-8, so the code points are decoded FIRST - emitting
-/// the raw bytes one by one as \u00XX would silently corrupt any non-ASCII
-/// text.
+/// Escape `text` as a valid u16 string literal body. ASCII printables and
+/// named control escapes stay verbatim; other BMP scalars use \uXXXX.
+/// C++17 forbids UCNs for controls/surrogates, so those inputs are rejected
+/// instead of emitting an uncompilable generated header.
 std::string u16Literal(const std::string& text) {
     std::string out = "u\"";
     for (std::size_t i = 0; i < text.size();) {
@@ -579,20 +648,30 @@ std::string u16Literal(const std::string& text) {
             out += "\\\"";
         } else if (cp == '\\') {
             out += "\\\\";
-        } else if (cp >= 0x20 && cp < 0x7F) {
+        } else if (cp == '\n') {
+            out += "\\n";
+        } else if (cp == '\t') {
+            out += "\\t";
+        } else if (cp == '\r') {
+            out += "\\r";
+        } else if (cp == '\b') {
+            out += "\\b";
+        } else if (cp == '\f') {
+            out += "\\f";
+        } else if (cp == '\v') {
+            out += "\\v";
+        } else if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0)) {
+            throw std::runtime_error(
+                "ui6_builder: unsupported control character in text");
+        } else if (cp > 0xFFFF) {
+            throw std::runtime_error(
+                "ui6_builder: non-BMP text is not supported in generated C++");
+        } else if (cp < 0x7F) {
             out += static_cast<char>(cp);
-        } else if (cp <= 0xFFFF) {
+        } else {
             char buf[16];
             std::snprintf(buf, sizeof(buf), "\\u%04X",
                           static_cast<unsigned>(cp));
-            out += buf;
-        } else {
-            const std::uint32_t v = cp - 0x10000u;
-            const std::uint32_t hi = 0xD800u + (v >> 10);
-            const std::uint32_t lo = 0xDC00u + (v & 0x3FFu);
-            char buf[24];
-            std::snprintf(buf, sizeof(buf), "\\u%04X\\u%04X",
-                          static_cast<unsigned>(hi), static_cast<unsigned>(lo));
             out += buf;
         }
     }
@@ -603,6 +682,19 @@ std::string u16Literal(const std::string& text) {
 /// The field NAME of an id'd widget (member of the Ct<Name>Ui struct).
 std::string fieldName(const CtUi6Widget& w) {
     return w.id; // ids are already lowerCamelCase identifiers
+}
+
+/// The generated struct member for a named radio group (UI7 D7).
+std::string groupFieldName(const std::string& group) {
+    std::string out = "group";
+    if (group.empty())
+        return out;
+    const char first = group.front();
+    out.push_back(first >= 'a' && first <= 'z'
+                      ? static_cast<char>(first - 'a' + 'A')
+                      : first);
+    out.append(group.begin() + 1, group.end());
+    return out;
 }
 
 /// The C++ header/struct/factory names derived from the window name.
@@ -638,6 +730,25 @@ std::vector<const CtUi6Widget*> idWidgets(const CtUi6Window& win) {
     return out;
 }
 
+/// Collect named radio groups in SOURCE order (first occurrence wins).
+std::vector<std::string> groupNames(const CtUi6Window& win) {
+    std::vector<std::string> out;
+    const auto walk = [&](const auto& self, const CtUi6Layout& layout) -> void {
+        for (const auto& e : layout.entries) {
+            if (e.isLayout) {
+                self(self, *e.layout);
+                continue;
+            }
+            const CtUi6Widget& w = e.widget;
+            if (w.kind == "radio" && !w.group.empty() &&
+                std::find(out.begin(), out.end(), w.group) == out.end())
+                out.push_back(w.group);
+        }
+    };
+    walk(walk, win.root);
+    return out;
+}
+
 } // namespace (anonymous)
 
 namespace {
@@ -656,12 +767,18 @@ struct CtUi6Emitter {
         const std::string var = "w" + std::to_string(widgetCounter++);
         const std::string text =
             w.text.empty() ? "" : ", " + u16Literal(w.text);
+        const std::string groupArg =
+            w.group.empty() ? "" : ", ui." + groupFieldName(w.group);
         out << ind << "auto " << var << " = Ct" << kindType(w.kind)
-            << "::create(ui.root" << text << ");\n";
+            << "::create(ui.root" << text << groupArg << ");\n";
         if (!w.id.empty())
             out << ind << "ui." << fieldName(w) << " = " << var << ";\n";
+        if (w.checkable)
+            out << ind << var << "->setCheckable(true);\n";
         if (w.checked)
             out << ind << var << "->setChecked(true);\n";
+        if (w.tristate)
+            out << ind << var << "->setTristate(true);\n";
         for (const auto& item : w.items)
             out << ind << var << "->addItem(" << u16Literal(item.text)
                 << ");\n";
@@ -702,20 +819,28 @@ void emitPrologue(std::ostringstream& out, const CtUi6Window& win) {
     out << "#include \"ui/ct_push_button.h\"\n";
     out << "#include \"ui/ct_check_box.h\"\n";
     out << "#include \"ui/ct_combo_box.h\"\n";
+    out << "#include \"ui/ct_button_group.h\"\n";
+    out << "#include \"ui/ct_radio_button.h\"\n";
+    out << "#include \"ui/ct_tool_button.h\"\n";
     out << "\n";
 }
 
-/// Emit the result struct: the root plus one strong reference per id.
+/// Emit the result struct: the root, one strong ref per named group and per
+/// id'd widget (UI7 D7 keeps generated groups alive after build returns).
 void emitStruct(std::ostringstream& out, const CtUi6Window& win,
                 const CtUi6Names& n,
-                const std::vector<const CtUi6Widget*>& ids) {
+                const std::vector<const CtUi6Widget*>& ids,
+                const std::vector<std::string>& groups) {
     out << "namespace crisp::ui {\n";
     out << "\n";
     out << "/// Build the widget tree described by " << win.name
         << ".ui. `parent` is the owner; returns a struct with one strong\n";
-    out << "/// reference per `id` widget.\n";
+    out << "/// reference per named group and per `id` widget.\n";
     out << "struct " << n.structName << " {\n";
     out << "    std::shared_ptr<CtWidgetBase> root;\n";
+    for (const std::string& group : groups)
+        out << "    std::shared_ptr<CtButtonGroup> " << groupFieldName(group)
+            << ";\n";
     for (const CtUi6Widget* w : ids)
         out << "    std::shared_ptr<Ct" << kindType(w->kind) << "> "
             << fieldName(*w) << ";\n";
@@ -726,11 +851,15 @@ void emitStruct(std::ostringstream& out, const CtUi6Window& win,
 /// Emit the inline builder function (prologue + the emitted tree + the
 /// epilogue).
 void emitBuildFunction(std::ostringstream& out, const CtUi6Window& win,
-                       const CtUi6Names& n) {
+                       const CtUi6Names& n,
+                       const std::vector<std::string>& groups) {
     out << "inline " << n.structName << " " << n.buildFn << "(\n";
     out << "    const std::shared_ptr<CtWidgetBase>& parent) {\n";
     out << "    " << n.structName << " ui;\n";
     out << "    ui.root = CtWidgetBase::create(parent);\n";
+    for (const std::string& group : groups)
+        out << "    ui." << groupFieldName(group)
+            << " = CtButtonGroup::create();\n";
     out << "    auto rootLayout = std::make_unique<CtBoxLayout>(\n";
     out << "        CtBoxLayout::Direction::k"
         << (win.root.horizontal ? "Horizontal" : "Vertical") << ");\n";
@@ -750,10 +879,20 @@ std::string generateHeader(const CtUi6Window& win) {
     // (LF line endings, UTF-8 without BOM).
     const CtUi6Names n = windowNames(win);
     const std::vector<const CtUi6Widget*> ids = idWidgets(win);
+    const std::vector<std::string> groups = groupNames(win);
+    for (const std::string& group : groups) {
+        const std::string field = groupFieldName(group);
+        for (const CtUi6Widget* w : ids) {
+            if (fieldName(*w) == field)
+                throw std::runtime_error(
+                    "ui6_builder: radio group field '" + field +
+                    "' collides with widget id");
+        }
+    }
     std::ostringstream out;
     emitPrologue(out, win);
-    emitStruct(out, win, n, ids);
-    emitBuildFunction(out, win, n);
+    emitStruct(out, win, n, ids, groups);
+    emitBuildFunction(out, win, n, groups);
     return out.str();
 }
 
@@ -789,7 +928,8 @@ std::string readFile(const char* path) {
 
 /// Write a whole file. Same RAII discipline as readFile: the handle is owned
 /// by a unique_ptr, and any short write / flush failure throws so the offline
-/// tool exits non-zero and never leaves a half-written header.
+/// tool exits non-zero. The stream is truncated on open, so callers must pass
+/// a disposable output path (normally a generated header).
 void writeFile(const std::string& path, const std::string& content) {
     const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(
         std::fopen(path.c_str(), "wb"), &std::fclose);

@@ -64,4 +64,18 @@ CtExtendedControlStyle CtBasicStyle::extendedControlStyle(
     return kDefaultExtended;
 }
 
+int controlIndicatorSize(const CtWidgetBase& widget) noexcept {
+    const int styled =
+        widget.effectiveStyle().extendedControlStyle(widget).checkBoxBoxSizePx;
+    return styled > 0 ? styled : kCheckBoxBoxSizePx;
+}
+
+CtRect controlIndicatorRect(const CtWidgetBase& widget,
+                            const CtRect& rect) noexcept {
+    const CtSize frame = widget.effectiveStyle().sizeHint(widget);
+    const int size = controlIndicatorSize(widget);
+    return CtRect{rect.x + frame.width / 2,
+                  rect.y + (rect.height - size) / 2, size, size};
+}
+
 } // namespace crisp::ui

@@ -8,24 +8,34 @@
 #include "ui/ct_push_button.h"
 #include "ui/ct_check_box.h"
 #include "ui/ct_combo_box.h"
+#include "ui/ct_button_group.h"
+#include "ui/ct_radio_button.h"
+#include "ui/ct_tool_button.h"
 
 namespace crisp::ui {
 
 /// Build the widget tree described by GoldenDialog.ui. `parent` is the owner; returns a struct with one strong
-/// reference per `id` widget.
+/// reference per named group and per `id` widget.
 struct CtGoldenDialogUi {
     std::shared_ptr<CtWidgetBase> root;
+    std::shared_ptr<CtButtonGroup> groupMainChoice;
     std::shared_ptr<CtLabel> nameLabel;
     std::shared_ptr<CtLineEdit> name;
     std::shared_ptr<CtCheckBox> enabled;
     std::shared_ptr<CtPushButton> ok;
     std::shared_ptr<CtComboBox> choice;
+    std::shared_ptr<CtCheckBox> triState;
+    std::shared_ptr<CtRadioButton> radioOne;
+    std::shared_ptr<CtRadioButton> radioTwo;
+    std::shared_ptr<CtToolButton> toolButton;
+    std::shared_ptr<CtPushButton> toggleButton;
 };
 
 inline CtGoldenDialogUi buildGoldenDialogUi(
     const std::shared_ptr<CtWidgetBase>& parent) {
     CtGoldenDialogUi ui;
     ui.root = CtWidgetBase::create(parent);
+    ui.groupMainChoice = CtButtonGroup::create();
     auto rootLayout = std::make_unique<CtBoxLayout>(
         CtBoxLayout::Direction::kVertical);
     auto w0 = CtLabel::create(ui.root, u"Name:");
@@ -49,6 +59,30 @@ inline CtGoldenDialogUi buildGoldenDialogUi(
         w4->addItem(u"B");
         l1->addWidget(w4);
     rootLayout->addLayout(std::move(l1));
+    auto w5 = CtCheckBox::create(ui.root, u"Tri");
+    ui.triState = w5;
+    w5->setTristate(true);
+    rootLayout->addWidget(w5);
+    auto l2 = std::make_unique<CtBoxLayout>(
+        CtBoxLayout::Direction::kHorizontal);
+        auto w6 = CtRadioButton::create(ui.root, u"One", ui.groupMainChoice);
+        ui.radioOne = w6;
+        w6->setChecked(true);
+        l2->addWidget(w6);
+        auto w7 = CtRadioButton::create(ui.root, u"Two", ui.groupMainChoice);
+        ui.radioTwo = w7;
+        l2->addWidget(w7);
+        auto w8 = CtToolButton::create(ui.root, u"Tool");
+        ui.toolButton = w8;
+        w8->setCheckable(true);
+        w8->setChecked(true);
+        l2->addWidget(w8);
+        auto w9 = CtPushButton::create(ui.root, u"Toggle");
+        ui.toggleButton = w9;
+        w9->setCheckable(true);
+        w9->setChecked(true);
+        l2->addWidget(w9);
+    rootLayout->addLayout(std::move(l2));
     return ui;
 }
 

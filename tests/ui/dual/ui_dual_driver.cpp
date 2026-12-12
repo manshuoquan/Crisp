@@ -20,7 +20,7 @@ namespace crisp::ui::dual {
 
 std::shared_ptr<CtWidgetBase> CtUiDualModel::buildTree() {
     auto root = CtWidgetBase::create();
-    root->setGeometry(CtRect{0, 0, 300, 120});
+    root->setGeometry(CtRect{0, 0, 300, 220});
 
     auto label = CtLabel::create(root, u"Dual");
     label->setGeometry(CtRect{10, 10, 80, 20});
@@ -69,7 +69,63 @@ std::shared_ptr<CtWidgetBase> CtUiDualModel::buildTree() {
     m_buttonStrong = button;
     m_editStrong = edit;
     m_focusChain = chain;
+
+    buildUi7Controls(root); // appended after the UI4 baseline objects
     return root;
+}
+
+void CtUiDualModel::buildUi7Controls(
+    const std::shared_ptr<CtWidgetBase>& root) {
+    m_radioGroupStrong = CtButtonGroup::create();
+    m_radioOneStrong =
+        CtRadioButton::create(root, u"One", m_radioGroupStrong);
+    m_radioOneStrong->setGeometry(CtRect{10, 80, 80, 20});
+    m_radioTwoStrong =
+        CtRadioButton::create(root, u"Two", m_radioGroupStrong);
+    m_radioTwoStrong->setGeometry(CtRect{100, 80, 80, 20});
+
+    m_toolStrong = CtToolButton::create(root, u"Tool");
+    m_toolStrong->setGeometry(CtRect{10, 110, 80, 24});
+    m_toolStrong->setCheckable(true);
+    m_toggleStrong = CtPushButton::create(root, u"Toggle");
+    m_toggleStrong->setGeometry(CtRect{100, 110, 80, 24});
+    m_toggleStrong->setCheckable(true);
+
+    m_triStateStrong = CtCheckBox::create(root, u"Tri");
+    m_triStateStrong->setGeometry(CtRect{10, 145, 120, 20});
+    m_triStateStrong->setTristate(true);
+
+    const auto bindToggle = [this](const std::shared_ptr<CtWidgetBase>& widget) {
+        const std::uint64_t id = widget->objectId();
+        return widget->bindToggledHandler(
+            [this, id](
+                crisp::event::CtEvent<crisp::input::CtToggledPayload>& ev) {
+                onToggle(id, ev.payload().checked ? 2 : 0);
+                ev.accept();
+            });
+    };
+    m_tokens.push_back(bindToggle(m_radioOneStrong));
+    m_tokens.push_back(bindToggle(m_radioTwoStrong));
+    m_tokens.push_back(bindToggle(m_toolStrong));
+    m_tokens.push_back(bindToggle(m_toggleStrong));
+
+    const auto bindClick = [this](const std::shared_ptr<CtWidgetBase>& widget) {
+        return widget->bindClickHandler(
+            [this](crisp::event::CtEvent<crisp::input::CtClickPayload>& ev) {
+                onButtonClick(ev.payload().x, ev.payload().y);
+                ev.accept();
+            });
+    };
+    m_tokens.push_back(bindClick(m_toolStrong));
+    m_tokens.push_back(bindClick(m_toggleStrong));
+
+    const std::uint64_t triId = m_triStateStrong->objectId();
+    m_tokens.push_back(m_triStateStrong->bindCheckStateChangedHandler(
+        [this, triId](
+            crisp::event::CtEvent<crisp::input::CtCheckStatePayload>& ev) {
+            onToggle(triId, static_cast<int>(ev.payload().state));
+            ev.accept();
+        }));
 }
 
 void drivePayloads(CtUiDualModel& model,
