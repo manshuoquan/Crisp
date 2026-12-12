@@ -46,9 +46,7 @@ template <typename EventSet>
 void CtX11EventSource<EventSet>::setTimeAnchorForTest(
     std::chrono::steady_clock::time_point steady,
     std::uint32_t serverMs) noexcept {
-    m_anchor.m_steady = steady;
-    m_anchor.m_serverMs = serverMs;
-    m_anchor.m_lastServerMs = serverMs;
+    crisp::ui::platform::setTimeAnchorForTest(m_anchor, steady, serverMs);
 }
 
 template <typename EventSet>
@@ -109,13 +107,9 @@ void CtX11EventSource<EventSet>::handleMessage(
     if (msg.type != x11::CtX11MsgType::kConfigureNotify &&
         msg.type != x11::CtX11MsgType::kDeleteRequest &&
         msg.type != x11::CtX11MsgType::kOther) {
-        // True low-32-bit wrap: the time moved backwards by more than half
-        // the 32-bit range. The old "time + 2^31 < last" test also fired for
-        // monotonically increasing times in the upper half of the range.
-        if (msg.time < m_anchor.m_lastServerMs &&
-            (m_anchor.m_lastServerMs - msg.time) > 0x8000'0000u)
-            ++m_anchor.m_epoch;
-        m_anchor.m_lastServerMs = msg.time;
+        // Shared helper: strict >2^31 wrap detection plus unconditional
+        // m_lastPlatformMs write-back (including time == 0).
+        crisp::ui::platform::notePlatformTime(m_anchor, msg.time);
     }
 
     auto& concrete = static_cast<CtQueue<EventSet>&>(queue);

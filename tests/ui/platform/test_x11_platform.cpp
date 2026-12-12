@@ -129,8 +129,9 @@ TEST_CASE(x11_timestamp_wrap_and_bounded)
     for (const Row& row : rows) {
         CtX11TimeAnchor anchor;
         anchor.m_steady = clock::now();
-        anchor.m_serverMs = row.serverMs;
-        anchor.m_lastServerMs = row.serverMs;
+        anchor.m_platformMs = row.serverMs;
+        anchor.m_lastPlatformMs = row.serverMs;
+        anchor.m_anchored = true;
         anchor.m_epoch = row.epoch;
         const auto delta =
             crisp::ui::x11::convertX11Time(anchor, row.eventTime) -

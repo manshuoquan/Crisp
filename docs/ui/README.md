@@ -22,7 +22,7 @@
 | 14 | [14-rhi6-multi-window-and-shared-vb.md](./14-rhi6-multi-window-and-shared-vb.md) | RHI6 架构规范：一设备多窗口 present + 共享 streaming vertex buffer（additive API），rev.1 `DEPLOYED_OK` |
 | 15 | [15-rhi7-srgb-framebuffer.md](./15-rhi7-srgb-framebuffer.md) | RHI7 架构规范：additive sRGB 编码 framebuffer（确定性 CPU 编码 + G1-sRGB），rev.2 `DEPLOYED_OK` |
 | 16 | [16-native-ui-platform-layer.md](./16-native-ui-platform-layer.md) | 非 Win32 原生 UI 平台层（X11 窗口/输入/事件源 + X11/Qt 控件树双跑），rev.3；B-UI1/2/3 全部完成，`DEPLOYED_OK` |
-| 17 | [17-wayland-native-ui-platform-layer.md](./17-wayland-native-ui-platform-layer.md) | Wayland 原生 UI 平台层（namespace/目录/CMake 门控 + xkbcommon 输入映射 + 共享时间锚点 + xdg-shell 手写接口 + EGL wayland present + Linux/Wayland CI），rev.3（三项总体修正：Qt 目标内化 / 构建期无代码生成 / 闭合事件域与平台插件边界），`ARCH_PROPOSED_READY_FOR_REVIEW` |
+| 17 | [17-wayland-native-ui-platform-layer.md](./17-wayland-native-ui-platform-layer.md) | Wayland 原生 UI 平台层（namespace/目录/CMake 门控 + xkbcommon 输入映射 + 共享时间锚点 + xdg-shell 手写接口 + EGL wayland present + Linux/Wayland CI），rev.3.1（W-UI1 已编码：时间锚点/X11 等价迁移/registry-connection-mapper/kWaylandKeySym；W-UI2–5 待续），`W_UI1_IMPLEMENTED_READY_FOR_W_UI2` |
 
 ## 里程碑
 

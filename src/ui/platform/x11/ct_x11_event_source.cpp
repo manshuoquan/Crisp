@@ -147,9 +147,10 @@ bool x11AcquireTimeAnchor(void* display, std::uintptr_t window,
         if (ev.type == PropertyNotify && ev.xproperty.atom == atom &&
             ev.xproperty.state == PropertyNewValue) {
             anchor->m_steady = std::chrono::steady_clock::now();
-            anchor->m_serverMs = ev.xproperty.time;
-            anchor->m_lastServerMs = ev.xproperty.time;
+            anchor->m_platformMs = ev.xproperty.time;
+            anchor->m_lastPlatformMs = ev.xproperty.time;
             anchor->m_epoch = 0;
+            anchor->m_anchored = true;
             return true;
         }
         cacheMessage(toCtMessage(ev), cache, capacity, count, dropped);

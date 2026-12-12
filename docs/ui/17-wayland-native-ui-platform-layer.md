@@ -1,7 +1,7 @@
 # CRISP UI 原生平台层：Wayland 原生 UI 平台层（A 方向）
 
-> 版本：**rev.3**（rev.2 架构审查 PASS 后，按用户三项总体修正补齐，未实现）
-> 状态：`ARCH_PROPOSED_READY_FOR_REVIEW`；rev.3 架构复审 PASS 后方可进入 W-UI1。
+> 版本：**rev.3.1**（rev.3 架构PASS后落地 W-UI1：共享时间锚点 / X11 等价迁移 / registry-connection-mapper 骨架 / `kWaylandKeySym` 核心表）
+> 状态：`W_UI1_IMPLEMENTED_READY_FOR_W_UI2`；W-UI1 审计/审查 PASS 且本地 18/18，W-UI2–5 尚未编码，W-UI5 完成后回写 `DEPLOYED_OK`。
 > 权威前置：`AGENTS.md` 六原则（rev.3 将原则 6 明确为"无构建期代码生成"）；`docs/style-guide.md`；`docs/ui/16-native-ui-platform-layer.md` rev.3 D1–D10（`DEPLOYED_OK`，其中 **D9 为 golden trace fallback 机制权威**）；`docs/ui/13-rhi5-window-presentation.md` rev.6 §16–17（Linux X11/EGL 窗口 present，`DEPLOYED_OK`）；`docs/ui/06-ui3-architecture.md` §4.1；`docs/ui/09-ui3-o4-dual-run.md` **§2 固定语义序列 + §4 日志格式/golden**。
 > 基线：Win32 原生 + Qt 宿主双模式、X11 原生 UI 平台层、Linux X11/EGL present 均已 `DEPLOYED_OK`。本提案**只新增** Wayland 平台实现，不改写上述历史决策。
 > **公共头增量完整计数为 4 处，全部源码兼容、既有调用点零改动**：① `CtKeySourceKind::kWaylandKeySym = 3`；② `CtGlContext::create(CtGlApi&, CtRhiError&, void* nativeDisplay = nullptr)`；③ `CtRenderDeviceGl::create(const CtRenderDeviceDesc&, CtRhiError&, void* nativeDisplay = nullptr)`；④ `CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`。Win32/EGL 派生 override 属**实现签名**，不计入公共头增量，见 D10 与 §4 完整清单。
@@ -35,7 +35,7 @@
 | P1-2 | golden/mapper 漏 Tab×2、引用错节 | W-UI1 显式加入 `src/ui/ct_input_mapper.cpp` 的 `case CtKeySourceKind::kWaylandKeySym:` 核心 TU 改动；`normalizeWaylandKeySym()` 保留 `0xff00+` 语义 keysym；OQ10/D11 驱动 `docs/ui/09 §2 + §4` 完整固定序列（Tab×2、无 axis），golden 6 行同形；fallback 引用 docs/ui/16 D9 / `compare_ui_x11.cmake` |
 | P1-3 | EGL `wlDisplay` 凭空出现 | D1/D10/§4：事件源构造为 `CtWaylandEventSource(void* display, const CtWaylandBindings& bindings)`，display 走构造参数；GL device 创建前由窗口 `nativeDisplay()` 注入；新增 `CtWaylandBindings` POD（**不含 display**） |
 | P1-4 | 手写 `wl_interface` 只列用到的槽 | D3：三张表按 xdg-shell 协议完整列出所有 request/event 槽、写死真实 opcode/签名、含 destroy request；明确 `wl_proxy_destroy()` 仅本地释放；D11 纯逻辑单测锁定表内容 |
-| P1-5 | `Qt6_FOUND` FATAL 过宽、移动 find_package 多余 | D1（rev.2 修正落点）：不移动任何 `find_package`；意图门在 `src/ui/CMakeLists.txt:69` 之后计算；仅显式同开才 FATAL；比较器用显式开关 |
+| P1-5 | `Qt6_FOUND` FATAL 过宽、移动 find_package 多余 | D1（rev.2 修正落点）：不移动任何 `find_package`；意图门在该本地 `find_package(Qt6 ...)` 之后计算；仅显式同开才 FATAL；比较器用显式开关 |
 | P1-6 | §4 骨架命名空间/声明缺失 | §4：`wayland::CtPlatformTimeAnchor` → `crisp::ui::platform::CtPlatformTimeAnchor`；补齐 `epochForTest()`；全部骨架按实际基类签名复核 |
 | P2-1 | axis v5/v8 抑制不安全 | D7/§4：新增 `CtWaylandAxisSequence`，按 frame/axis_stop 定界、per-axis、含 legacy/value120 seen、`lastTime`、1000ms 有界超时；抑制对到达顺序对称；`CtWaylandMsgType` 增加 `kFrame`；D11 覆盖三种序列 |
 | P2-2 | 零分配口径过宽 | §2/§7/D11/W-UI3：仅断言“回调写 ring + mapper + ring drain 到 payload 入队前”零分配，与 docs/ui/16 同口径；活跃 `CtQueue::push()`（`std::deque` 首次插入）明确不在断言范围 |
@@ -65,7 +65,7 @@
 | 编号 | 目标 | 判据 |
 |------|------|------|
 | G1 | 公共 UI 层零 Wayland 头依赖 | `grep -rn -E 'wayland(-client|-egl)?\.h|xkbcommon' src/ui src/platform --include='*.h' --exclude-dir=wayland` 为空（`.cpp` 白名单见 D2） |
-| G2 | CMake 可选启用且不影响既有行为 | `CRISP_UI_WAYLAND` 默认 OFF；Win32/X11/Qt job 显式 OFF；Wayland job 显式 ON 且不安装 Qt；意图门 `CRISP_UI_QT_HOST_ENABLED` 在 `src/ui/CMakeLists.txt:69` 之后显式配置 |
+| G2 | CMake 可选启用且不影响既有行为 | `CRISP_UI_WAYLAND` 默认 OFF；Win32/X11/Qt job 显式 OFF；Wayland job 显式 ON 且不安装 Qt；意图门 `CRISP_UI_QT_HOST_ENABLED` 在 `src/ui/CMakeLists.txt` 的本地 `find_package(Qt6 ...)` 之后显式配置 |
 | G3 | 复用 `CtPlatformWindow` 接口 | `CtPlatformWindowWayland` 实现 `surfaceSize/show/hide/eventSource`，无新增虚函数 |
 | G4 | 复用唯一映射边界 | `kWaylandKeySym = 3` → `mapKeyToCt()` 共享语义表；鼠标 mask 复用 `CtMouseButtons`；不建第三套表 |
 | G5 | 复用已验证时间算法 | X11/Wayland 共用 `CtPlatformTimeAnchor` + `convertPlatformTime()`，严格 `> 2^31` 回绕，回绕修正产生约 `2^32 ms` 时间戳跳变 |
@@ -117,11 +117,16 @@
   ```
 
 - `option(CRISP_UI_WAYLAND "Build the Wayland native UI platform layer" OFF)`，仅当 `CRISP_UI_WAYLAND AND UNIX AND NOT APPLE` 时加入上述 TU 并链 `Wayland::Client`（pkg-config 查找 `wayland-client`），定义 `CRISP_UI_WAYLAND`。
-- **Qt 意图门（rev.2 落点修正）**：**不存在“顶层已先 find_package”这一前提**。真实顺序是：顶层 `CMakeLists.txt:27` 先 `add_subdirectory(src/ui)`，直到 `CMakeLists.txt:34` 才 `find_package(Qt6 COMPONENTS Core Gui QUIET)`；而 `src/ui/CMakeLists.txt:69` 有自己的 `find_package(Qt6 COMPONENTS Core Gui QUIET)`（其注释明确该子目录在顶层探测之前加入，必须自行探测，属 idempotent cache hit）。因此**不移动任何 `find_package`**，`CRISP_UI_QT_HOST_ENABLED` 必须在 `src/ui/CMakeLists.txt:69` 的 `find_package` **之后**计算：
+- **Qt 意图门（rev.2 落点修正，W-UI1 实装澄清）**：**不存在“顶层已先 find_package”这一前提**。真实顺序是：顶层 `CMakeLists.txt:27` 先 `add_subdirectory(src/ui)`，直到 `CMakeLists.txt:34` 才 `find_package(Qt6 COMPONENTS Core Gui QUIET)`；而 `src/ui/CMakeLists.txt` 有自己的 `find_package(Qt6 COMPONENTS Core Gui QUIET)`（其注释明确该子目录在顶层探测之前加入，必须自行探测，属 idempotent cache hit）。因此**不移动任何 `find_package`**，`CRISP_UI_QT_HOST_ENABLED` 必须在该本地 `find_package` **之后**计算。判据是**实际生效的 UNIX 原生平台**，而不是裸 `CRISP_UI_X11` 选项：Windows 上该选项虽默认 ON 但不参与平台分支，Win32 与 Qt host 必须继续共存（W-UI1 本地回归曾证明裸选项公式会打断 `dual_run_ui_qt` 链接）。
 
   ```cmake
-  # src/ui/CMakeLists.txt — AFTER line 69: find_package(Qt6 COMPONENTS Core Gui QUIET)
-  if(Qt6_FOUND AND NOT CRISP_UI_WAYLAND AND NOT CRISP_UI_X11)
+  # src/ui/CMakeLists.txt — AFTER the local find_package(Qt6 COMPONENTS Core Gui QUIET)
+  if(UNIX AND NOT APPLE AND (CRISP_UI_WAYLAND OR CRISP_UI_X11))
+      set(CRISP_UI_NATIVE_PLATFORM_ACTIVE ON)
+  else()
+      set(CRISP_UI_NATIVE_PLATFORM_ACTIVE OFF)
+  endif()
+  if(Qt6_FOUND AND NOT CRISP_UI_NATIVE_PLATFORM_ACTIVE)
       set(CRISP_UI_QT_HOST_DEFAULT ON)
   else()
       set(CRISP_UI_QT_HOST_DEFAULT OFF)
@@ -129,22 +134,22 @@
   option(CRISP_UI_QT_HOST_ENABLED
          "Build the Qt-host UI branch explicitly" ${CRISP_UI_QT_HOST_DEFAULT})
 
-  # 新增条件：仅“显式打开 Qt host”与原生平台同开才 FATAL（不再用裸 Qt6_FOUND）
-  if(CRISP_UI_QT_HOST_ENABLED AND (CRISP_UI_WAYLAND OR CRISP_UI_X11))
+  # 仅“显式打开 Qt host”与生效的 UNIX 原生平台同开才 FATAL
+  if(CRISP_UI_QT_HOST_ENABLED AND CRISP_UI_NATIVE_PLATFORM_ACTIVE)
       message(FATAL_ERROR
           "CRISP_UI_QT_HOST_ENABLED=ON is mutually exclusive with "
-          "CRISP_UI_WAYLAND=ON or CRISP_UI_X11=ON; pass "
+          "an active CRISP_UI_WAYLAND/CRISP_UI_X11 platform; pass "
           "-DCRISP_UI_QT_HOST_ENABLED=OFF")
   endif()
-  # 原生平台互斥条件保留
-  if(CRISP_UI_WAYLAND AND CRISP_UI_X11)
+  # 原生平台互斥条件保留（仅 UNIX 有效）
+  if(UNIX AND NOT APPLE AND CRISP_UI_WAYLAND AND CRISP_UI_X11)
       message(FATAL_ERROR
           "CRISP_UI_WAYLAND and CRISP_UI_X11 are mutually exclusive; "
           "CRISP_UI_X11 defaults to ON, pass -DCRISP_UI_X11=OFF explicitly")
   endif()
   ```
 
-  仅有 Qt 依赖但意图门为 OFF（或 Wayland/X11 已开启）时配置继续；裸 `Qt6_FOUND` 不再触发 FATAL。比较器一律使用 `-DCRISP_UI_QT_ENABLED=${CRISP_UI_QT_HOST_ENABLED}`，而非 `${Qt6_FOUND}`。
+  仅有 Qt 依赖但意图门为 OFF（或生效的 UNIX 原生平台已开启）时配置继续；裸 `Qt6_FOUND` 不再触发 FATAL。比较器一律使用 `-DCRISP_UI_QT_ENABLED=${CRISP_UI_QT_HOST_ENABLED}`，而非 `${Qt6_FOUND}`；`tests/ui/CMakeLists.txt` 的 Qt mapper/dual 目标同样按该显式开关注册。
 
 - **每个 CI job 的显式开关值（rev.2 补全）**：
 
@@ -161,7 +166,7 @@
 
 ### D2：类清单与 TU 头依赖边界
 
-类/类型清单：`CtWaylandMsg`、`CtWaylandBindings`（**不含 display**）、`CtWaylandAxisSequence`、`CtWaylandMsgRing`、`CtWaylandMapper`（**自由函数集合 + 归一化助手，不是 class**）、`CtWaylandEventSource<EventSet>`、`CtPlatformWindowWayland`、`CtWaylandWindowHandle`（POD）、`CtWaylandTimeAnchor`（= 共享 `CtPlatformTimeAnchor` 别名）、共享助手 `notePlatformTime()` / `convertPlatformTime()`。keymap / `xkb_state` 只在 `ct_wayland_event_source.cpp` 创建与持有，其它 TU 不出现。
+类/类型清单：`CtWaylandMsg`、`CtWaylandBindings`（**不含 display**）、`CtWaylandAxisSequence`、`CtWaylandMsgRing`、`CtWaylandConnection`（W-UI1 registry/connection 结果：owned display + compositor + seat，由 `connectWayland()` / `disconnectWayland()` 管理）、`CtWaylandMapper`（**自由函数集合 + 归一化助手，不是 class**）、`CtWaylandEventSource<EventSet>`、`CtPlatformWindowWayland`、`CtWaylandWindowHandle`（POD）、`CtWaylandTimeAnchor`（= 共享 `CtPlatformTimeAnchor` 别名）、共享助手 `notePlatformTime()` / `convertPlatformTime()`。keymap / `xkb_state` 只在 `ct_wayland_event_source.cpp` 创建与持有，其它 TU 不出现。W-UI2 窗口采用/内嵌连接结果后成为 display 与 globals 的唯一所有者，不得再 `wl_display_connect()` 第二份 display。
 
 | 头 | `<wayland-client.h>` | `<wayland-egl.h>` | `<xkbcommon/xkbcommon.h>` |
 |----|:---:|:---:|:---:|
@@ -330,7 +335,7 @@
 
 ### D9：窗口生命周期、activation 与句柄
 
-- 构造：`wl_display_connect(nullptr)` → registry 监听 + `wl_display_roundtrip()` 绑定 `wl_compositor` / `wl_seat` / `xdg_wm_base` → `wl_surface` → `xdg_wm_base_get_xdg_surface` → `xdg_surface_get_xdg_toplevel` → `set_title` → configure 监听 → 初始 `wl_surface_commit()`。窗口把 seat/pointer/keyboard/xdg_surface/xdg_toplevel 填入 `CtWaylandBindings`，**把 `m_nativeHandle.m_display`（`wl_display*`）作为构造参数**独立交给事件源；**display 不打包进 `CtWaylandBindings`**。EGL 侧经注入的 `nativeDisplay` 得到同一份 display，事件源与 EGL 都不自行 `wl_display_connect()` 第二份 display。
+- 构造：窗口采用 W-UI1 的 `connectWayland()` 结果（等价于 `wl_display_connect(nullptr)` → registry 监听 + `wl_display_roundtrip()` 绑定 `wl_compositor` / `wl_seat`，W-UI2 再绑定 `xdg_wm_base`）→ `wl_surface` → `xdg_wm_base_get_xdg_surface` → `xdg_surface_get_xdg_toplevel` → `set_title` → configure 监听 → 初始 `wl_surface_commit()`。窗口是 `CtWaylandConnection` 的唯一所有者；把 seat/pointer/keyboard/xdg_surface/xdg_toplevel 填入 `CtWaylandBindings`，**把 `m_nativeHandle.m_display`（`wl_display*`）作为构造参数**独立交给事件源；**display 不打包进 `CtWaylandBindings`**。EGL 侧经注入的 `nativeDisplay` 得到同一份 display，事件源与 EGL 都不自行 `wl_display_connect()` 第二份 display。
 - 尺寸与提交：`surfaceSize()` 取**最近一次 `xdg_surface.configure`** 的 width/height（0 表示维持当前尺寸）；顺序严格 `configure` → `xdg_surface_ack_configure(serial)` → `wl_egl_window_resize()`（若已创建）→ `wl_surface_commit()`。
 - `show()` / `hide()`：`show()` 附加/重提交 surface；`hide()` attach nullptr 后 commit，并置 `m_visible=false`（不销毁窗口以保留 generation）。activation 为**入站**：从 `xdg_toplevel.configure` 的 activated state 读取，暴露具体类的 `isActive()`；`xdg_toplevel.close` 置 `m_closeRequested`（X11 `closeRequested()` 同构），两者均不注入 UI EventSet。
 - `wl_egl_window` **懒创建**：仅在 EGL wayland display 选中且首次 `createSurface()` 时 `wl_egl_window_create()`；随 configure resize；设备/context 析构前 `wl_egl_window_destroy()`。
@@ -625,6 +630,22 @@ struct CtWaylandBindings final {
     void* m_xdgSurface = nullptr;  ///< borrowed xdg_surface*
     void* m_xdgToplevel = nullptr; ///< borrowed xdg_toplevel*
 };
+
+/// Owned connection result of connectWayland(). The display pointer and the
+/// bound globals are released by disconnectWayland(). W-UI2 adopts this
+/// object into CtPlatformWindowWayland; no second wl_display_connect().
+struct CtWaylandConnection final {
+    void* m_display = nullptr;      ///< owned wl_display*
+    void* m_compositor = nullptr;   ///< owned wl_compositor*
+    void* m_seat = nullptr;         ///< owned wl_seat*
+};
+
+/// Connect to the default compositor and bind the core globals through the
+/// wl_registry listener. Setup path only; the roundtrip may block.
+bool connectWayland(CtWaylandConnection* out) noexcept;
+
+/// Destroy bound globals and disconnect the display. Safe on partial input.
+void disconnectWayland(CtWaylandConnection& connection) noexcept;
 
 /// Pure value-semantic message carrier written by libwayland callbacks.
 /// All fixed-point values are converted to integers in the native TU.
@@ -922,20 +943,20 @@ private:
 
 ---
 
-## 11. 验收标准 V1–V8（可机械检查）
+## 11. 验收标准 V1–V11（可机械检查）
 
 | ID | 判据 |
 |----|------|
-| V1 | `grep -rn -E 'wayland-client\.h|wayland-egl\.h|xkbcommon' src/ui src/platform --include='*.h' --exclude-dir=wayland` 为空；Wayland 头仅出现在 D2 白名单 `.cpp` |
+| V1 | `grep -rn -E '#include[[:space:]]*[<\"](wayland-client\.h|wayland-egl\.h|xkbcommon/)' src/ui src/platform --include='*.h' --exclude-dir=wayland` 为空；匹配的是 include 指令而非注释词（公共头注释允许出现 `xkbcommon`）；Wayland 头仅出现在 D2 白名单 `.cpp` |
 | V2 | Win32 本地全量 ctest **18/18** 无回归；`gpu-d3d11` / `gpu-opengl` 无回归；公共头 4 处增量（枚举 + 三默认参数）不改旧调用；派生 override 只改实现签名 |
 | V3 | `linux-wayland-ui` 与 `linux-gl-wayland-present` 两个新 job 全绿；三个 UI 目标与两个 present 目标注册且既非 `***Skipped` 也非 `***Not Run`；门禁只读 `Test.log`，无 `LastTest.log` 引用 |
 | V4 | 三个平台 job（X11 `linux-ui-native` / Wayland `linux-wayland-ui` / Qt `linux-headless`）各注册各自目标，互不替代：X11 job 不注册 Wayland 目标，Wayland job 不注册 X11 目标；显式开关值与 D1 表一致 |
-| V5 | `CRISP_UI_WAYLAND=OFF` 的 `linux-gl` / `linux-gl-present` 行为逐字不变；`rhi_gl_present_tests` 仅在 X11 present job 注册；裸 `Qt6_FOUND` 不再触发 FATAL；显式 `ON` 与 `WAYLAND/X11=ON` 同开必 FATAL |
+| V5 | `CRISP_UI_WAYLAND=OFF` 的 `linux-gl` / `linux-gl-present` 行为逐字不变；`rhi_gl_present_tests` 仅在 X11 present job 注册；裸 `Qt6_FOUND` 不再触发 FATAL；显式 `ON` 与**生效的 UNIX** `WAYLAND/X11=ON` 同开必 FATAL；Windows Win32 + Qt host 继续共存 |
 | V6 | `dual_ui_wayland_compare` 通过（显式 `CRISP_UI_QT_HOST_ENABLED` 控制的逐字节比对或 golden fallback）；空日志 FATAL；Tab×2 序列与 `docs/ui/09 §2/§4` 同形 |
 | V7 | 代码审计无 `[MUST]`、架构审查 PASS、代码审查 PASS；无错误 annotation；xdg 三表 opcode 数量与 destroy 槽被单测锁定，`get_xdg_popup` 不把错误签名写成权威 |
-| V8 | 全部 job 无 `***Skipped` / `***Not Run` 误绿、无 `--no-tests=error` 假绿；零分配断言仅限 ring→mapper→drain-to-payload 区间；D5 写回与过滤规则被单测锁定；`ARCH_PROPOSED_READY_FOR_REVIEW` 与 `READY_FOR_REVIEW` 结尾标记就位 |
+| V8 | 全部 job 无 `***Skipped` / `***Not Run` 误绿、无 `--no-tests=error` 假绿；零分配断言仅限 ring→mapper→drain-to-payload 区间；D5 写回与过滤规则被单测锁定；历史审查结尾标记 `ARCH_PROPOSED_READY_FOR_REVIEW` / `READY_FOR_REVIEW` 保留，当前阶段以头部 `W_UI1_IMPLEMENTED_READY_FOR_W_UI2` 为准 |
 | V9 | 根 `README.md`、`docs/status.md`、`docs/ui/README.md`、`docs/threading/README.md`、`docs/ui/16` 与本文 §0 均不再以"替代 Qt"为目标，统一为"对标/参考/基线"；内部长期动机只保留在 `AGENTS.md` 与内部重写提案 |
-| V10 | CMake/源码中无活跃构建期 C++ 生成：`grep -R -n -E '^[[:space:]]*(add_custom_command|qt_wrap_cpp)|AUTOMOC[[:space:]]+ON|wayland-scanner' --include=CMakeLists.txt --include='*.cmake' .` 为空，`grep -R -n '^[[:space:]]*Q_OBJECT' src tools --include='*.h' --include='*.cpp'` 为空；UI6 golden 头是已提交普通源码并由真实 `.ui` 字节一致性测试锁定；`configure_file` 仅生成 `CTestCustom.cmake`，不生成 C++ |
+| V10 | CRISP 自身 CMake/源码（排除 `qt-hello/`、`qtbase-everywhere-src-6.2.4/` 等 vendored/示例目录）中无活跃构建期 C++ 生成：在 `CMakeLists.txt`、`src/`、`tests/`、`tools/`、`cmake/` 上 grep `^[[:space:]]*(add_custom_command|qt_wrap_cpp)`、`AUTOMOC[[:space:]]+ON`、`wayland-scanner`、活跃 `Q_OBJECT` 均为空；UI6 golden 头是已提交普通源码并由真实 `.ui` 字节一致性测试锁定；`configure_file` 仅生成 `CTestCustom.cmake`，不生成 C++ |
 | V11 | D13 与 `docs/event-system/05` §3.2 契约 #5 明确"域内闭合、源层可插拔"；平台源不得新增 EventSet 类型、不得跨集合下转型或运行时拼 variant |
 
 ---
@@ -956,3 +977,4 @@ private:
 
 ARCH_PROPOSED_READY_FOR_REVIEW
 READY_FOR_REVIEW
+W_UI1_IMPLEMENTED_READY_FOR_W_UI2

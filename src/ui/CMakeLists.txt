@@ -1,6 +1,15 @@
 # B-UI: native non-Windows UI platform layer. Default ON on Linux; core-only
 # CI jobs must pass -DCRISP_UI_X11=OFF (see docs/ui/16 D8).
 option(CRISP_UI_X11 "Build the X11 native UI platform layer" ON)
+option(CRISP_UI_WAYLAND "Build the Wayland native UI platform layer" OFF)
+
+# Native platform options are mutually exclusive (docs/ui/17 D1). X11 defaults
+# to ON, so enabling Wayland requires an explicit -DCRISP_UI_X11=OFF.
+if(UNIX AND NOT APPLE AND CRISP_UI_WAYLAND AND CRISP_UI_X11)
+    message(FATAL_ERROR
+        "CRISP_UI_WAYLAND and CRISP_UI_X11 are mutually exclusive; "
+        "pass -DCRISP_UI_X11=OFF explicitly")
+endif()
 
 # ---------------------------------------------------------------------------
 # crisp::ui core library (UI1 minimal scaffold)
@@ -22,6 +31,7 @@ add_library(crisp_ui STATIC
     ct_input_mapper.cpp       # UI3: CORE mapper (portable shared
                               #      mapping table ONLY; NO Qt/Win32
                               #      dependency, MUST-7)
+    platform/ct_time_anchor.cpp # W-UI1: shared 32-bit platform time anchor
     ct_dispatcher_registry.cpp # UI4: per-thread semantic dispatcher registry
     ct_push_button.cpp        # UI4: explicit button state machine
     ct_line_edit.cpp          # UI4: single-line text editor
@@ -50,6 +60,14 @@ elseif(CRISP_UI_X11 AND UNIX AND NOT APPLE)
         platform/x11/ct_platform_window_x11.cpp)
     target_compile_definitions(crisp_ui PUBLIC CRISP_UI_X11)
     target_link_libraries(crisp_ui PUBLIC X11::X11)
+elseif(CRISP_UI_WAYLAND AND UNIX AND NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+    target_sources(crisp_ui PRIVATE
+        platform/wayland/ct_wayland_types.cpp
+        platform/wayland/ct_wayland_mapper.cpp)
+    target_compile_definitions(crisp_ui PUBLIC CRISP_UI_WAYLAND)
+    target_link_libraries(crisp_ui PUBLIC PkgConfig::WAYLAND_CLIENT)
 endif()
 
 target_include_directories(crisp_ui PUBLIC
@@ -67,7 +85,30 @@ target_link_libraries(crisp_ui PUBLIC crisp::event)
 # NOTE: this subdirectory is added BEFORE the top-level find_package(Qt6)
 # probe, so it must probe Qt itself (idempotent cache hit).
 find_package(Qt6 COMPONENTS Core Gui QUIET)
-if(Qt6_FOUND)
+
+# W-UI1: make Qt-host intent explicit. Only an ACTIVE UNIX native platform
+# suppresses the default (on Windows the Win32 branch coexists with the Qt
+# host, and CRISP_UI_X11 is intentionally ignored).
+if(UNIX AND NOT APPLE AND (CRISP_UI_WAYLAND OR CRISP_UI_X11))
+    set(CRISP_UI_NATIVE_PLATFORM_ACTIVE ON)
+else()
+    set(CRISP_UI_NATIVE_PLATFORM_ACTIVE OFF)
+endif()
+if(Qt6_FOUND AND NOT CRISP_UI_NATIVE_PLATFORM_ACTIVE)
+    set(CRISP_UI_QT_HOST_DEFAULT ON)
+else()
+    set(CRISP_UI_QT_HOST_DEFAULT OFF)
+endif()
+option(CRISP_UI_QT_HOST_ENABLED
+       "Build the Qt-host UI branch explicitly" ${CRISP_UI_QT_HOST_DEFAULT})
+if(CRISP_UI_QT_HOST_ENABLED AND CRISP_UI_NATIVE_PLATFORM_ACTIVE)
+    message(FATAL_ERROR
+        "CRISP_UI_QT_HOST_ENABLED=ON is mutually exclusive with "
+        "CRISP_UI_WAYLAND=ON or CRISP_UI_X11=ON; pass "
+        "-DCRISP_UI_QT_HOST_ENABLED=OFF")
+endif()
+
+if(CRISP_UI_QT_HOST_ENABLED)
     target_sources(crisp_ui PRIVATE
         platform/ct_input_mapper_bridge.cpp)      # mapBridge* (Qt-host)
     target_sources(crisp_ui PRIVATE

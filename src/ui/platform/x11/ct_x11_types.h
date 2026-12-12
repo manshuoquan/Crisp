@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "../ct_time_anchor.h"
+
 namespace crisp::ui::x11 {
 
 /// Normalized X11 event kinds used by the platform mapper. Values mirror
@@ -25,14 +27,9 @@ enum class CtX11MsgType : std::uint8_t {
     kOther = 255,
 };
 
-/// Server-time anchor: an X server Time value paired with the steady_clock
-/// instant observed when the value was acquired. `m_epoch` counts 32-bit wraps.
-struct CtX11TimeAnchor {
-    std::chrono::steady_clock::time_point m_steady{};
-    std::uint32_t m_serverMs = 0;
-    std::uint32_t m_epoch = 0;
-    std::uint32_t m_lastServerMs = 0;
-};
+/// X11 uses the shared platform anchor: m_serverMs maps 1:1 onto the shared
+/// m_platformMs field. No compatibility shim or duplicate state is kept.
+using CtX11TimeAnchor = crisp::ui::platform::CtPlatformTimeAnchor;
 
 /// Portable X11 message: Adopted by the event source from XEvent, consumed by
 /// mapX11Mouse/mapX11Key. All coordinates are widget-local integers.

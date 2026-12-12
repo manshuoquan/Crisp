@@ -147,7 +147,7 @@ class CtTimerSource;    // 定时器源
 
 ---
 
-## 7. 已登记的唯一豁免：`CtGlApi` 成员不加 `m_` 前缀
+## 7. 已登记豁免之一：`CtGlApi` 成员不加 `m_` 前缀
 
 > 依据：`docs/ui/12-rhi4-opengl-architecture.md` §4.4。
 
@@ -159,3 +159,16 @@ class CtTimerSource;    // 定时器源
 | 前提 | 该结构体**只做函数指针表**，不含任何项目自有状态 |
 | 审计口径 | code auditor 对 `CtGlApi` 成员不加 `m_` **不得**判 `[MUST]`；对其他任何类仍按 `m_` 规范判 |
 | 新增豁免 | 必须在本节登记，不得由编码 agent 单方面声明 |
+
+## 8. 已登记豁免之二：纯值语义消息 POD 成员不加 `m_` 前缀
+
+> 依据：`docs/ui/17-wayland-native-ui-platform-layer.md` §4 的类型骨架（`CtWaylandMsg` 等）。
+
+`CtRawMsg` / `CtX11Msg` / `CtWaylandMsg` 是跨平台 mapper 之间传递的**纯值语义消息 POD**：字段按平台协议名逐字列出，便于与协议事件定义逐行比对，不持有资源、不表达对象状态。给这些字段加 `m_` 会破坏与协议表的可对照性。
+
+| 项 | 规定 |
+|----|------|
+| 豁免范围 | 仅 `CtRawMsg` / `CtX11Msg` / `CtWaylandMsg` 的**消息字段**；其所属容器/状态对象仍按 `m_` 规范 |
+| 前提 | 结构体只做值语义载荷，无所有权、无生命周期操作 |
+| 审计口径 | code auditor 对上述消息字段不加 `m_` **不得**判 `[MUST]` |
+| 新增豁免 | 必须在 Style Guide 显式登记，不得由编码 agent 单方面声明 |

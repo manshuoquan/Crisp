@@ -23,7 +23,7 @@ using crisp::input::CtKeyButton;
 namespace {
 
 // ---------------------------------------------------------------------------
-// mapKeyToCt - shared semantic table (kWin32Vk / kQtKey rows)
+// mapKeyToCt - shared semantic table (kWin32Vk / kQtKey / keySym rows)
 // ---------------------------------------------------------------------------
 
 TEST_CASE(mapper_shared_table_win32_vk)
@@ -74,6 +74,50 @@ TEST_CASE(mapper_shared_table_qt_key)
     EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kQtKey, 0x01000000), CtKeyButton::kEscape);
     EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kQtKey, 0x20), CtKeyButton::kSpace);
     EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kQtKey, 0x01000024), CtKeyButton::kCapsLock);
+}
+
+TEST_CASE(mapper_shared_table_wayland_keysym)
+{
+    // W-UI1: the Wayland/xkbcommon semantic keysym row shares the X11 values
+    // and must include Tab explicitly (P1-2 regression).
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff09),
+              CtKeyButton::kTab);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xffbe),
+              CtKeyButton::kF1);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xffc9),
+              CtKeyButton::kF12);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff51),
+              CtKeyButton::kArrowLeft);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff52),
+              CtKeyButton::kArrowUp);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff53),
+              CtKeyButton::kArrowRight);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff54),
+              CtKeyButton::kArrowDown);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff0d),
+              CtKeyButton::kEnter);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff08),
+              CtKeyButton::kBackspace);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xffff),
+              CtKeyButton::kDelete);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff63),
+              CtKeyButton::kInsert);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff50),
+              CtKeyButton::kHome);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff57),
+              CtKeyButton::kEnd);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff55),
+              CtKeyButton::kPageUp);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff56),
+              CtKeyButton::kPageDown);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xff1b),
+              CtKeyButton::kEscape);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0x20),
+              CtKeyButton::kSpace);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0xffe5),
+              CtKeyButton::kCapsLock);
+    EXPECT_EQ(mapKeyToCt(CtKeySourceKind::kWaylandKeySym, 0x1e0000),
+              CtKeyButton::kUnknown);
 }
 
 TEST_CASE(mapper_shared_table_unknown_values_map_kUnknown)

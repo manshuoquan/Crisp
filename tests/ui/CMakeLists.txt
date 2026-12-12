@@ -5,6 +5,16 @@
 # additionally needs Widgets (QApplication). Probed here (the src/ui probe
 # only does Core+Gui).
 find_package(Qt6 COMPONENTS Core Gui Widgets QUIET)
+
+# W-UI1: the Wayland mapper is a portable TU. When the Wayland platform is off
+# (e.g. Windows/headless CI) compile it directly into ui_tests so key/keysym
+# normalization is still covered; when it is on, crisp_ui already owns it.
+set(UI_TEST_EXTRA_SOURCES)
+if(NOT CRISP_UI_WAYLAND)
+    list(APPEND UI_TEST_EXTRA_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_wayland_mapper.cpp)
+endif()
+
 add_executable(ui_tests
     main.cpp
     test_ct_geometry.cpp
@@ -15,6 +25,9 @@ add_executable(ui_tests
     test_ct_paint_backend_pixel.cpp
     test_ct_backing_store.cpp
     test_ct_input_mapper.cpp     # UI3: mapper table-driven tests
+    test_ct_time_anchor.cpp      # W-UI1: shared 32-bit time anchor tests
+    test_ct_wayland_mapper.cpp   # W-UI1: portable keysym/key/mouse mapper
+    ${UI_TEST_EXTRA_SOURCES}
     test_ct_push_button.cpp      # UI4: button state machine + click
     test_ct_line_edit.cpp        # UI4: text editing + semantic events
     test_ct_label.cpp            # UI4: label text + size hint
@@ -59,7 +72,7 @@ endif()
 
 # UI3 Qt-host mapper tests (C1: mapBridge* is Qt-dependent - run under a
 # Qt-enabled test target; bridge payloads include QString/Qt::Key):
-if(Qt6_FOUND)
+if(Qt6_FOUND AND CRISP_UI_QT_HOST_ENABLED)
     add_executable(ui3_qt_mapper_tests
         platform/main_qt.cpp
         platform/test_ct_input_mapper_qt.cpp)
@@ -98,10 +111,10 @@ if(CRISP_UI_X11 AND UNIX AND NOT APPLE)
     # Qt6 is not configured, so the native path is never silently unchecked.
     add_test(NAME dual_ui_x11_compare
         COMMAND ${CMAKE_COMMAND}
-            -DCRISP_UI_QT_ENABLED=${Qt6_FOUND}
+            -DCRISP_UI_QT_ENABLED=${CRISP_UI_QT_HOST_ENABLED}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/compare_ui_x11.cmake)
     set(dual_ui_x11_deps dual_run_ui_x11)
-    if(Qt6_FOUND)
+    if(Qt6_FOUND AND CRISP_UI_QT_HOST_ENABLED)
         list(APPEND dual_ui_x11_deps dual_run_ui_qt)
     endif()
     set_tests_properties(dual_ui_x11_compare PROPERTIES
@@ -132,7 +145,7 @@ if(WIN32)
         COMMAND dual_run_ui_win32 --log=ui_win32.log)
 endif()
 
-if(Qt6_FOUND)
+if(Qt6_FOUND AND CRISP_UI_QT_HOST_ENABLED)
     add_executable(dual_run_ui_qt
         dual/dual_main_qt.cpp
         dual/ui_dual_driver.cpp)
@@ -149,7 +162,7 @@ if(Qt6_FOUND)
 endif()
 
 # Comparator (only when BOTH backends exist — needs WIN32 + Qt6).
-if(WIN32 AND Qt6_FOUND)
+if(WIN32 AND Qt6_FOUND AND CRISP_UI_QT_HOST_ENABLED)
     add_test(NAME dual_ui_compare
         COMMAND ${CMAKE_COMMAND}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/compare_ui_dual.cmake)

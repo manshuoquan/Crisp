@@ -77,7 +77,8 @@ inline bool isInput(const CtInputMapperResult& r) noexcept {
 enum class CtKeySourceKind : std::uint8_t {
     kWin32Vk = 0, ///< Windows virtual-key code (8-bit)
     kQtKey = 1,   ///< Qt::Key enum value
-    kX11KeySym = 2, ///< X11 KeySym, normalized by the X11 platform mapper
+    kX11KeySym = 2,    ///< X11 KeySym, normalized by the X11 platform mapper
+    kWaylandKeySym = 3 ///< xkbcommon keysym, normalized by the Wayland mapper
 };
 
 /// PORTABLE shared mapping table entry point (P3/M-1): maps a platform
