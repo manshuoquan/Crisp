@@ -373,4 +373,4 @@ flowchart TD
 | `sendSpontaneousEvent` 标记来源（m_spont 一个 bit） | `CtEventSource::kSystem/kApplication` |
 | 事件循环硬编码平台实现 | 可组合 `CtEventLoop`（Win32/epoll/定时器 source） |
 
-**结论**：Qt 6 事件系统架构成熟但**类型安全与可观测性缺失**已被源码证实。CRISP 的 `CtEvent<T>` + 类型化分发方案恰好对症。XML UI 系统的 `uic` 思路（编译期代码生成）值得借鉴——**我们也可以为未来的 UI 层做一个"声明式描述 → 编译期生成"的轻量工具**，但那属于阶段 3 的规划。
+**结论**：Qt 6 事件系统架构成熟但**类型安全与可观测性缺失**已被源码证实。CRISP 的 `CtEvent<T>` + 类型化分发方案恰好对症。XML UI 系统的 `uic` 思路中"声明式描述 → 等价 C++"值得借鉴；按后续 UI6 裁决（`docs/ui/10` U6-D1/D16），CRISP 只采用**离线工具 + 审计后提交普通源码**，不在构建期生成 C++。此处的编译期生成设想属于历史调研，已被该裁决取代。

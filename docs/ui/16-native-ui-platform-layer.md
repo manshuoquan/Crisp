@@ -14,8 +14,9 @@
 
 ## 0. 本阶段定位
 
-本项目最终目标是“用现代 C++ 逐步替代 Qt”。P1 只验证了非 Win32 上核心测试与
-Qt 侧 dual-run 可运行，并明确规定 **P1 不写 POSIX 替身**（`docs/portability/01` D7）。
+本项目以现代 C++ 构建自研框架，Qt 作为设计参照与 dual-run 基线；对外不宣称替代目标。
+P1 只验证了非 Win32 上核心测试与 Qt 侧 dual-run 可运行，并明确规定
+**P1 不写 POSIX 替身**（`docs/portability/01` D7）。
 本阶段（下称 B-UI）正式开启非 Win32 原生平台主线，第一步选择 **X11 / Xlib**：
 
 - X11 是 Ubuntu 22.04 CI 可直接提供 `xvfb-run` 的最小窗口/输入宿主；

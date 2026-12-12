@@ -1,20 +1,20 @@
 # CRISP 现状总览（2026-11-29，C 分配与长稳回写）
 
 > 本文档是 CRISP 项目的**现状快照**：当前改造的模块、各模块技术栈、对比 Qt 的提升。随里程碑推进持续更新。
-> 项目目标：用现代 C++（C++17）逐步替代 Qt 模块，摆脱 moc/qmake，保留 Qt 成熟设计思想。
+> 项目目标：用现代 C++（C++17）实现自研 GUI/应用框架，参考 Qt 成熟设计思想，不依赖 moc/qmake 构建期代码生成。内部长期动机见 `AGENTS.md`。
 
 ---
 
 ## 1. 改造总览
 
-| 子系统 | 命名空间 | 替代的 Qt 模块 | 里程碑 | 状态 |
+| 子系统 | 命名空间 | 对标的 Qt 模块 | 里程碑 | 状态 |
 |--------|---------|----------------|--------|------|
 | 事件系统 | `crisp::event` | `QCoreApplication` 事件分发 / `QEvent` / `QTimer` / `QAbstractEventDispatcher` | M1-M4 + E1 | ✅ 全部落地（E1 flat-map 加固完成） |
 | 多线程 | `crisp::thread` | `QThread` / `QThreadPool` / `QFuture` / `QtConcurrent` | MT1-MT4 | ✅ 全部落地（MT4 work-stealing + `CtPromise<T>` rev.6 `DEPLOYED_OK`） |
 | UI 控件 | `crisp::ui` | `QWidget` / `QPainter` / `QStyle` / `QLayout` / QPA 平台窗口 | UI1-UI6 + O4 | ✅ 全部落地（含控件树级双跑） |
 | Qt 桥 | `crisp::event`（bridge 层） | 无（兼容层） | M3/M4 | ✅ 双跑验证通过 |
 
-**代码量**：`src/` 5 个库（event / thread / ui / rhi / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 声明式 UI 生成器；`tests/` 41 个测试 TU + dual 后端；ctest **18/18** 全绿（2026-11-29 C 回写实测；含 RHI 核心 / D3D11 / OpenGL / OpenGL-present 四套测试目标，thread_tests 58 用例，`rhi_tests` 74 用例）。
+**代码量**：`src/` 5 个库（event / thread / ui / rhi / bridge）+ `src/ui/platform/` 平台层 10 文件 + `tools/ui6_builder/` 离线 DSL 工具与已提交 golden 头；`tests/` 41 个测试 TU + dual 后端；ctest **18/18** 全绿（2026-11-29 C 回写实测；含 RHI 核心 / D3D11 / OpenGL / OpenGL-present 四套测试目标，thread_tests 58 用例，`rhi_tests` 74 用例）。
 
 ---
 
@@ -121,7 +121,7 @@
 | UI4 | `CtLabel` / `CtPushButton` / `CtLineEdit` / `CtBoxLayout` / `CtFocusChain` | ✅ 已落地（07 架构规范） |
 | UI5 | `CtStyle` / `CtBasicStyle` 三原色集 + 控件绘制委托 | ✅ 已落地（08 架构规范） |
 | O4 | 控件树级完整双跑（Win32 vs Qt 宿主字节一致） | ✅ 已落地（09 收尾文档） |
-| UI6 | `CtCheckBox` / `CtScrollBar` / `CtComboBox` + 新语义载荷 + `tools/ui6_builder` 声明式 UI 生成器 | ✅ 已落地（10 架构规范） |
+| UI6 | `CtCheckBox` / `CtScrollBar` / `CtComboBox` + 新语义载荷 + `tools/ui6_builder` 离线声明式 UI 工具 | ✅ 已落地（10 架构规范；构建期无代码生成） |
 
 ### 4.3 对比 Qt 的提升
 
@@ -199,8 +199,8 @@
 | `qt_bridge_tests` | 30 | M3/M4 桥 + 翻译器 + 事件源 |
 | `dual_run_qt` / `dual_run_bridge` / `dual_compare` | 3 | M3/M4 双后端字节比对 |
 | `dual_run_ui_win32` / `dual_run_ui_qt` / `dual_ui_compare` | 3 | O4 控件树级双跑：同一控件树双模式字节一致（text/timestamp 排除） |
-| `ui6_builder_tests` | 15 | 生成器三段（词法/语法/生成）+ U6-D8 确定性 + 非法 DSL 拒绝 + UTF-8 码点/引号内 #/递归深度/保留字 id + 黄金字节输出 |
-| `ui6_golden_tests` | 2 | 生成头编译 + 构建完整控件树（结构/id/文本/checked/items） |
+| `ui6_builder_tests` | 16 | 生成器三段（词法/语法/生成）+ U6-D8 确定性 + 非法 DSL 拒绝 + UTF-8 码点/引号内 #/递归深度/保留字 id + 黄金字节输出 + 已提交头一致性 |
+| `ui6_golden_tests` | 2 | 已提交 golden 头编译 + 构建完整控件树（结构/id/文本/checked/items） |
 
 **ctest 总计：18/18 通过（100%，2026-11-29 C 回写实测）**（注册来源：`tests/{event,thread,ui,rhi,bridge}/CMakeLists.txt` + `tools/ui6_builder/CMakeLists.txt`，共 18 个 `add_test`，含 `rhi_gl_tests` 与 `rhi_gl_present_tests`）。
 

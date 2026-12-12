@@ -1,6 +1,6 @@
 # CRISP
 
-> 用现代 C++（C++17）逐步替代 Qt 模块的自研 GUI/应用框架。
+> 用现代 C++（C++17）构建的自研 GUI/应用框架；参考 Qt 的成熟设计思想，不依赖 moc/qmake。
 > 当前阶段：**事件系统**（M1-M4 + E1 ✅）+ **多线程子系统**（MT1-MT4 ✅）+ **UI 控件子系统**（UI1-UI6 + O4 双跑 ✅）+ **RHI 渲染层**（RHI1a/1b/2/3/4/5/6/7 ✅）。
 > 现状总览：[docs/status.md](docs/status.md)
 
@@ -8,11 +8,11 @@
 
 ## 1. 项目简介
 
-CRISP 的目标是用**纯标准 C++17** 逐步替代 Qt 的各个模块，摆脱 moc/qmake 等代码生成工具链，同时保留 Qt 的成熟设计思想。当前已实现四个子系统：
+CRISP 用**纯标准 C++17** 实现事件、线程、UI、RHI 等子系统，参考 Qt 的成熟设计思想，不引入 moc/qmake 等构建期代码生成工具链。当前已实现四个子系统：
 
-1. **事件系统**（`crisp::event`）——替代 Qt 的 `QCoreApplication` 事件分发部分（M1-M4 完成，含 Qt 桥与双跑验证）。
-2. **多线程子系统**（`crisp::thread`）——替代 Qt 的 `QThread`/`QThreadPool`/`QFuture`/`QtConcurrent`（MT1-MT4 完成：线程生命周期、线程池、强类型任务、可取消 Future、线程→事件回传桥、并行算法、work-stealing 与 `CtPromise<T>`）。
-3. **UI 控件子系统**（`crisp::ui`）——替代 Qt 的 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 + 布局 + 焦点链 ✅、UI5 样式系统 ✅、UI6 扩展控件 + 声明式 UI 生成器 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
+1. **事件系统**（`crisp::event`）——对标 `QCoreApplication` 事件分发部分（M1-M4 完成，含 Qt 桥与双跑验证）。
+2. **多线程子系统**（`crisp::thread`）——对标 `QThread`/`QThreadPool`/`QFuture`/`QtConcurrent`（MT1-MT4 完成：线程生命周期、线程池、强类型任务、可取消 Future、线程→事件回传桥、并行算法、work-stealing 与 `CtPromise<T>`）。
+3. **UI 控件子系统**（`crisp::ui`）——对标 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 + 布局 + 焦点链 ✅、UI5 样式系统 ✅、UI6 扩展控件 + 离线声明式 UI 工具 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
 4. **RHI 渲染层**（`crisp::rhi`）——GPU 后端抽象 + 实心/文本合批 + 字形 atlas + trace（RHI1a/1b 设备接口/Null 捕获/Ref 参考光栅/atlas ✅、RHI2 D3D11 离屏像素一致 ✅、RHI3 D3D11 窗口交换链 present ✅、RHI4 OpenGL 3.3 core 离屏后端含纹理路径 ✅、RHI5 GL 窗口 present ✅、RHI6 一设备多窗口 + 共享顶点缓冲 ✅、RHI7 sRGB framebuffer ✅）。
 
 设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present（rev.6，含 Linux X11/EGL）→ 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范 → 02 Linux EGL headless GL 架构，rev.4 含 A 阶段 X11 present）、`docs/quality/`（01 P2 质量硬化规范 → 02 P3 GPU CI 实机覆盖 → 03 分配与长稳门禁）。
@@ -229,7 +229,7 @@ Qt 事件系统（`QEvent` + `QCoreApplication::notify`）的痛点（详见 `do
 | UI4 | 基础控件集 + 布局 + 焦点链（`CtLabel`/`CtPushButton`/`CtLineEdit` + `CtBoxLayout`） | ✅ 已落地 |
 | UI5 | 样式系统（`CtStyle`/`CtBasicStyle` 三原色集 + 控件绘制委托） | ✅ 已落地 |
 | O4 | 控件树级完整双跑（Win32 vs Qt 宿主字节一致） | ✅ 已落地 |
-| UI6 | 扩展控件（`CtCheckBox`/`CtScrollBar`/`CtComboBox`）+ `tools/ui6_builder` 声明式 UI 生成器 | ✅ 已落地（审计+审查修复完成） |
+| UI6 | 扩展控件（`CtCheckBox`/`CtScrollBar`/`CtComboBox`）+ `tools/ui6_builder` 离线声明式 UI 工具 | ✅ 已落地（审计+审查修复完成；构建期无代码生成） |
 
 > UI 控件子系统设计文档：`docs/ui/`（01 架构调研 / 02 痛点 / 03 重写方案 / 04 UI1 / 05 UI2 / 06 UI3 / 07 UI4 / 08 UI5 / 09 O4 / 10 UI6 / 11 RHI / 12 RHI4 OpenGL / README 索引）。
 > 现状总览（模块 / 技术栈 / 对比 Qt 提升）：[docs/status.md](docs/status.md)。
@@ -282,7 +282,7 @@ crisp/
 │   ├── ui_demo/         # 演示程序：UI 控件（对象树/布局/焦点/绘制）
 │   └── qt_bridge_demo/  # 演示程序：Qt 桥（仅 Qt6 存在时编译）
 └── tools/
-    └── ui6_builder/     # 声明式 UI 生成器（DSL → C++ 头）+ golden 测试
+    └── ui6_builder/     # 离线 DSL 工具 + 已提交 golden C++ 头 + 一致性测试
 ```
 
 ## 6. 项目规则速览（详见 AGENTS.md）

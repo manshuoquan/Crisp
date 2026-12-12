@@ -1,13 +1,13 @@
-// test_golden_generated.cpp - golden-sample GENERATED-header test
-// (UI6 section 4 acceptance: the generated header must compile and
+// test_golden_generated.cpp - golden-sample checked-in header test
+// (UI6 section 4 acceptance: the audited C++ header must compile and
 // build the whole tree).
 //
-// This TU includes the BUILD-TIME generated header
-// (GoldenDialog_ui_builder.h - produced by the CMake generation rule) and
-// builds the widget tree it describes, asserting the structure, ids,
-// texts, checked state and item lists. The header is generated from
-// golden_dialog.ui by the ui6_builder host tool: parsing + generation +
-// compilation + tree construction happen in one build.
+// This TU includes GoldenDialog_ui_builder.h as an ORDINARY source header
+// checked into tools/ui6_builder/. CMake performs no code generation; the
+// offline ui6_builder tool is only a developer aid, and the test in
+// test_ui6_builder.cpp pins this header to the tool's byte-exact output.
+// The tree is built and its structure, ids, texts, checked state and item
+// lists are asserted.
 //
 // Hand-written test doubles, no mock framework (project rule).
 
@@ -21,7 +21,7 @@
 #include "ui/ct_line_edit.h"
 #include "ui/ct_push_button.h"
 
-#include "GoldenDialog_ui_builder.h" // generated at build time
+#include "GoldenDialog_ui_builder.h" // ordinary checked-in source
 
 #include "test_harness.h"
 
@@ -93,12 +93,12 @@ TEST_CASE(golden_header_is_rebuildable_and_idempotent)
 
 } // namespace (anonymous)
 
-/// Golden-generated-header test entry point (standalone binary: this TU
+/// Golden checked-in-header test entry point (standalone binary: this TU
 /// brings its own main; the harness registry drives the cases).
 int main() {
     const int failures = ::test::CtTestRegistry::instance().runAll();
     if (failures == 0) {
-        std::printf("ALL UI6 GOLDEN GENERATED TESTS PASSED\n");
+        std::printf("ALL UI6 CHECKED-IN GOLDEN TESTS PASSED\n");
         return 0;
     }
     std::printf("%d UI6 GOLDEN TEST(S) FAILED\n", failures);

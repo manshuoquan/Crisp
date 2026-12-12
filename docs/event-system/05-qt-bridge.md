@@ -4,7 +4,7 @@
 > **范围**：`crisp::event` + Qt 6.2.4 桥接层 — CRISP 项目 M3（QtEventBridge）
 > **工具链**：MinGW-w64 8.1.0（x86_64 sjlj ABI）、C++17、CMake ≥ 3.20、Qt 6.2.4（`D:\Qt\6.2.4`，与工具链 ABI 匹配，`qt-hello/` 已验证可编译运行）
 > **输入**：`04-event-system-redesign.md`（§4.2 退出标准、§7.10–§7.12、§10.4 偏差表、§13 测试计划、§14 开放问题）、`src/event/` 现有实现（M1/M2 已交付）、`qtbase-everywhere-src-6.2.4/`（`qcoreevent.h/cpp`、`qcoreapplication.cpp`、`qeventloop.cpp`、`qabstracteventdispatcher.h`、`qeventdispatcher_win.cpp`、`qobject.cpp`、`qthread.cpp`）
-> **设计原则**：类型安全第一、可观测性内置、所有权明确、线程规则显式、热路径零堆分配、无代码生成（核心库保持无 moc；桥目标允许 moc，见 §5.2）
+> **设计原则**：类型安全第一、可观测性内置、所有权明确、线程规则显式、热路径零堆分配、无构建期代码生成（Rev 4 起核心库与 Qt 桥均零 moc；§5.2）
 
 ---
 
@@ -239,6 +239,7 @@ using CtQtEventSet =
 2. **`CtQtEventSource<EventSet>` 的 `EventSet` 必须含 `CtQtEventPayload`、`CtMousePayload`、`CtKeyPayload`**（`static_assert`，M4 契约：源的 `translateAndPush` 对 `CtQtTypedPayload` 三分支逐一 `queue.push<P>`，缺任一载荷即编译失败；06 §4 取舍——不采用 `if constexpr` 降级，防止静默丢失类型化语义），含 `CtTimerPayload` 可选。
 3. **`CtTimerPayload` 的角色（Rev 2 P3-1 写清）**：`CtTimerPayload` 供应用**按需附加 `CtTimerEventSource<CtQtEventSet>`** 注入 CRISP 原生定时器事件（04 §7.12 内建源）；**桥自身定时器翻译产物是 `CtQtEventPayload`**（`QTimerEvent` 恒等翻译，§3.3 契约 #4）——二者并存且互不混淆：`CtTimerPayload` 来自 CRISP 定时器源、`CtQtEventPayload`（`qtType()==QEvent::Timer`）来自 Qt 定时器。
 4. 与 `CtEventSet` 的所有静态断言一致（非空、traits 特化、两两不同）。
+5. **闭合事件域 vs 平台/插件化（裁定）**：二者不冲突，边界是"域内闭合、源层可插拔"。宿主应用拥有并编译期固定 `CtEventSet` / `CtDispatcher<EventSet>` / trace schema；平台源（Win32/X11/Wayland/Qt 桥，包括以链接期 CMake 选项选择的平台实现）实现 `CtEventSource`，只把原生事件翻译成该集合内已声明的 `CtEvent<T>`，不向运行中的 dispatcher 追加载荷类型。新增事件类型必须由宿主在编译期扩展 `CtEventSet` 并重新实例化 dispatcher；若确实需要二进制插件自定义事件，宿主必须预先在集合内提供通用载荷（如 `CtQtEventPayload` 式 opaque 载荷 + 稳定 type key），并自行承担类型检查从编译期退化为运行时校验的代价。禁止运行时拼接 `std::variant`、跨集合下转型或插件私改 trace schema。`CtQtEventSource<EventSet>` 与未来的 `CtWaylandEventSource<EventSet>` 均遵守此边界。
 
 ### 3.3 翻译器：QEvent::Type → CtEvent<T>（qt_translator.h，新增）
 
@@ -325,18 +326,17 @@ namespace crisp::event {
 extern const std::vector<CtQtTypeKey>& kIgnoredQtEvents();
 
 /// Application-level event filter + capture buffer (implementation detail of
-/// CtQtEventSource; QObject subclass, so moc is allowed in the bridge).
+/// CtQtEventSource; plain QObject subclass with no Q_OBJECT and no moc).
 /// eventFilter() ALWAYS returns false (never intercepts — Qt delivery
 /// continues normally; §1.3 boundary #4). Captured events are cloned into
 /// the buffer for the source's poll() to translate.
 /// (Rev 2, P1-1) TEMPLATED on EventSet: the sink pointer must name the
 /// concrete CtQtEventSource<EventSet> (a non-template "CtQtEventSourceBase"
 /// does not exist — the source is only ever instantiated with an EventSet).
-/// Q_OBJECT inside a class template is supported by moc; AUTOMOC processes
-/// the template definition in qt_event_source.h the same way (§5.2).
+/// (Rev 4) Q_OBJECT was removed: moc does not support class templates and
+/// AGENTS.md principle 6 forbids build-time generated C++ in the bridge.
 template <typename EventSet>
 class detail::CtQtEventCapture : public QObject {
-    Q_OBJECT
 public:
     /// The source that consumes the buffer (set by CtQtEventSource).
     void setSink(CtQtEventSource<EventSet>* sink) { m_sink = sink; }
@@ -527,10 +527,10 @@ src/
     ├── qt_translator.cpp           （installDefaults、kIgnoredQtEvents 定义）
     ├── qt_event_source.h           （§3.4：detail::CtQtEventCapture<EventSet>
     │                                 类模板声明 + CtQtEventSource<EventSet>；
-    │                                 模板方法（drain/eventFilter）在头文件定义，
-    │                                 moc 由 AUTOMOC 处理，§5.1 末尾说明）
+    │                                 模板方法（drain/eventFilter）在头文件定义；
+    │                                 Rev 4 起无 Q_OBJECT、无 moc）
     ├── qt_event_source.cpp         （捕获过滤器安装/移除 + kIgnoredQtEvents 查表
-    │                                 等非模板逻辑下沉于此；桥目标允许 moc）
+    │                                 等非模板逻辑下沉于此；桥目标零构建期生成）
     ├── qt_sink.h                   （§3.5：postToQt）
     ├── qt_sink.cpp
     └── qt_bridge.h                 （总入口：include 全部公开桥头）
@@ -555,7 +555,7 @@ examples/
     └── main.cpp
 ```
 
-**头文件自包含**（`#pragma once` + 完整 include，同 04 §5.3 规则）。**`qt_event_source.h` 不 include `qt_event_source.cpp` 的 moc 产物**——模板 `CtQtEventSource` 的 `poll` 是模板实现（放头文件，语言例外）；`detail::CtQtEventCapture<EventSet>`（类模板，含 Q_OBJECT）的模板方法实现也放头文件（`drain`/`eventFilter`/`bufferedCount`——类模板成员定义必须在头文件，moc 对类模板同样生成），其 moc 产物由 CMake `AUTOMOC` 生成（§5.2）。`eventFilter` 等**非模板**逻辑（如 kIgnoredQtEvents 查表）可下沉到 `qt_translator.cpp` 的自由函数，供模板方法调用——保持头文件薄、实现进 `.cpp`（AGENTS.md .h/.cpp 分离）。
+**头文件自包含**（`#pragma once` + 完整 include，同 04 §5.3 规则）。模板 `CtQtEventSource` 的 `poll` 与 `detail::CtQtEventCapture<EventSet>` 的模板方法实现放头文件（类模板成员定义的语言例外）；`CtQtEventCapture` 是普通 `QObject` 派生类，**不含 `Q_OBJECT`、无 moc 产物**（Rev 4，§5.2）。`eventFilter` 调用的 `kIgnoredQtEvents` 查表等非模板逻辑下沉到 `qt_translator.cpp` 的自由函数——保持头文件薄、实现进 `.cpp`（AGENTS.md .h/.cpp 分离）。
 
 ### 5.2 CMake 集成（Qt 可选，无 Qt 也能构建核心库）
 
@@ -587,7 +587,7 @@ if(Qt6_FOUND)
     target_compile_features(crisp_qt_bridge PUBLIC cxx_std_17)
 
     set_target_properties(crisp_qt_bridge PROPERTIES
-        AUTOMOC ON)                       # bridge 目标允许 moc（AGENTS.md 例外）
+        AUTOMOC OFF)                      # AGENTS.md 原则 6：构建期零 C++ 生成
 
     add_library(crisp::qt_bridge ALIAS crisp_qt_bridge)
 else()
@@ -611,7 +611,7 @@ endif()
 
 1. **核心库零 Qt**：`crisp::event` 的构建与测试**不依赖** Qt6 探测；无 Qt 环境下 M1/M2 全绿（回归防护）。
 2. **桥库可选**：`crisp_qt_bridge` 仅 `find_package(Qt6)` 成功时构建；失败则跳过并打印状态消息（不报错）。
-3. **AUTOMOC 仅桥目标**：`qt_event_source.cpp` 含 `Q_OBJECT`（捕获过滤器）需要 moc；`AUTOMOC ON` 只设在 `crisp_qt_bridge` 上——核心库保持无 moc（AGENTS.md 原则 6 的 M3 例外已由任务书与 §5.2 声明：**桥阶段可依赖 Qt、可用 Qt 的 moc/信号槽——这是 M3 桥的本质**）。
+3. **核心库与桥均零 moc（Rev 4 定稿）**：`qt_event_source.h` 的捕获过滤器是普通 `QObject` 派生类，只 override `eventFilter()`，不含 `Q_OBJECT`；`AUTOMOC OFF` 设在 `crisp_qt_bridge` 上，核心库与桥都不产生构建期 C++（AGENTS.md 原则 6）。Qt 依赖仅限头文件/链接的运行时 API，不引入 moc/qmake。
 4. **测试可执行**：`tests/bridge/` 的可执行 `qt_bridge_tests` 链接 `crisp::qt_bridge` + `Qt6::Test`（或复用 `tests/event/test_harness.h` 手写断言，二选一——**M3 沿用现有手写 harness 风格**，避免引入 QtTest 的宏差异；`Qt6::Test` 可选）。双跑两个可执行（`dual_main_qt`、`dual_main_bridge`）各自注册到 `ctest`。
 5. **MinGW 构建参数沿用**：`CMAKE_BUILD_PARALLEL_LEVEL 2`（AGENTS.md）；Qt 库在 `D:\Qt\6.2.4\bin`（运行期 PATH）与 `D:\Qt\6.2.4\lib\cmake\Qt6`（find_package 前缀，可经 `CMAKE_PREFIX_PATH` 传入）。
 
@@ -717,7 +717,7 @@ private:
 | 1 | 04 §10.4 #5：`defer_delete` 推迟到 M3/M4 | **M3 继续推迟（已裁定 #4）**：桥不落地 `defer_delete`，`CtReceiver` shared_ptr 所有权模型不变；QObject 侧 `deleteLater` 由 Qt 自理，桥不介入。落地形态（若 M4 做）：dispatcher 侧 `defer_delete(std::shared_ptr<CtReceiver>)` 辅助 + 事件循环安全点批量释放，接口不在本轮定死（沿用 04 原文）。 | 所有权模型不变 + ABI 未锁；桥不新增延迟删除通道 |
 | 2 | 04 §10.4 #6：事件压缩（`compressible`） | **不桥（维持 04 否决）**：CRISP 不做内容压缩；Qt 侧压缩在 `processEvents()` 内部继续（泵出的是压缩后流）。桥不暴露"事件被压掉"的语义。 | 载荷不可变 + 零分配优先（04 §10.4 #6 全文） |
 | 3 | 03 §3.3：`defer_delete(obj)` 由 dispatcher 统一处理 | **不采纳（同 #1）**：所有权模型（shared_ptr 持有，§9.1）已解决 `deleteLater` 痛点；桥只是让 Qt 侧对象继续用 Qt 的删除语义。 | 04 §10.4 #5 理由 |
-| 4 | 03 §2.2/§5：Qt 桥适配器（阶段 1 兼容层） | **采纳并定稿为本文档 §2–§3**：`CtQtEventSource`（Qt→CRISP 主路径）+ `postToQt`（CRISP→Qt 助手）+ 翻译器表。桥目标允许 moc/Qt 信号槽（AGENTS.md 例外）。 | M3 退出标准（§4.2）要求的落地形态 |
+| 4 | 03 §2.2/§5：Qt 桥适配器（阶段 1 兼容层） | **采纳并定稿为本文档 §2–§3**：`CtQtEventSource`（Qt→CRISP 主路径）+ `postToQt`（CRISP→Qt 助手）+ 翻译器表。桥目标零 moc/零构建期 C++ 生成（Rev 4 起）；Qt 信号槽不用于桥内部契约。 | M3 退出标准（§4.2）要求的落地形态 + AGENTS.md 原则 6 |
 | 5 | 04 §7.11 `injectEvent` 语义 | **无偏差**：保留为应用/桥接层手工注入备选通道（已裁定 #1）；本桥主路径为模板化源（§2.2）。 | §7.12 P2-A 方案 A 定稿 |
 | 6 | 04 §14 #8：等待模型（条件变量 vs 平台等待） | **M3 维持条件变量**：桥源 poll 经 `processEvents()` 泵 Qt，`CtEventLoop` 队列空时 `waitForEvent()` 条件变量阻塞。平台等待（`MsgWaitForMultipleObjectsEx` 等）标注 **M4 可选演进**（§2.4，不设计实现）。 | 裁定 #2 + 04 §14 #8 倾向 |
 | 7 | 嵌套 Qt 循环 / 实现 `QAbstractEventDispatcher` 完全接管 Qt 事件 | **M4 可选演进**（§2.4，只注明不设计）。 | 裁定 #2（零 ABI 风险优先） |

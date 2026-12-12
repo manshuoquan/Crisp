@@ -2,10 +2,12 @@
 
 // ui6_builder.h - UI6 declarative-UI generator public interface (tools/).
 //
-// The generator is a HOST tool (built with the project, run by CMake):
-// it parses a line-based .ui DSL and emits a native C++ header
-// (<Name>_ui_builder.h) that builds the described widget tree through the
-// EXISTING crisp::ui public APIs (no moc/qmake, no runtime DSL - U6-D1).
+// The generator is an OFFLINE HOST tool: a developer runs it manually; it
+// parses a line-based .ui DSL and emits a native C++ header
+// (<Name>_ui_builder.h) that is reviewed and committed as ordinary source.
+// CMake never runs it (no build-time code generation - U6-D1/D16). It builds
+// the described widget tree through the EXISTING crisp::ui public APIs
+// (no moc/qmake, no runtime DSL).
 //
 // Part of the CRISP project. Pure C++17, zero Qt/Win32 dependency.
 

@@ -1,6 +1,6 @@
 # CRISP 多线程子系统（crisp::thread）设计文档
 
-> 目标：用现代 C++（C++17）逐步替代 Qt 的多线程模块（`QThread`/`QThreadPool`/`QFuture`/`QtConcurrent`），作为事件系统 M2"执行侧"的延伸。
+> 目标：用现代 C++（C++17）实现自研多线程子系统，对标 `QThread`/`QThreadPool`/`QFuture`/`QtConcurrent`，作为事件系统 M2"执行侧"的延伸。
 
 ## 文档系列
 

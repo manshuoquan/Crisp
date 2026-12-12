@@ -6,14 +6,17 @@
 //   syntactic   - parseUi: window/layout/control/attrs/item structure,
 //                 duplicate-id + bad-identifier rejection;
 //   generation  - generateHeader determinism (two runs byte-identical),
-//                 the golden-sample header COMPILES and builds the tree
-//                 (structure/id/text/checked/items asserted).
+//                 the generated text matches the CHECKED-IN golden header
+//                 byte-for-byte (compilation is covered by the separate
+//                 ui6_golden_tests target).
 //
 // Hand-written test doubles, no mock framework (project rule). The test
 // TU compiles ui6_builder.cpp into itself (UI6_BUILDER_NO_MAIN) and brings
 // its own main() via the shared ui test harness.
 
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -27,7 +30,7 @@ using crisp::ui6::CtUi6Window;
 
 namespace {
 
-/// The golden sample (identical to tools/ui6_builder/golden_dialog.ui).
+/// The golden sample (identical to tools/ui6_builder/GoldenDialog.ui).
 const char* kGolden = R"ui(
 # golden_dialog.ui - golden sample.
 window "GoldenDialog" {
@@ -360,6 +363,32 @@ TEST_CASE(generator_output_is_byte_stable_golden)
     EXPECT_EQ(h.find("\r\n"), std::string::npos);
     EXPECT_EQ(h.find('\xEF'), std::string::npos);
     EXPECT_TRUE(!h.empty() && h.back() == '\n');
+}
+
+TEST_CASE(checked_in_golden_header_matches_offline_tool_output)
+{
+    // AGENTS.md principle 6: CMake never generates C++ at build time.
+    // The golden header is ordinary reviewed source; this guard rejects a
+    // stale copy when either the real .ui input or the offline tool changes.
+#ifndef UI6_GOLDEN_HEADER_PATH
+#error "UI6_GOLDEN_HEADER_PATH must be provided by CMake"
+#endif
+#ifndef UI6_GOLDEN_DSL_PATH
+#error "UI6_GOLDEN_DSL_PATH must be provided by CMake"
+#endif
+    std::ifstream headerInput(UI6_GOLDEN_HEADER_PATH, std::ios::binary);
+    std::ifstream dslInput(UI6_GOLDEN_DSL_PATH, std::ios::binary);
+    EXPECT_TRUE(headerInput.good());
+    EXPECT_TRUE(dslInput.good());
+
+    std::ostringstream headerBuffer;
+    std::ostringstream dslBuffer;
+    headerBuffer << headerInput.rdbuf();
+    dslBuffer << dslInput.rdbuf();
+
+    const CtUi6Window win =
+        parseUi(dslBuffer.str(), UI6_GOLDEN_DSL_PATH);
+    EXPECT_EQ(headerBuffer.str(), generateHeader(win));
 }
 
 } // namespace (anonymous)

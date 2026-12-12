@@ -65,8 +65,7 @@ if(Qt6_FOUND)
     add_subdirectory(examples/qt_bridge_demo)
 endif()
 
-# UI6 host generator (tools/): pure C++17, zero Qt/Win32. Added after the
-# libraries so its targets can reference crisp::ui (the golden integration
-# test links it) and after tests (the generation rule + the golden test
-# target live here).
+# UI6 offline host tool (tools/): pure C++17, zero Qt/Win32. Added after the
+# libraries/tests so its golden integration test can link crisp::ui. CMake
+# only compiles the checked-in golden header; no build-time code generation.
 add_subdirectory(tools/ui6_builder)

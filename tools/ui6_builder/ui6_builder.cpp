@@ -1,9 +1,11 @@
 // ui6_builder.cpp - UI6 declarative-UI generator (tools/, crisp::ui6).
 //
-// A pure C++17 HOST executable: parses a line-based .ui DSL and emits a
-// native C++ header (<Name>_ui_builder.h) that builds the described widget
-// tree through the EXISTING crisp::ui public APIs (no moc, no qmake, no
-// runtime DSL - U6-D1/D2). Three stages, each function <= 60 lines:
+// A pure C++17 OFFLINE HOST executable: a developer runs it manually; it
+// parses a line-based .ui DSL and emits a native C++ header that is audited
+// and committed as ordinary source. CMake never generates C++ at build time
+// (AGENTS principle 6, U6-D1/D16). The emitted code builds the widget tree
+// through the EXISTING crisp::ui public APIs (no moc, no qmake, no runtime
+// DSL). Three stages, each function <= 60 lines:
 //   lexical    - tokenize the normalized source;
 //   syntactic  - recursive-descent parser -> CtUi6Window;
 //   generation - deterministic header text from the parsed tree (U6-D8).
@@ -786,8 +788,8 @@ std::string readFile(const char* path) {
 }
 
 /// Write a whole file. Same RAII discipline as readFile: the handle is owned
-/// by a unique_ptr, and any short write / flush failure throws so the CMake
-/// generation rule sees a non-zero exit.
+/// by a unique_ptr, and any short write / flush failure throws so the offline
+/// tool exits non-zero and never leaves a half-written header.
 void writeFile(const std::string& path, const std::string& content) {
     const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(
         std::fopen(path.c_str(), "wb"), &std::fclose);
@@ -807,14 +809,8 @@ void writeFile(const std::string& path, const std::string& content) {
 
 } // namespace
 
-/// The host-generator entry point (U6-D1): reads a .ui file, generates the
-/// <Name>_ui_builder.h header and writes it into the OUTPUT DIRECTORY (the
-/// second argument; the CMake generation rule points it at the build tree).
-/// Any parse/generation error prints a message to stderr and exits
-/// non-zero (the build stops - the generator validates its own product,
-/// section 3.5 contract).
-/// NOTE: guarded by UI6_BUILDER_NO_MAIN so the unit-test target can compile
-/// this TU into itself and bring its own main() (the test harness).
+/// NOTE: main() is guarded by UI6_BUILDER_NO_MAIN so the unit-test target can
+/// compile this TU into itself and bring its own main() (the test harness).
 #ifndef UI6_BUILDER_NO_MAIN
 /// True when `path` looks like a header file (ends with ".h").
 bool hasHeaderSuffix(const std::string& path) {
@@ -831,12 +827,12 @@ std::string fileStem(const std::string& path) {
     return dot == std::string::npos ? name : name.substr(0, dot);
 }
 
-/// The host-generator entry point (U6-D1): reads a .ui file and writes the
-/// generated header. The second argument is EITHER a directory (the output
-/// name derives from the window name) OR a full .h path - the build rule
-/// passes the exact path, so the CMake OUTPUT can never diverge from the
-/// produced file. Any parse/generation error prints a message to stderr and
-/// exits non-zero (the generator validates its own product, section 3.5).
+/// The OFFLINE tool entry point (U6-D1/D16): reads a .ui file and writes the
+/// header for developer review. The second argument is EITHER a directory
+/// (the output name derives from the window name) OR a full .h path - the
+/// developer passes the exact path, so the committed file can never diverge
+/// from the declared window name. Any parse/generation error prints a
+/// message to stderr and exits non-zero (section 3.5 contract).
 int main(int argc, char** argv) {
     if (argc != 3) {
         std::fprintf(stderr,
@@ -853,8 +849,8 @@ int main(int argc, char** argv) {
         std::string outPath;
         if (hasHeaderSuffix(outArg)) {
             // An explicit path: verify the stem matches the window name,
-            // otherwise the CMake OUTPUT would silently differ from the
-            // produced header.
+            // otherwise the reviewed header would silently differ from the
+            // declared window.
             if (fileStem(outArg) != win.name + "_ui_builder") {
                 std::fprintf(stderr,
                              "ui6_builder: output '%s' does not match the "

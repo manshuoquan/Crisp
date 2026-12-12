@@ -13,7 +13,7 @@
 | `CtScrollBar` | 滚动条：水平/垂直、value/min/max/step、拖拽 thumb + `CtScrollChangedPayload`；**不做**滚动容器 | 设计 |
 | `CtComboBox` | 组合框：只读下拉，折叠态显示当前项，点击展开列表，选择发 `CtSelectionChangedPayload`；**不做**可编辑/滚动视图 | 设计 |
 | 新语义载荷 | `CtToggledPayload` / `CtScrollChangedPayload` / `CtSelectionChangedPayload`（`crisp::input`） | 设计 |
-| 声明式 UI 工具 | 轻量行式 .ui DSL → **编译期生成**原生 C++ 构建代码（无运行时解析、无 moc/qmake） | 设计 |
+| 声明式 UI 工具 | 轻量行式 .ui DSL → **离线辅助产出**原生 C++ 构建代码，经审计后作为普通源码提交（构建期零生成、无运行时解析、无 moc/qmake） | 设计 |
 
 ### 1.1 明确不做（Non-Goals）
 
@@ -21,7 +21,7 @@
 |------|------|
 | QStackedWidget / QTabWidget / 滚动容器（QScrollArea） | 03 §1：高级容器控件**暂不重写**（UI5+ 扩展；清单外不实现） |
 | 可编辑组合框（输入式 combo） | 03 §4.4 未列；UI6 只读下拉 |
-| 运行时 XML 解析 / QML 式解释器 | 03 §5 / `qt6-xml-ui-and-event-system.md` §1：uic 思路 = 编译期生成，非运行时解释 |
+| 运行时 XML 解析 / QML 式解释器 | 03 §5 / `qt6-xml-ui-and-event-system.md` §1：uic 思路 = 离线产出可审计 C++，非构建期生成、非运行时解释 |
 | 平台层改动 | UI6 纯核心层 `crisp::ui`（零 Qt/Win32 新增依赖） |
 
 ---
@@ -31,10 +31,10 @@
 | # | 草案 | 落地裁决 | 原因 |
 |---|------|----------|------|
 | 1 | 03 §1 高级容器"暂不重写" | UI6 **仍不重写**容器；只新增 3 个非容器扩展控件 | 保持范围纪律；滚动容器需复杂 hit-test/视口裁剪，非 UI6 可选范围 |
-| 2 | 03 未定声明式工具形态 | **独立 host 生成器**（`tools/ui6_builder/`，C++17 可执行）→ CMake 生成规则产 .h | 对齐"编译期生成"；行式 DSL 无解析器依赖（§4） |
+| 2 | 03 未定声明式工具形态 | **独立 host 离线工具**（`tools/ui6_builder/`，C++17 可执行）→ 产出经审计后提交的普通 C++ 头；CMake 只编译，不生成 | 对齐 AGENTS"无构建期代码生成"；行式 DSL 无解析器依赖（§4） |
 | 3 | 03 未列新语义载荷 | `CtToggledPayload`/`CtScrollChangedPayload`/`CtSelectionChangedPayload` 三个新载荷（`crisp::input`，CRISP_EVENT_TYPE） | UI6 控件语义事件需要（仿 UI4 §3.2） |
 | 4 | §3.2 轨道点击（thumb 外） | **不跳转**（no-op）——UI6 只做 thumb 拖拽，保持控件最小 | U6-D4 范围纪律；后续若需 page-on-track 再加 |
-| 5 | Qt uic 用 XML | **行式 DSL（非 XML）**：C++17 无第三方 XML 解析器；手写词法/递归下降解析器约 200 行即可，且有界可测 | 避免 XML 依赖与解析开销（03 原则：无运行期解析） |
+| 5 | Qt uic 用 XML | **行式 DSL（非 XML）**：C++17 无第三方 XML 解析器；手写词法/递归下降解析器约 200 行即可，且有界可测 | 避免 XML 依赖与运行期解析；工具仅离线使用 |
 
 ---
 
@@ -107,13 +107,13 @@ sizeHint：frame + 最长项文本 metrics + 箭头宽 kComboBoxArrowWidthPx=16 
 
 ### 3.5 声明式 UI 工具（CtUiBuilder）
 
-**形态裁决（开放问题 #2 定案）：独立 host 生成器 `tools/ui6_builder/ui6_builder.cpp`（C++17 可执行）**。
+**形态裁决（开放问题 #2 定案、rev.2 无构建期生成修正）：独立 host 离线工具 `tools/ui6_builder/ui6_builder.cpp`（C++17 可执行）**。
 
 - 输入：`.ui` 行式 DSL 文件（**UTF-8 无 BOM、LF 行尾**——输入归一化是"两次生成字节一致"验收的前置，见 §4）。
-- 输出：`<Name>_ui_builder.h`（生成到 build 目录）——**声明 + inline 构建函数**，调用既有 `CtWidgetBase::createWidget` / `CtBoxLayout::addWidget` / `CtFocusChain::add` / `setFocusable` / `setText` / `setChecked` / `addItem` 等 API。
-- CMake 集成：`add_custom_command`（生成规则，DEPENDS .ui 源）→ `target_include_directories` 加入 build 生成目录（生成头与 src/ 两个 include 目录）。
-- **无运行时解析**：生成物是纯 C++，.ui 只在构建期被生成器消费。
-- 生成器本体零 Qt/零 Win32，纯 C++17；行式 DSL 用**手写递归下降解析器**（有界、可测：词法单元 + 语法树 + 代码生成三段，各函数 ≤60 行）。
+- 输出：`<Name>_ui_builder.h`——**声明 + inline 构建函数**，调用既有 `CtWidgetBase::createWidget` / `CtBoxLayout::addWidget` / `CtFocusChain::add` / `setFocusable` / `setText` / `setChecked` / `addItem` 等 API。工具由开发者离线运行，产物经审计后作为普通 C++ 源码提交到仓库；golden 样例提交在 `tools/ui6_builder/GoldenDialog_ui_builder.h`。
+- CMake 集成：**无 `add_custom_command`、无 build 目录生成头**；`target_include_directories` 只包含源码目录，`ui6_builder_tests` 与 `ui6_golden_tests` 只编译已提交的普通源码头。
+- **无运行时解析、无构建期生成**：`.ui` 只在开发者主动运行离线工具时被消费；CMake/CTest 阶段不调用该工具。
+- 工具本体零 Qt/零 Win32，纯 C++17；行式 DSL 用**手写递归下降解析器**（有界、可测：词法单元 + 语法树 + 代码生成三段，各函数 ≤60 行）。
 - **生成代码命名规则（定稿）**：生成命名空间 `crisp::ui`；结构名 `<Name>_ui`（`CtMyDialogUi` 例：`Ct` + `<Name>` + `Ui`）；成员名 = DSL 标识符（lowerCamelCase，`name`/`enabled`/`ok`/`choice`）；DSL 标识符只允许 `[a-zA-Z_][a-zA-Z0-9_]*`，大写字母保留给窗口名（→ `Ct` + Name 前缀），其余强制 lowerCamelCase（生成器校验 + 拒绝非规范标识符）。
 
 **DSL 语法（定稿）**：
@@ -186,10 +186,10 @@ inline CtMyDialogUi buildMyDialogUi(
 ```
 
 > **契约**：
-> - 生成代码只调既有公共 API，无 moc/qmake、无宏魔法、无运行时 DSL；**不生成控件类型定义**（对齐原则 6：无 moc/qmake 式框架生成，生成物 = 手写等价的原生 C++）。
+> - 工具产出的源码只调既有公共 API，无 moc/qmake、无宏魔法、无运行时 DSL；**不生成控件类型定义**（对齐原则 6：构建期零生成，工具产物 = 经审计提交的手写等价原生 C++）。
 > - 布局 relayout 由**调用方**显式调用（对齐 UI4 §3.3：无 invalidate 递归）。
 > - 生成器保证单函数 ≤60 行：超长窗口拆多个 `buildXxxSubtree` inline 函数（生成器按子布局边界自动拆分）。
-> - 生成代码同样过代码审计（生成器对产出具做校验：未知控件名 / 重复 id / 保留字 id（`root`、`ui`、`parent`、C++ 关键字）→ **生成期报错退出非零**）。生成头**不再**放恒真 `static_assert`（恒真断言无防护价值，重复 id 由生成期非零退出保证）。
+> - 工具产出的源码同样过代码审计（工具对产出具做校验：未知控件名 / 重复 id / 保留字 id（`root`、`ui`、`parent`、C++ 关键字）→ **离线生成期报错退出非零**）。提交的头**不再**放恒真 `static_assert`（恒真断言无防护价值，重复 id 由离线工具非零退出保证）。
 > - 输入归一化（U6-D8）：UTF-8 无 BOM、LF、`#` 注释剥离、行尾空白裁剪、连续空行合并——保证同一 .ui 两次生成字节一致。
 
 ### 3.6 新控件 style 查询面与 sizeHint（UI5 开放问题 #7 落地）
@@ -226,14 +226,15 @@ virtual CtExtendedControlStyle extendedControlStyle(const CtWidgetBase& w) const
 | `tests/ui/test_ct_check_box.cpp` | 点击切换全路径（纯逻辑）、setChecked、disabled gate、CtToggledPayload、绘制像素（框/勾/文本）、零堆分配热路径 |
 | `tests/ui/test_ct_scroll_bar.cpp` | value 钳制、拖拽状态机（press/move/release 注入）、step 键、CtScrollChangedPayload、绘制像素 |
 | `tests/ui/test_ct_combo_box.cpp` | 展开/收起状态机（鼠标 + 键控 Arrow/Enter/Escape）、选择语义事件、currentIndex、绘制像素、焦点链参与（focusable + Tab 离开收起） |
-| `tests/ui/test_ui6_builder.cpp` | 生成器单元测试（词法/语法/生成三段）；DSL 黄金样例 → 生成头编译 + 构建控件树断言（结构/id/文本/checked/items） |
-| CMake 生成规则 | `add_custom_command` 生成 `<Name>_ui_builder.h` 到 build 目录，测试 TU include 编译 |
+| `tools/ui6_builder/test_ui6_builder.cpp` | 离线工具单元测试（词法/语法/生成三段）；DSL 黄金样例生成文本与已提交 `GoldenDialog_ui_builder.h` 字节一致 |
+| `tools/ui6_builder/test_golden_generated.cpp` | 已提交普通源码头编译 + 构建控件树断言（结构/id/文本/checked/items） |
+| CMake 编译规则 | 无 `add_custom_command`；只把已提交 `<Name>_ui_builder.h` 作为普通源码 include 并编译 |
 
 **验收（对齐 03 §5 风格）**：
 - 每个控件状态机**表驱动**纯逻辑测试（无平台）。
 - 语义事件载荷字段断言。
 - PixelBuffer 逐像素断言（绘制委托只经 style，P3——含 `extendedControlStyle` 分支）。
-- 生成器：同一 DSL 两次生成**字节一致**（确定性，U6-D8 输入归一化）；生成产物可编译、可构建完整树；非法 DSL（未知控件/重复 id）**生成期拒绝（退出非零）**。
+- 离线工具：同一 DSL 两次生成**字节一致**（确定性，U6-D8 输入归一化）；生成文本与已提交 golden 头**字节一致**；已提交头可编译、可构建完整树；非法 DSL（未知控件/重复 id）**离线生成期拒绝（退出非零）**；CMake 阶段不调用工具。
 - ctest 新增用例全部加入 `tests/ui/CMakeLists.txt`（`ui_tests` 扩展 + 生成器独立 target `ui6_builder_tests`）。
 
 ---
@@ -242,7 +243,7 @@ virtual CtExtendedControlStyle extendedControlStyle(const CtWidgetBase& w) const
 
 | 编号 | 裁决 | 结论（权威） | 依据/落点 |
 |------|------|-------------|----------|
-| U6-D1 | 声明式工具形态 | **独立 host 生成器（C++17）**，非模板宏 DSL | 03 §5 uic 思路；模板 DSL 难测试/难诊断；host 生成器可单测、可确定性复现 |
+| U6-D1 | 声明式工具形态 | **独立 host 离线工具（C++17）**，非模板宏 DSL；产物审计后提交，CMake 不生成 | 03 §5 uic 思路；模板 DSL 难测试/难诊断；离线工具可单测、可确定性复现；AGENTS 原则 6 禁止构建期生成 |
 | U6-D2 | DSL 语法 | **行式 DSL（非 XML）** | 无 XML 依赖；手写递归下降有界可测（约 200 行）；uic 用 XML 是 Qt 历史包袱 |
 | U6-D3 | DSL 属性面 | **首版仅 id/checked/items**；不做样式/几何/信号 DSL（生成器只建树不连线） | 对齐 UI4 owner 显式 relayout + UI5 setStyle 调用方 |
 | U6-D4 | 滚动容器 | **明确不做**（CtScrollBar 独立控件） | 03 §1 高级容器不重写；视口裁剪复杂，非可选范围 |
@@ -254,9 +255,10 @@ virtual CtExtendedControlStyle extendedControlStyle(const CtWidgetBase& w) const
 | U6-D11 | combo 展开态几何 | **展开时 `geometry()` 临时扩展为 头部+列表，收起还原**（`m_headerRect` 保存 owner 给的头部矩形）。理由：O4 路由是 `root->childAt()`，只有 combo 自身矩形覆盖下拉区时真实应用才能用鼠标选值；审查发现 §3.3 与 U6-D10 冲突，以此条统一 | 审查裁决 |
 | U6-D12 | checkbox 命中区 | **命中区 = 绘制框**（`boxRect()` 单点定义，paint/sizeHint/hit-test 共用），不再用 x<常量 的近似 | 审查发现点 padding 也切换、点框右半不切换 |
 | U6-D13 | style 层不得依赖控件 | 扩展控件尺寸常量下沉到中性头 `ct_extended_style_metrics.h`；`ct_style_basic.h` 不再 include 任何控件头 | 审查发现层次倒置 |
-| U6-D14 | 生成器输出定位 | 生成器接受**完整输出路径**并校验文件 stem 与 window 名一致；CMake 传精确路径，OUTPUT 不会与实际产物脱节 | 审查发现 CMake OUTPUT 由 .ui 文件名推得、工具却按 window 名写 |
+| U6-D14 | 工具输出定位 | 离线工具接受**完整输出路径**并校验文件 stem 与 window 名一致；开发者显式传精确路径，不依赖 CMake OUTPUT | 审查发现 CMake OUTPUT 由 .ui 文件名推得、工具却按 window 名写；rev.2 取消构建期生成 |
 | U6-D15 | 生成器无全局可变状态 | one-token pushback 收进 `CtUi6Lexer`（`take()`/`unread()`/`resetPushback()`），删除文件作用域 `g_unread` | style-guide 禁止全局可变状态 |
 | U6-D10 | combo 展开态命中测试边界 | 展开态 **不走 `localHitTest`**（drop 行在 combo 自身 rect 之外），直接 `childAt`；折叠态仍 `localHitTest + y < headerHeight()` | 编码期修正：先做局部命中会丢弃落在 rect 外的 drop 行点击（测试 `combo_mouse_click_opens_then_item_pick_commits` 暴露） |
+| U6-D16 | 构建期零代码生成（rev.2 修正） | 撤销 `add_custom_command`/build 生成头；golden 头作为普通源码提交；`ui6_builder_tests` 增加生成文本与已提交头字节一致性断言 | 用户指出"无代码生成"原则自相矛盾；AGENTS 原则 6 明确为"无构建期代码生成" |
 
 ---
 

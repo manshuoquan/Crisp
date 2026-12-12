@@ -1,10 +1,18 @@
 # CRISP UI 原生平台层：Wayland 原生 UI 平台层（A 方向）
 
-> 版本：**rev.2**（第二轮架构审查 REJECT → rev.2 完整修订，未实现）
-> 状态：`ARCH_PROPOSED_READY_FOR_REVIEW`；架构审查 PASS 后方可进入 W-UI1。
-> 权威前置：`AGENTS.md` 六原则；`docs/style-guide.md`；`docs/ui/16-native-ui-platform-layer.md` rev.3 D1–D10（`DEPLOYED_OK`，其中 **D9 为 golden trace fallback 机制权威**）；`docs/ui/13-rhi5-window-presentation.md` rev.6 §16–17（Linux X11/EGL 窗口 present，`DEPLOYED_OK`）；`docs/ui/06-ui3-architecture.md` §4.1；`docs/ui/09-ui3-o4-dual-run.md` **§2 固定语义序列 + §4 日志格式/golden**。
+> 版本：**rev.3**（rev.2 架构审查 PASS 后，按用户三项总体修正补齐，未实现）
+> 状态：`ARCH_PROPOSED_READY_FOR_REVIEW`；rev.3 架构复审 PASS 后方可进入 W-UI1。
+> 权威前置：`AGENTS.md` 六原则（rev.3 将原则 6 明确为"无构建期代码生成"）；`docs/style-guide.md`；`docs/ui/16-native-ui-platform-layer.md` rev.3 D1–D10（`DEPLOYED_OK`，其中 **D9 为 golden trace fallback 机制权威**）；`docs/ui/13-rhi5-window-presentation.md` rev.6 §16–17（Linux X11/EGL 窗口 present，`DEPLOYED_OK`）；`docs/ui/06-ui3-architecture.md` §4.1；`docs/ui/09-ui3-o4-dual-run.md` **§2 固定语义序列 + §4 日志格式/golden**。
 > 基线：Win32 原生 + Qt 宿主双模式、X11 原生 UI 平台层、Linux X11/EGL present 均已 `DEPLOYED_OK`。本提案**只新增** Wayland 平台实现，不改写上述历史决策。
 > **公共头增量完整计数为 4 处，全部源码兼容、既有调用点零改动**：① `CtKeySourceKind::kWaylandKeySym = 3`；② `CtGlContext::create(CtGlApi&, CtRhiError&, void* nativeDisplay = nullptr)`；③ `CtRenderDeviceGl::create(const CtRenderDeviceDesc&, CtRhiError&, void* nativeDisplay = nullptr)`；④ `CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`。Win32/EGL 派生 override 属**实现签名**，不计入公共头增量，见 D10 与 §4 完整清单。
+
+### rev.2 → rev.3 闭合表（三项总体修正）
+
+| 项 | 用户指出的问题 | rev.3 闭合位置与做法 |
+|---|---|---|
+| 1 | "替代 Qt"目标写在外面 | 本文不再把替代 Qt 作为阶段定位；根 `README.md` / `docs/status.md` / `docs/ui/README.md` / `docs/threading/README.md` / `docs/ui/16` 改为"对标/参考 Qt"的中性表述；长期动机仅保留在 `AGENTS.md` 与内部重写提案中。Qt 宿主只作为既有双跑基线继续并存。 |
+| 2 | "无代码生成"原则被自己打破 | 审计确认两处冲突：UI6 的 `add_custom_command` 构建期生成 C++ 头，以及 Qt 桥文档残留的 moc 例外。rev.3 撤销 UI6 构建期生成（golden 头作为普通源码提交并由真实 `.ui` 字节一致性测试锁定），同步清理 `docs/event-system/05` 的 moc/`Q_OBJECT`/`AUTOMOC ON` 契约；`AGENTS.md` 原则 6 明确为"无构建期代码生成"。Wayland 手写 `wl_interface` 是普通源码，不引入 `wayland-scanner`。见 §2 #6、D3、V10。 |
+| 3 | 闭合事件域与插件化是否冲突 | 裁定"域内闭合、源层可插拔"：宿主编译期固定 `CtEventSet`/dispatcher/trace schema；平台源（含 CMake 选择的平台实现）是源层插件，只翻译集合内载荷；新类型需宿主编译期扩展集合，二进制插件只能用预置通用载荷。见 D13、`docs/event-system/05` §3.2 契约 #5、V11。 |
 
 ### rev.1 → rev.2 闭合表（第二轮 REJECT 逐条闭合）
 
@@ -46,7 +54,7 @@
 1. **UI 平台层**（docs/ui/16）：窗口契约、输入映射、事件源、`CtEventLoop` 接入、X11/Qt 控件树双跑；
 2. **Linux 窗口 present**（docs/ui/13 §16–17）：不透明句柄 + generation、EGL 平台分支、surfaceless-first 回退、env 隔离。
 
-本阶段建立 Wayland 的**窗口 + 输入 + 事件源 + 共享时间锚点 + EGL wayland present**，与 X11/Qt/Win32 三条既有路径并存、互不替代。遵循 AGENTS「无代码生成」：核心协议用 libwayland 头的 `wl_interface`，xdg-shell 用本模块**完整手写**的接口表 + `wl_proxy_marshal_flags()`，不引入 `wayland-scanner` / `wayland-protocols` XML 生成步骤。
+本阶段建立 Wayland 的**窗口 + 输入 + 事件源 + 共享时间锚点 + EGL wayland present**，与 X11/Qt/Win32 三条既有路径并存、互不替代；Qt 宿主继续作为双跑基线使用，本提案不承载任何对外"替代 Qt"目标。遵循 AGENTS「无构建期代码生成」：核心协议用 libwayland 头的 `wl_interface`，xdg-shell 用本模块**完整手写**的接口表 + `wl_proxy_marshal_flags()`，不引入 `wayland-scanner` / `wayland-protocols` XML 生成步骤。
 
 ---
 
@@ -69,7 +77,7 @@
 
 | 项 | 理由 |
 |----|------|
-| wayland-scanner / wayland-protocols 代码生成 | AGENTS 硬约束；默认方案见 D3，替代方案仅列为开放问题 OQ1 |
+| wayland-scanner / wayland-protocols 构建期生成 | AGENTS 原则 6 硬约束；默认方案见 D3，替代方案仅列为开放问题 OQ1。UI6 历史构建期生成已在 rev.3 同步撤销（见 §2 #6） |
 | 第三套按键/按钮语义表 | 全部归一化后进入 `mapKeyToCt()` 与 `CtMouseButtons` |
 | 文本输入 / IME / 剪贴板 / DnD | 沿用 docs/ui/16 D12：text 字节不进双跑比较；本阶段 keysym 只映射语义 |
 | 多窗口 / 多屏 / DPI 缩放 | UI3 首版单窗口/单 UI 线程不变量（RHI6 present 多窗口辅助仅限同一 wl_display 的 surface 记录） |
@@ -86,7 +94,7 @@
 3. **所有权明确**：`CtPlatformWindowWayland` 独占 `wl_display*` / `wl_surface*` / xdg 对象 / `wl_egl_window*`；事件源与 EGL 只借用；POD 句柄带 magic + generation。
 4. **线程规则显式**：全部回调只在 UI 线程的 `wl_display_dispatch*()` 内触发；回调只写环形队列，不 push、不分配、不加锁（UI 线程亲和）。
 5. **零分配口径（与 docs/ui/16 一致）**：断言范围严格限定为“libwayland 回调写 ring → `mapWaylandMouse/mapWaylandKey` → `poll()` 排空 ring 至 payload 构造完成、**尚未调用 `CtQueue::push()`**”这一段；`CtQueue::push()` 内部 `std::deque` 首次插入可能分配，**明确不在零分配断言范围**。
-6. **无代码生成**：CMake 不含 `add_custom_command` 生成步骤；xdg-shell 接口手写；C++17；`.h/.cpp` 严格分离；公开 API 英文 Doxygen；`m_` / `s_` / `k` 命名；无裸 `new/delete`、无 C 风格 cast、不用 `std::filesystem`。
+6. **无构建期代码生成**：CMake 不生成 C++ 源码（AGENTS 原则 6 已同步澄清）；xdg-shell 接口手写并通过编译进普通 `.cpp` 的静态表落地；UI6 已撤销 `add_custom_command` 生成头，golden 头是经审计提交的普通源码；C++17；`.h/.cpp` 严格分离；公开 API 英文 Doxygen；`m_` / `s_` / `k` 命名；无裸 `new/delete`、无 C 风格 cast、不用 `std::filesystem`。
 
 ---
 
@@ -167,8 +175,9 @@
 
 公共头只出现 `void*` / `std::uintptr_t` / `std::uint32_t` / 项目自有枚举；mapper 只接收已归一化的 `std::uint32_t` keysym。
 
-### D3：无代码生成（完整 xdg-shell 槽表）
+### D3：无构建期代码生成（完整 xdg-shell 槽表）
 
+- **原则边界**：AGENTS 原则 6 禁止的是构建期由工具生成 C++ 源码（moc/qmake/`wayland-scanner`/`add_custom_command`），不是禁止开发者手写 ABI 表。本文的 `wl_interface` 数组是普通 C++ 静态常量，随 `ct_wayland_xdg_shell.cpp` 编译；没有输入 DSL/XML、没有生成器目标、没有 build 目录头产物，因此不构成代码生成。UI6 曾以 `add_custom_command` 生成头，rev.3 已撤销并改为已提交的普通源码头（见 §2 #6、V10）。
 - **核心协议**：`#include <wayland-client.h>` 提供的 `wl_registry` / `wl_compositor` / `wl_surface` / `wl_seat` / `wl_pointer` / `wl_keyboard` / `wl_callback` 接口表直接使用，不生成。
 - **xdg-shell**：`ct_wayland_xdg_shell.cpp` 内手写三张静态 `wl_interface`，**按 xdg-shell v6 协议完整列出所有 request/event 槽**，未用槽写真实 wire 签名占位，opcode 即数组下标，写死真实签名（`n`=new_id、`o`=object、`?o`=nullable object、`s`=string、`u`=uint、`i`=int、`a`=array）。`types` 数组留 `nullptr`：所有 `new_id` 调用由 `wl_proxy_marshal_flags(proxy, opcode, &targetInterface, flags, ...)` 显式传入接口，object 参数只写 id，wire 编码不变。
 
@@ -442,6 +451,14 @@
 
   UI job 把第 2 段的目标名替换为三个 UI 目标即可；两个 job 都保留 `--no-tests=error`。既有 `linux-gl` / `linux-gl-present` / `linux-ui-native` 的 X11 路径与 env 不变，三者互不替代；其现有 `grep -q '...' Test.log` / `! grep -q '...\*\*\*Skipped' Test.log` 门禁同口径，仅补 `***Not Run` 拒绝即完全对齐。
 - 两个 job 均显式 `defaults.run.shell: bash -eo pipefail {0}`。
+
+### D13：闭合事件域与平台插件边界（rev.3 裁定）
+
+- **结论：不冲突，但需要明确边界**。闭合 `CtEventSet<Ts...>` 管的是"域内有哪些强类型载荷、谁拥有分发与 trace schema"；插件化管的是"谁提供把原生事件翻译进该域的实现"。二者位于不同层，前者是宿主编译期契约，后者是源/适配器层的替换点。
+- **宿主所有权**：应用/宿主拥有 `CtEventSet`、`CtDispatcher<EventSet>`、`CtQueue<EventSet>`、trace schema 与线程亲和规则。集合在编译期固定；新增载荷必须由宿主扩展 `CtEventSet<Ts..., MyPayload>` 并重新实例化 dispatcher，`std::visit` 穷尽性仍在编译期校验（docs/event-system/05 §3.2 契约 #5）。
+- **平台源作为插件**：Win32/X11/Wayland/Qt 桥（含本提案中以 CMake 选项选择的平台实现）实现 `CtEventSource`，只把原生事件翻译成宿主集合内已声明的 `CtEvent<T>`；`CtWaylandEventSource<EventSet>` 因此不得声明自有 EventSet、不得在运行时追加载荷类型、不得跨集合下转型。平台差异通过 `CtPlatformWindow` / `CtEventSource` 接口和构造期注入（`CtWaylandBindings`、`nativeDisplay`）表达。
+- **二进制插件的边界**：当前阶段只支持链接期/CMake 选择的平台实现，不做运行时 `dlopen` 式事件类型扩展。若未来必须让二进制插件产生宿主未预知事件，宿主需先在集合内放置通用载荷（如 `CtQtEventPayload` 式 opaque 载荷 + 稳定 type key + 显式 trace/drop 通道），并接受该路径的类型检查从编译期退化为运行时校验；这属于宿主显式决策，不是平台源默认能力。
+- **禁止项**：运行时拼接 `std::variant`、插件私改 trace schema、`eventSetId()` 断言后跨集合 `static_cast`、以 `int` 事件码绕过 `CtEventTraits<T>`。Wayland 的 `kWaylandKeySym=3` 只是在既有 `CtKeyPayload` 内新增来源枚举，不改变闭合事件域。
 
 ---
 
@@ -892,7 +909,7 @@ private:
 
 | 编号 | 问题 | 建议处置 |
 |------|------|----------|
-| OQ1 | 是否改用 `wayland-scanner` 生成 xdg-shell | 默认拒绝（AGENTS 无代码生成）；仅作为审查备选，若采纳必须单独评审并更新 D3 完整槽表（含 `get_xdg_popup` 真实签名） |
+| OQ1 | 是否改用 `wayland-scanner` 生成 xdg-shell | 默认拒绝（AGENTS 原则 6：无构建期代码生成）；仅作为需要修改原则的独立提案，若采纳必须单独评审并更新 D3 完整槽表（含 `get_xdg_popup` 真实签名）。UI6 构建期生成已撤销，不构成先例 |
 | OQ2 | compositor 时间是否等于 `CLOCK_MONOTONIC` | 默认首事件建锚；单调快路径需 weston/真实 compositor 实测后再定 |
 | OQ3 | axis v5/v8 同序列双计 | 默认 per-axis “先到者胜”对称抑制 + frame/axis_stop/1000ms 定界；需用真实滚轮事件验证 |
 | OQ4 | 客户端主动 activation | 最小握手不含 `xdg_activation_v1`；当前仅观察 configure activated state |
@@ -917,18 +934,23 @@ private:
 | V6 | `dual_ui_wayland_compare` 通过（显式 `CRISP_UI_QT_HOST_ENABLED` 控制的逐字节比对或 golden fallback）；空日志 FATAL；Tab×2 序列与 `docs/ui/09 §2/§4` 同形 |
 | V7 | 代码审计无 `[MUST]`、架构审查 PASS、代码审查 PASS；无错误 annotation；xdg 三表 opcode 数量与 destroy 槽被单测锁定，`get_xdg_popup` 不把错误签名写成权威 |
 | V8 | 全部 job 无 `***Skipped` / `***Not Run` 误绿、无 `--no-tests=error` 假绿；零分配断言仅限 ring→mapper→drain-to-payload 区间；D5 写回与过滤规则被单测锁定；`ARCH_PROPOSED_READY_FOR_REVIEW` 与 `READY_FOR_REVIEW` 结尾标记就位 |
+| V9 | 根 `README.md`、`docs/status.md`、`docs/ui/README.md`、`docs/threading/README.md`、`docs/ui/16` 与本文 §0 均不再以"替代 Qt"为目标，统一为"对标/参考/基线"；内部长期动机只保留在 `AGENTS.md` 与内部重写提案 |
+| V10 | CMake/源码中无活跃构建期 C++ 生成：`grep -R -n -E '^[[:space:]]*(add_custom_command|qt_wrap_cpp)|AUTOMOC[[:space:]]+ON|wayland-scanner' --include=CMakeLists.txt --include='*.cmake' .` 为空，`grep -R -n '^[[:space:]]*Q_OBJECT' src tools --include='*.h' --include='*.cpp'` 为空；UI6 golden 头是已提交普通源码并由真实 `.ui` 字节一致性测试锁定；`configure_file` 仅生成 `CTestCustom.cmake`，不生成 C++ |
+| V11 | D13 与 `docs/event-system/05` §3.2 契约 #5 明确"域内闭合、源层可插拔"；平台源不得新增 EventSet 类型、不得跨集合下转型或运行时拼 variant |
 
 ---
 
 ## 12. 文档同步清单
 
-- 新建/替换本文件（17）为 **rev.2**，并在 `docs/ui/README.md` 文档系列表追加第 17 行索引（标注 rev.2）。
+- 替换本文件（17）为 **rev.3**，并在 `docs/ui/README.md` 文档系列表同步第 17 行索引（标注 rev.3 与三项总体修正）。
+- `AGENTS.md` 原则 6 改为"无构建期代码生成"；`docs/ui/10-ui6-architecture.md` 与 `tools/ui6_builder` 撤销 `add_custom_command` 生成头，golden 头作为已提交普通源码 + 字节一致性测试。
+- `docs/event-system/05-qt-bridge.md` §3.2 契约 #5 记录闭合事件域与平台/插件边界；本文 D13 引用该裁定。
 - `docs/ui/06-ui3-architecture.md` 追加「Wayland 原生平台实现」交叉引用，不改写 D1–D12。
 - `docs/ui/09-ui3-o4-dual-run.md` 追加 `dual_run_ui_wayland` / golden fallback 说明，明确引用 **§2 固定语义序列 + §4 日志格式/golden**，不写 §6。
 - `docs/ui/13-rhi5-window-presentation.md` 追加「A 方向 Wayland present」交叉引用，不改写 §16–17；补记三处默认参数与 `makeFrameForWindow` 的 display 注入链。
 - `docs/ui/16-native-ui-platform-layer.md` 追加「A 方向承接 X11」交叉引用，保持 `DEPLOYED_OK` 与 rev.3 历史表述；时间锚点字段改名与 `m_lastPlatformMs` 写回/过滤语义说明指向本文 D5；fallback 权威仍为本文引用的 docs/ui/16 D9 + `tests/ui/compare_ui_x11.cmake`。
 - `docs/portability/01` D7 保持 P1 不变量并追加交叉引用；`docs/portability/02` 追加 Wayland EGL 分支与显式 `nativeDisplay` 构造参数注入链说明。
-- `docs/status.md` 与根目录 `README.md` 同步状态；W-UI5 完成后回写 `DEPLOYED_OK`。
+- `docs/status.md` 与根目录 `README.md` 同步中性表述与状态；W-UI5 完成后回写 `DEPLOYED_OK`。
 
 ---
 

@@ -98,7 +98,7 @@ class CtTimerSource;    // 定时器源
 | Qt 头文件与 C++17 冲突 | Qt 6 官方支持 C++17；Qt 6.2 要求 C++17 | ✅ 无风险 |
 | **MinGW 8.1 的 `<filesystem>` bug** | GCC 8 libstdc++ 的 `fs_path.h` 缺 `operator!=`，`#include <filesystem>` 即编译失败 | ⚠️ **规避**：本项目暂不直接用 `std::filesystem`；用 Qt 路径 API（`QDir`/`QFileInfo`）或自研 `CtPath` 封装；后续升级 GCC ≥ 9 再启用 |
 | 混合 Qt（qmake 产物）与 CMake 工程 | 只要通过 CMake `find_package(Qt6)` 使用安装好的 Qt，无冲突 | ✅ CMake 是标准做法 |
-| moc 生成的代码与手写 C++ 共存 | moc 只是预处理器，产物是普通 .cpp，可被 CMake `AUTOMOC` 管理 | ✅ 无风险 |
+| moc 生成的代码与手写 C++ 共存 | 仅适用于阅读/集成外部 Qt 项目；CRISP 构建规则禁止 `AUTOMOC`/moc 生成 C++（AGENTS.md 原则 6） | ⚠️ 仅历史互操作背景，非本项目做法 |
 | C++20 特性在 MinGW 8.1 | `__cplusplus` 只到 201709L，concepts/ranges/协程不可用 | ⚠️ **锁定 C++17**，C++20 特性留待工具链升级 |
 | ABI 兼容 | 同一 MinGW 8.1 编译 Qt 和本项目，ABI 一致 | ✅ 无风险 |
 
