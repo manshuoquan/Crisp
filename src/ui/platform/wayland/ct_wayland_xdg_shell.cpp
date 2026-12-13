@@ -102,7 +102,7 @@ const wl_message kWmBaseRequests[] = {
 };
 const wl_message kWmBaseEvents[] = {{"ping", "u", nullptr}};
 const wl_interface kWmBaseInterface = {
-    "xdg_wm_base", 6, 4, kWmBaseRequests, 1, kWmBaseEvents, nullptr};
+    "xdg_wm_base", 6, 4, kWmBaseRequests, 1, kWmBaseEvents};
 
 const wl_message kSurfaceRequests[] = {
     {"destroy", "", nullptr},
@@ -112,7 +112,7 @@ const wl_message kSurfaceRequests[] = {
 };
 const wl_message kSurfaceEvents[] = {{"configure", "u", nullptr}};
 const wl_interface kXdgSurfaceInterface = {
-    "xdg_surface", 6, 4, kSurfaceRequests, 1, kSurfaceEvents, nullptr};
+    "xdg_surface", 6, 4, kSurfaceRequests, 1, kSurfaceEvents};
 
 const wl_message kToplevelRequests[] = {
     {"set_parent", "?o", nullptr},
@@ -137,7 +137,7 @@ const wl_message kToplevelEvents[] = {
     {"wm_capabilities", "a", nullptr},
 };
 const wl_interface kXdgToplevelInterface = {
-    "xdg_toplevel", 6, 14, kToplevelRequests, 4, kToplevelEvents, nullptr};
+    "xdg_toplevel", 6, 14, kToplevelRequests, 4, kToplevelEvents};
 
 // Wire-derived mirrors read the native table fields directly, so a drift in
 // name/signature/count is visible to the portable logic tests.
@@ -152,7 +152,7 @@ const CtXdgMessageInfo kWmBaseWireEventsInfo[] = {
 };
 const CtXdgInterfaceInfo kWmBaseWireInfo = {
     kWmBaseInterface.name, kWmBaseInterface.version, kWmBaseWireRequestsInfo,
-    static_cast<std::size_t>(kWmBaseInterface.request_count),
+    static_cast<std::size_t>(kWmBaseInterface.method_count),
     kWmBaseWireEventsInfo,
     static_cast<std::size_t>(kWmBaseInterface.event_count)};
 
@@ -168,7 +168,7 @@ const CtXdgMessageInfo kSurfaceWireEventsInfo[] = {
 const CtXdgInterfaceInfo kSurfaceWireInfo = {
     kXdgSurfaceInterface.name, kXdgSurfaceInterface.version,
     kSurfaceWireRequestsInfo,
-    static_cast<std::size_t>(kXdgSurfaceInterface.request_count),
+    static_cast<std::size_t>(kXdgSurfaceInterface.method_count),
     kSurfaceWireEventsInfo,
     static_cast<std::size_t>(kXdgSurfaceInterface.event_count)};
 
@@ -197,7 +197,7 @@ const CtXdgMessageInfo kToplevelWireEventsInfo[] = {
 const CtXdgInterfaceInfo kToplevelWireInfo = {
     kXdgToplevelInterface.name, kXdgToplevelInterface.version,
     kToplevelWireRequestsInfo,
-    static_cast<std::size_t>(kXdgToplevelInterface.request_count),
+    static_cast<std::size_t>(kXdgToplevelInterface.method_count),
     kToplevelWireEventsInfo,
     static_cast<std::size_t>(kXdgToplevelInterface.event_count)};
 
