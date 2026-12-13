@@ -1,5 +1,5 @@
-// ct_wayland_types.cpp - Wayland value helpers + registry/connection (W-UI1).
-// The ONLY TU in this layer that includes <wayland-client.h>.
+// ct_wayland_types.cpp - Wayland value helpers + registry/connection.
+// Native libwayland types stay inside guarded implementation TUs.
 
 #include "ct_wayland_types.h"
 
@@ -10,17 +10,21 @@
 #include <algorithm>
 #include <cstring>
 
+#include "ct_wayland_xdg_shell.h"
+
 namespace crisp::ui::wayland {
 namespace {
+
+constexpr std::uint32_t kXdgWmBaseMaxVersion = 6u;
 
 /// wl_registry global handler. `data` is the caller-owned CtWaylandConnection;
 /// no file-scope mutable state is used.
 void registryGlobal(void* data, wl_registry* registry, std::uint32_t name,
-                    const char* interface, std::uint32_t version) {
+                    const char* ifaceName, std::uint32_t version) {
     auto* connection = static_cast<CtWaylandConnection*>(data);
-    if (connection == nullptr || interface == nullptr)
+    if (connection == nullptr || ifaceName == nullptr)
         return;
-    if (std::strcmp(interface, "wl_compositor") == 0) {
+    if (std::strcmp(ifaceName, "wl_compositor") == 0) {
         // Bind the highest version both sides support; xdg-shell W-UI2 needs
         // compositor v6, never more than the local interface advertises.
         const std::uint32_t bound =
@@ -28,13 +32,23 @@ void registryGlobal(void* data, wl_registry* registry, std::uint32_t name,
                                   wl_compositor_interface.version));
         connection->m_compositor = wl_registry_bind(
             registry, name, &wl_compositor_interface, bound);
-    } else if (std::strcmp(interface, "wl_seat") == 0) {
+    } else if (std::strcmp(ifaceName, "wl_seat") == 0) {
         // W-UI3 needs pointer v8/v9 (axis_value120 / relative_direction), so
         // bind the highest locally advertised seat version, not a v5 cap.
         const std::uint32_t bound = std::min(
             version, static_cast<std::uint32_t>(wl_seat_interface.version));
         connection->m_seat =
             wl_registry_bind(registry, name, &wl_seat_interface, bound);
+    } else if (std::strcmp(ifaceName, "xdg_wm_base") == 0) {
+        // Hand-written v6 table; binding uses the same registry path as the
+        // core globals. Missing xdg_wm_base is a window-level degradation.
+        const std::uint32_t bound = std::min(version, kXdgWmBaseMaxVersion);
+        const auto* iface =
+            static_cast<const wl_interface*>(xdgWmBaseNativeInterface());
+        if (iface != nullptr) {
+            connection->m_xdgWmBase =
+                wl_registry_bind(registry, name, iface, bound);
+        }
     }
 }
 
@@ -91,6 +105,8 @@ bool connectWayland(CtWaylandConnection* out) noexcept {
 }
 
 void disconnectWayland(CtWaylandConnection& connection) noexcept {
+    destroyXdgWmBase(connection.m_xdgWmBase);
+    connection.m_xdgWmBase = nullptr;
     if (connection.m_seat != nullptr) {
         wl_seat_destroy(static_cast<wl_seat*>(connection.m_seat));
         connection.m_seat = nullptr;

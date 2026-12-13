@@ -66,11 +66,16 @@ elseif(CRISP_UI_X11 AND UNIX AND NOT APPLE)
 elseif(CRISP_UI_WAYLAND AND UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+    pkg_check_modules(WAYLAND_EGL REQUIRED IMPORTED_TARGET wayland-egl)
     target_sources(crisp_ui PRIVATE
+        ../platform/ct_wayland_window_handle.cpp
         platform/wayland/ct_wayland_types.cpp
-        platform/wayland/ct_wayland_mapper.cpp)
+        platform/wayland/ct_wayland_mapper.cpp
+        platform/wayland/ct_wayland_xdg_shell.cpp
+        platform/wayland/ct_platform_window_wayland.cpp)
     target_compile_definitions(crisp_ui PUBLIC CRISP_UI_WAYLAND)
-    target_link_libraries(crisp_ui PUBLIC PkgConfig::WAYLAND_CLIENT)
+    target_link_libraries(crisp_ui PUBLIC
+        PkgConfig::WAYLAND_CLIENT PkgConfig::WAYLAND_EGL)
 endif()
 
 target_include_directories(crisp_ui PUBLIC

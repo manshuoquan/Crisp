@@ -95,12 +95,14 @@ struct CtWaylandConnection final {
     void* m_display = nullptr;      ///< owned wl_display*
     void* m_compositor = nullptr;   ///< owned wl_compositor*
     void* m_seat = nullptr;         ///< owned wl_seat*
+    void* m_xdgWmBase = nullptr;    ///< owned xdg_wm_base* (W-UI2)
 };
 
-/// Connect to the default compositor and bind the core globals through the
-/// wl_registry listener. Returns false on any missing global; no partial
-/// connection is left behind. Allocation is allowed and the roundtrip may
-/// block on the compositor: setup path only, never on a hot path.
+/// Connect to the default compositor and bind the core globals (compositor +
+/// seat) through the wl_registry listener. xdg_wm_base is optional here and is
+/// checked as a window-level degradation in W-UI2. Returns false only on a
+/// missing core global; no partial connection is left behind. Allocation is
+/// allowed and the roundtrip may block: setup path, never a hot path.
 bool connectWayland(CtWaylandConnection* out) noexcept;
 
 /// Destroy bound globals and disconnect the display. Safe on a partial

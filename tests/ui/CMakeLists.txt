@@ -6,13 +6,23 @@
 # only does Core+Gui).
 find_package(Qt6 COMPONENTS Core Gui Widgets QUIET)
 
-# W-UI1: the Wayland mapper is a portable TU. When the Wayland platform is off
-# (e.g. Windows/headless CI) compile it directly into ui_tests so key/keysym
-# normalization is still covered; when it is on, crisp_ui already owns it.
+# W-UI1/W-UI2: these TUs stay logic-only when the native platform is off, so
+# key/keysym normalization, POD validation, xdg table locks and the degraded
+# window contract are covered on Windows/headless CI too. With Wayland on,
+# crisp_ui already owns every TU and linking it twice would be an error.
+if(CRISP_UI_WAYLAND AND UNIX AND NOT APPLE)
+    set(CRISP_UI_WAYLAND_ACTIVE ON)
+else()
+    set(CRISP_UI_WAYLAND_ACTIVE OFF)
+endif()
+
 set(UI_TEST_EXTRA_SOURCES)
-if(NOT CRISP_UI_WAYLAND)
+if(NOT CRISP_UI_WAYLAND_ACTIVE)
     list(APPEND UI_TEST_EXTRA_SOURCES
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_wayland_mapper.cpp)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../src/platform/ct_wayland_window_handle.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_wayland_mapper.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_wayland_xdg_shell.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_platform_window_wayland.cpp)
 endif()
 
 add_executable(ui_tests
@@ -28,6 +38,7 @@ add_executable(ui_tests
     test_ct_input_mapper.cpp     # UI3: mapper table-driven tests
     test_ct_time_anchor.cpp      # W-UI1: shared 32-bit time anchor tests
     test_ct_wayland_mapper.cpp   # W-UI1: portable keysym/key/mouse mapper
+    platform/test_wayland_platform.cpp # W-UI2: POD/xdg/window logic
     ${UI_TEST_EXTRA_SOURCES}
     test_ct_push_button.cpp      # UI4: button state machine + click
     test_ct_line_edit.cpp        # UI4: text editing + semantic events
@@ -125,6 +136,19 @@ if(CRISP_UI_X11 AND UNIX AND NOT APPLE)
     set_tests_properties(dual_ui_x11_compare PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         DEPENDS "${dual_ui_x11_deps}")
+endif()
+
+# W-UI2: native Wayland platform tests. The registered test is pure logic and
+# needs no compositor; input/axis/dual-run cases are added in W-UI3/W-UI4.
+if(CRISP_UI_WAYLAND_ACTIVE)
+    add_executable(ui3_wayland_platform_tests
+        platform/main.cpp
+        platform/test_wayland_platform.cpp)
+    target_include_directories(ui3_wayland_platform_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../event
+        ${CMAKE_CURRENT_SOURCE_DIR}/platform)
+    target_link_libraries(ui3_wayland_platform_tests PRIVATE crisp::ui crisp::event)
+    add_test(NAME ui3_wayland_platform_tests COMMAND ui3_wayland_platform_tests)
 endif()
 
 # ---------------------------------------------------------------------------

@@ -184,7 +184,7 @@
 
 - **原则边界**：AGENTS 原则 6 禁止的是构建期由工具生成 C++ 源码（moc/qmake/`wayland-scanner`/`add_custom_command`），不是禁止开发者手写 ABI 表。本文的 `wl_interface` 数组是普通 C++ 静态常量，随 `ct_wayland_xdg_shell.cpp` 编译；没有输入 DSL/XML、没有生成器目标、没有 build 目录头产物，因此不构成代码生成。UI6 曾以 `add_custom_command` 生成头，rev.3 已撤销并改为已提交的普通源码头（见 §2 #6、V10）。
 - **核心协议**：`#include <wayland-client.h>` 提供的 `wl_registry` / `wl_compositor` / `wl_surface` / `wl_seat` / `wl_pointer` / `wl_keyboard` / `wl_callback` 接口表直接使用，不生成。
-- **xdg-shell**：`ct_wayland_xdg_shell.cpp` 内手写三张静态 `wl_interface`，**按 xdg-shell v6 协议完整列出所有 request/event 槽**，未用槽写真实 wire 签名占位，opcode 即数组下标，写死真实签名（`n`=new_id、`o`=object、`?o`=nullable object、`s`=string、`u`=uint、`i`=int、`a`=array）。`types` 数组留 `nullptr`：所有 `new_id` 调用由 `wl_proxy_marshal_flags(proxy, opcode, &targetInterface, flags, ...)` 显式传入接口，object 参数只写 id，wire 编码不变。
+- **xdg-shell**：`ct_wayland_xdg_shell.cpp` 内手写三张静态 `wl_interface`，**按 xdg-shell v6 协议完整列出所有 request/event 槽**，未用槽写真实 wire 签名占位，opcode 即数组下标，写死真实签名（`n`=new_id、`o`=object、`?o`=nullable object、`s`=string、`u`=uint、`i`=int、`a`=array）。`types` 数组留 `nullptr`：所有 `new_id` 调用由真实五参 API `wl_proxy_marshal_flags(proxy, opcode, &targetInterface, version, flags, ...)` 显式传入接口，其中 `version` 取 `wl_proxy_get_version(proxy)`；object 参数只写 id，wire 编码不变。四参写法是错误伪签名，禁止复制。
 
   ```cpp
   // xdg_wm_base v6 — requests: destroy(0), create_positioner(1),
@@ -248,7 +248,7 @@
       "xdg_toplevel", 6, 14, kToplevelRequests, 4, kToplevelEvents, nullptr};
   ```
 
-- **destroy 语义写死**：`wl_proxy_destroy()` 只做本地 proxy 释放、**不发 wire**；要发送 destroy request 必须 `wl_proxy_marshal_flags(proxy, /*destroy opcode*/, nullptr, WL_MARSHAL_FLAG_DESTROY)`，该 flag 同时释放 proxy，之后**不得再** `wl_proxy_destroy()`。窗口析构按 `xdg_toplevel.destroy → xdg_surface.destroy → xdg_wm_base.destroy → 本地残留 wl_proxy_destroy()` 顺序执行。
+- **destroy 语义写死**：`wl_proxy_destroy()` 只做本地 proxy 释放、**不发 wire**；要发送 destroy request 必须调用真实五参 API `wl_proxy_marshal_flags(proxy, /*destroy opcode*/, nullptr, wl_proxy_get_version(proxy), WL_MARSHAL_FLAG_DESTROY)`，该 flag 同时释放 proxy，之后**不得再** `wl_proxy_destroy()`。`xdg_toplevel.destroy` 自 v5 起存在；proxy 版本 < 5 时只走本地 `wl_proxy_destroy()`，两条路径互斥。窗口析构按 `xdg_toplevel.destroy → xdg_surface.destroy → xdg_wm_base.destroy → 本地残留 wl_proxy_destroy()` 顺序执行。
 - `version` 由 `wl_proxy_get_version()` 读取；绑定时 `min(compositorVersion, 6)`，能力降级不误用高位 opcode。事件用 `wl_proxy_add_listener()` + 手写 dispatcher。
 - 不引入 `wayland-scanner`、`wayland-protocols` XML、任何 `add_custom_command`/`configure_file` 生成步骤；`wayland-protocols` 仅在 CI apt 列表出现以满足系统依赖，不参与构建（见 OQ1）。
 
