@@ -1,7 +1,7 @@
 # UI7-MVP 基础控件补齐（crisp::ui）架构规范
 
 > 版本：**rev.2**（rev.1 架构审查 REJECT → rev.2 完整修订；已按 rev.2 编码）
-> 状态：`IMPLEMENTED_READY_FOR_CI`；本地审计/审查/测试闭环完成，CI 全绿后回写 `DEPLOYED_OK`。
+> 状态：`DEPLOYED_OK`；本地审计/审查/测试闭环完成，`4756c81` 上 CI 13/13 全绿（CI/Portable/Quality #49）。
 > 权威前置：`AGENTS.md` 六原则；`docs/style-guide.md`；`docs/ui/03-rewrite-proposal.md` §1.2/§4.4/§4.5；`docs/ui/07-ui4-architecture.md` §3；`docs/ui/08-ui5-architecture.md` §5；`docs/ui/10-ui6-architecture.md` §1/§2/§3；`docs/ui/09-ui3-o4-dual-run.md` §2 固定语义序列 + §4 日志格式/golden。
 > 基线：UI1–UI6、O4、RHI1–RHI7、B-UI、A Linux GL present、W-UI1 均已 `DEPLOYED_OK` 或等效闭合。本提案**只做核心控件层增量**，不改写历史裁决，不引入平台依赖。
 > 口径：对齐 Qt Widgets 的**常用行为语义与 API 形状**，不追求源码级 API 兼容，不改变对外“对标/参考”表述。
@@ -390,4 +390,4 @@ private:
 
 ---
 
-IMPLEMENTED_READY_FOR_CI
+DEPLOYED_OK
