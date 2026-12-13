@@ -88,4 +88,5 @@ T 5 0
 
 - UI3 交付的 mapper 级交叉断言（`test_ct_input_mapper_qt.cpp`）与本次控件树级双跑构成完整的两级验证。
 - B-UI 阶段在 Linux/X11 上复用本文控件树双跑模型，新增 `dual_run_ui_x11` 与 `dual_ui_x11_compare`（`docs/ui/16` rev.3 `DEPLOYED_OK`）。
+- Wayland 原生阶段（W-UI4）复用同一模型，新增 `dual_run_ui_wayland` 与 `dual_ui_wayland_compare`：用 `mapWaylandMouse`/`mapWaylandKey` 合成消息驱动本文 §2 完整固定语义序列（含 Tab×2、UI7 控件，无 axis、无双击），产出 `ui_wayland.log`，按本文 §4 日志格式与 15 行 golden 校验；Qt host 开启时与 `ui_qt.log` 逐字节比对，关闭时 golden fallback（详见 `docs/ui/17` D11/D12）。
 - 后续（UI6/MT4）可选；UI 子系统主线（M1-M5 + 双跑）已闭环。

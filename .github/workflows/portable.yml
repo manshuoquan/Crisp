@@ -169,6 +169,98 @@ jobs:
           echo "=== Test.log tail ==="
           tail -n 80 Test.log || true
 
+  linux-wayland-ui:
+    name: Linux Wayland native UI (headless weston, no skip)
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    env:
+      XDG_RUNTIME_DIR: /tmp/crisp-wayland-runtime
+      WAYLAND_DISPLAY: crisp-wayland
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ \
+            libwayland-dev libxkbcommon-dev wayland-protocols \
+            libegl1-mesa-dev libgl1-mesa-dev weston
+
+      - name: Start headless weston compositor
+        run: |
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" \
+            > weston.log 2>&1 &
+          for i in $(seq 1 30); do
+            if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then break; fi
+            sleep 1
+          done
+          if [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
+            echo "::error::weston socket not ready" >&2
+            cat weston.log || true
+            exit 1
+          fi
+
+      - name: Configure Wayland UI platform
+        run: |
+          bash ci/ci_step.sh Configure cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCRISP_RHI_D3D11=OFF \
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_WAYLAND=ON \
+            -DCRISP_UI_X11=OFF \
+            -DCRISP_UI_QT_HOST_ENABLED=OFF
+
+      - name: Verify native Wayland test registration
+        run: |
+          echo "=== CRISP_UI_WAYLAND cache ==="
+          grep -q 'CRISP_UI_WAYLAND:BOOL=ON' build/CMakeCache.txt || {
+            echo "::error::CRISP_UI_WAYLAND was not enabled" >&2
+            exit 1
+          }
+          echo "=== ui CTestTestfile.cmake ==="
+          cat build/tests/ui/CTestTestfile.cmake || true
+          for target in ui3_wayland_platform_tests dual_run_ui_wayland dual_ui_wayland_compare; do
+            grep -q "$target" build/tests/ui/CTestTestfile.cmake || {
+              echo "::error::missing registered target: $target"
+              exit 1
+            }
+          done
+
+      - name: Build Wayland UI platform
+        run: bash ci/ci_step.sh Build cmake --build build --parallel 2
+
+      - name: Test with no-skip gate
+        run: |
+          bash ci/ci_step.sh Test ctest --test-dir build \
+            --output-on-failure --no-tests=error
+          LOG=Test.log
+          for target in ui3_wayland_platform_tests dual_run_ui_wayland dual_ui_wayland_compare; do
+            grep -q "$target" "$LOG" || {
+              echo "::error::target not present in $LOG: $target"
+              exit 1
+            }
+          done
+          if grep -Eq '\*\*\*Skipped|\*\*\*Not Run' "$LOG"; then
+            echo "::error::skipped or not-run test detected" >&2
+            exit 1
+          fi
+
+      - name: Dump Wayland dual-run logs on failure
+        if: failure()
+        run: |
+          echo "=== ui_wayland.log ==="
+          cat build/tests/ui/ui_wayland.log || true
+          echo "=== ui_qt.log ==="
+          cat build/tests/ui/ui_qt.log || true
+          echo "=== Test.log tail ==="
+          tail -n 100 Test.log || true
+          echo "=== weston.log tail ==="
+          tail -n 60 weston.log || true
+
   linux-gl-present:
     name: Linux GL X11 window present (xvfb, no skip)
     runs-on: ubuntu-22.04

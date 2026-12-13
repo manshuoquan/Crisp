@@ -32,7 +32,7 @@
 | 项 | REJECT 要点 | 闭合位置与做法 |
 |---|---|---|
 | P1-1 | D5 公式把 epoch 抵消 | D5/§5：`offset = m_steady - milliseconds(m_platformMs)`（锚点固定、base 不含 epoch），`ts = offset + milliseconds(eventMs + m_epoch·2^32)`；D11 单测断言回绕后相对未修正路径跳变约 `2^32 ms`；说明 `CtX11TimeAnchor.m_serverMs → m_platformMs` 兼容处理 |
-| P1-2 | golden/mapper 漏 Tab×2、引用错节 | W-UI1 显式加入 `src/ui/ct_input_mapper.cpp` 的 `case CtKeySourceKind::kWaylandKeySym:` 核心 TU 改动；`normalizeWaylandKeySym()` 保留 `0xff00+` 语义 keysym；OQ10/D11 驱动 `docs/ui/09 §2 + §4` 完整固定序列（Tab×2、无 axis），golden 6 行同形；fallback 引用 docs/ui/16 D9 / `compare_ui_x11.cmake` |
+| P1-2 | golden/mapper 漏 Tab×2、引用错节 | W-UI1 显式加入 `src/ui/ct_input_mapper.cpp` 的 `case CtKeySourceKind::kWaylandKeySym:` 核心 TU 改动；`normalizeWaylandKeySym()` 保留 `0xff00+` 语义 keysym；OQ10/D11 驱动 `docs/ui/09 §2 + §4` 完整固定序列（Tab×2、UI7 控件、无 axis），golden 为 §4 的 15 行同形；fallback 引用 docs/ui/16 D9 / `compare_ui_x11.cmake` |
 | P1-3 | EGL `wlDisplay` 凭空出现 | D1/D10/§4：事件源构造为 `CtWaylandEventSource(void* display, const CtWaylandBindings& bindings)`，display 走构造参数；GL device 创建前由窗口 `nativeDisplay()` 注入；新增 `CtWaylandBindings` POD（**不含 display**） |
 | P1-4 | 手写 `wl_interface` 只列用到的槽 | D3：三张表按 xdg-shell 协议完整列出所有 request/event 槽、写死真实 opcode/签名、含 destroy request；明确 `wl_proxy_destroy()` 仅本地释放；D11 纯逻辑单测锁定表内容 |
 | P1-5 | `Qt6_FOUND` FATAL 过宽、移动 find_package 多余 | D1（rev.2 修正落点）：不移动任何 `find_package`；意图门在该本地 `find_package(Qt6 ...)` 之后计算；仅显式同开才 FATAL；比较器用显式开关 |
@@ -400,7 +400,7 @@
   7. 分配计数（`tests/ui/platform/alloc_counter.h/.cpp` 全局 operator new hook，仅此 target 链接）：**只断言回调写 ring + mapper + ring drain 到 payload 入队前的路径**，`CtQueue::push()` 不在范围；
   8. 窗口契约（POD magic/generation 校验、configure→ack→commit 顺序、降级码、`nativeDisplay()` 返回与 `nativeHandle()->m_display` 同值）。
 
-- `dual_run_ui_wayland`：用 `mapWayland*` 产出 core payload 驱动同一 `CtUiDualModel`，**驱动 `docs/ui/09 §2 固定语义序列**（焦点进入 → 按钮单击 → Tab×2；无 axis、无双击），日志按 **§2 日志格式** `ui_wayland.log`，`C x y` / `E <len>` / `F <objectId>` 同形，timestamp/text 排除。golden 与 `docs/ui/09 §4` 一致：
+- `dual_run_ui_wayland`：用 `mapWayland*` 产出 core payload 驱动同一 `CtUiDualModel`，**驱动 `docs/ui/09 §2 固定语义序列**（焦点进入 → 按钮单击 → Tab×2 → UI7 控件；无 axis、无双击），日志按 **§2 日志格式** `ui_wayland.log`，`C x y` / `E <len>` / `F <objectId>` / `T <objectId> <state>` 同形，timestamp/text 排除。golden 与 `docs/ui/09 §4` 逐行一致（15 行）：
 
   ```
   F 4
@@ -409,6 +409,15 @@
   F 3
   F 3
   F 4
+  C 10 12
+  T 7 2
+  C 10 12
+  T 8 2
+  T 9 1
+  T 9 2
+  T 5 2
+  T 6 2
+  T 5 0
   ```
 
 - `dual_ui_wayland_compare`（`cmake -P compare_ui_wayland.cmake`，`-DCRISP_UI_QT_ENABLED=${CRISP_UI_QT_HOST_ENABLED}`）：显式 Qt host 开关为 ON 时与 `ui_qt.log` 逐字节比对；为 OFF 时用 `docs/ui/16` D9 所述 golden trace fallback 机制（与 `tests/ui/compare_ui_x11.cmake` 同构：空日志 FATAL、`DEPENDS` 保证顺序、忽略 stale `ui_qt.log`）。
@@ -914,7 +923,7 @@ private:
 | 目标 | 内容 |
 |------|------|
 | `ui3_wayland_platform_tests` | 纯逻辑：mapper/keysym 归一（含 Tab/F 键/方向键）、anchor/wrap 约 `2^32 ms` 跳变与 D5 写回/过滤、repeat 与 `repeat_info(0,0)`、ring 容量/溢出、xdg 三表锁定（使用到锁真实签名 / 未调用 `get_xdg_popup` 只锁槽位）、axis 三序列、限定范围 alloc counter、POD 与窗口契约 |
-| `dual_run_ui_wayland` | 同一 `CtUiDualModel` 产出 `ui_wayland.log`，驱动 `docs/ui/09 §2` 固定语义序列（Tab×2、无 axis），按 §4 日志格式记录 |
+| `dual_run_ui_wayland` | 同一 `CtUiDualModel` 产出 `ui_wayland.log`，驱动 `docs/ui/09 §2` 完整固定语义序列（焦点→单击→Tab×2→UI7 控件、无 axis、无双击），按 §4 日志格式与 15 行 golden 记录 |
 | `dual_ui_wayland_compare` | `-DCRISP_UI_QT_ENABLED=${CRISP_UI_QT_HOST_ENABLED}`；Qt 日志逐字节或 golden fallback（docs/ui/16 D9 + `compare_ui_x11.cmake` 同构）；空日志 FATAL |
 | `rhi_gl_wayland_present_tests` | 复用 `gl_present_main.cpp` / `SKIP_RETURN_CODE 77` / `headlessSkipped()`；P1–P6 + RHI6/RHI7 镜像用例，`EGL_PLATFORM=wayland` env 隔离；`makeFrameForWindow()` 注入 display |
 
@@ -930,7 +939,7 @@ private:
 | W-UI1 | `src/ui/platform/ct_time_anchor.*` + X11 等价迁移（`m_serverMs → m_platformMs`，可回退子步骤；`m_lastPlatformMs = eventMs` 每次必写、过滤规则对齐 inl:107-119）；registry/connection/mapper；`kWaylandKeySym=3`；**`src/ui/ct_input_mapper.cpp` 核心 TU 增加 `case CtKeySourceKind::kWaylandKeySym:` 完整表（Tab `0xff09`、F1–F12 `0xffbe…0xffc9`、方向 `0xff51…0xff54`、Enter/Backspace/Delete/Insert/Home/End/PageUp/PageDown/Escape/Space/CapsLock）**；`normalizeWaylandKeySym()` 保留 `0xff00+` | X11 既有测试字节等价；anchor/wrap `2^32 ms` 跳变与写回单测通过；mapper 表驱动含 Tab 通过 |
 | W-UI2 | 窗口/surface/xdg/EGL handle；display 走构造参数、`CtWaylandBindings` 不含 display；`m_display` 字段 + `nativeDisplay()` getter；懒创建 `wl_egl_window`；降级码；xdg 三表完整槽（含 `get_xdg_popup` 真实 `n?ooouii`）+ destroy 语义 | 窗口契约 + POD 校验单测；伪句柄拒绝；xdg 表 opcode 锁定单测通过 |
 | W-UI3 | event source/输入/activation/drop trace/ring `kCapacity`/对称 axis 抑制/auto-repeat 与 compositor 重复语义 | `ui3_wayland_platform_tests` 全绿；限定范围零分配断言通过 |
-| W-UI4 | `dual_run_ui_wayland`（`docs/ui/09 §2` 完整固定序列含 Tab×2、无 axis）+ `dual_ui_wayland_compare` + `linux-wayland-ui` job | 注册/非 skip/非 not-run 门禁全过；日志与 `docs/ui/09 §4` golden 一致 |
+| W-UI4 | `dual_run_ui_wayland`（`docs/ui/09 §2` 完整固定序列含 Tab×2、UI7 控件、无 axis）+ `dual_ui_wayland_compare` + `linux-wayland-ui` job | 注册/非 skip/非 not-run 门禁全过；日志与 `docs/ui/09 §4` 15 行 golden 一致 |
 | W-UI5 | `linux-gl-wayland-present` job + EGL present（显式 `nativeDisplay` 全链注入 + `makeFrameForWindow`）+ 文档回写 | 两新 job 全绿；审计/审查 PASS；状态改 `DEPLOYED_OK` |
 
 ---
@@ -948,7 +957,7 @@ private:
 | OQ7 | generation 计数溢出 | 64-bit atomic，实际不可达；文档标注不变量 |
 | OQ8 | X11 helper 迁移回归范围 | W-UI1 独立子步骤，失败即回退，不阻塞 Wayland 后续 |
 | OQ9 | weston headless 在 CI 的 socket 权限 | job 内 `XDG_RUNTIME_DIR` 700，失败 dump weston 日志 |
-| OQ10 | 无 Qt 时 golden trace 与新增 axis 序列差异 | **固定序列驱动 `docs/ui/09 §2` 全部步骤（焦点进入 → 单击 → Tab×2），不含 axis、不含双击**；golden 为 6 行 `F 4 / C 40 15 / F 4 / F 3 / F 3 / F 4`，与 §4 同形；fallback 机制按 docs/ui/16 D9 + `tests/ui/compare_ui_x11.cmake`，不引用 §6 |
+| OQ10 | 无 Qt 时 golden trace 与新增 axis 序列差异 | **固定序列驱动 `docs/ui/09 §2` 全部步骤（焦点进入 → 单击 → Tab×2 → UI7 控件），不含 axis、不含双击**；golden 为 §4 的 15 行（`F 4 / C 40 15 / F 4 / F 3 / F 3 / F 4 / C 10 12 / T 7 2 / C 10 12 / T 8 2 / T 9 1 / T 9 2 / T 5 2 / T 6 2 / T 5 0`），与 §4 逐行一致；fallback 机制按 docs/ui/16 D9 + `tests/ui/compare_ui_x11.cmake`，不引用 §6 |
 
 ---
 

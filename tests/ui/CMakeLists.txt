@@ -168,6 +168,44 @@ if(MINGW)
 endif()
 add_test(NAME ui3_wayland_platform_tests COMMAND ui3_wayland_platform_tests)
 
+# W-UI4: native Wayland widget-tree dual-run (docs/ui/17 D11/D12). Same
+# CtUiDualModel + fixed semantic sequence as the X11/Qt backends, mapped
+# through the portable Wayland mapper (synthetic messages - no compositor).
+# Registered on EVERY platform: with the native platform off the portable
+# mapper TUs are compiled into this binary (like ui3_wayland_platform_tests),
+# otherwise they come from crisp::ui.
+set(WAYLAND_DUAL_EXTRA_SOURCES)
+if(NOT CRISP_UI_WAYLAND_ACTIVE)
+    list(APPEND WAYLAND_DUAL_EXTRA_SOURCES ${UI_TEST_EXTRA_SOURCES})
+endif()
+add_executable(dual_run_ui_wayland
+    dual/dual_main_wayland.cpp
+    dual/ui_dual_driver.cpp
+    ${WAYLAND_DUAL_EXTRA_SOURCES})
+target_include_directories(dual_run_ui_wayland PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../event
+    ${CMAKE_CURRENT_SOURCE_DIR}/dual)
+target_link_libraries(dual_run_ui_wayland PRIVATE crisp::ui crisp::event)
+if(MINGW)
+    target_compile_options(dual_run_ui_wayland PRIVATE -O0)
+    target_link_options(dual_run_ui_wayland PRIVATE -mconsole)
+endif()
+add_test(NAME dual_run_ui_wayland COMMAND dual_run_ui_wayland --log=ui_wayland.log)
+
+# Always registered: the comparator falls back to the 15-line golden trace
+# when Qt6 is not configured, so the native path is never silently unchecked.
+add_test(NAME dual_ui_wayland_compare
+    COMMAND ${CMAKE_COMMAND}
+        -DCRISP_UI_QT_ENABLED=${CRISP_UI_QT_HOST_ENABLED}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/compare_ui_wayland.cmake)
+set(dual_ui_wayland_deps dual_run_ui_wayland)
+if(Qt6_FOUND AND CRISP_UI_QT_HOST_ENABLED)
+    list(APPEND dual_ui_wayland_deps dual_run_ui_qt)
+endif()
+set_tests_properties(dual_ui_wayland_compare PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    DEPENDS "${dual_ui_wayland_deps}")
+
 # ---------------------------------------------------------------------------
 # Widget-tree dual-run verification (UI3 O4: 控件树级完整双跑, §17). Two
 # executables drive the SAME widget tree + SAME semantic input sequence
