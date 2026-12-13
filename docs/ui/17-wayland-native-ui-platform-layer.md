@@ -1,7 +1,7 @@
 # CRISP UI 原生平台层：Wayland 原生 UI 平台层（A 方向）
 
-> 版本：**rev.3.1**（rev.3 架构PASS后落地 W-UI1：共享时间锚点 / X11 等价迁移 / registry-connection-mapper 骨架 / `kWaylandKeySym` 核心表）
-> 状态：`W_UI1_IMPLEMENTED_READY_FOR_W_UI2`；W-UI1 审计/审查 PASS 且本地 18/18，W-UI2–5 尚未编码，W-UI5 完成后回写 `DEPLOYED_OK`。
+> 版本：**rev.3.2**（rev.3.1 基础上修正 D3 的 `wl_proxy_marshal_flags` 真实五参 ABI，并完成 W-UI2 窗口/surface/xdg/EGL handle；W-UI1 已落地）
+> 状态：`W_UI2_IMPLEMENTED_READY_FOR_W_UI3`；W-UI1/W-UI2 审计/审查 PASS 且本地 18/18，W-UI3–5 尚未编码，W-UI5 完成后回写 `DEPLOYED_OK`。
 > 权威前置：`AGENTS.md` 六原则（rev.3 将原则 6 明确为"无构建期代码生成"）；`docs/style-guide.md`；`docs/ui/16-native-ui-platform-layer.md` rev.3 D1–D10（`DEPLOYED_OK`，其中 **D9 为 golden trace fallback 机制权威**）；`docs/ui/13-rhi5-window-presentation.md` rev.6 §16–17（Linux X11/EGL 窗口 present，`DEPLOYED_OK`）；`docs/ui/06-ui3-architecture.md` §4.1；`docs/ui/09-ui3-o4-dual-run.md` **§2 固定语义序列 + §4 日志格式/golden**。
 > 基线：Win32 原生 + Qt 宿主双模式、X11 原生 UI 平台层、Linux X11/EGL present 均已 `DEPLOYED_OK`。本提案**只新增** Wayland 平台实现，不改写上述历史决策。
 > **公共头增量完整计数为 4 处，全部源码兼容、既有调用点零改动**：① `CtKeySourceKind::kWaylandKeySym = 3`；② `CtGlContext::create(CtGlApi&, CtRhiError&, void* nativeDisplay = nullptr)`；③ `CtRenderDeviceGl::create(const CtRenderDeviceDesc&, CtRhiError&, void* nativeDisplay = nullptr)`；④ `CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`。Win32/EGL 派生 override 属**实现签名**，不计入公共头增量，见 D10 与 §4 完整清单。
