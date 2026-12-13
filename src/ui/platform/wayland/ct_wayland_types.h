@@ -28,9 +28,6 @@ enum class CtWaylandAxisSource : std::uint8_t {
     kUnknown = 0, kWheel = 1, kFinger = 2,
 };
 
-/// Unit carried by CtMousePayload after axis normalization.
-enum class CtWaylandAxisUnit : std::uint8_t { kPixel = 0, kStep120 = 1 };
-
 /// Per-axis state of one bounded axis sequence (frame/axis_stop delimited).
 struct CtWaylandAxisStep final {
     bool m_legacySeen = false;
@@ -73,6 +70,7 @@ struct CtWaylandMsg final {
     CtWaylandAxisSource axisSource = CtWaylandAxisSource::kUnknown;
     std::uint8_t axis = 0;
     std::uint32_t serial = 0;
+    bool isSelfRepeat = false; ///< injected by the source timer, not the compositor
 };
 
 /// Fixed-capacity ring written by callbacks and drained by poll().

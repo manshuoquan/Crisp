@@ -20,8 +20,10 @@ set(UI_TEST_EXTRA_SOURCES)
 if(NOT CRISP_UI_WAYLAND_ACTIVE)
     list(APPEND UI_TEST_EXTRA_SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/../../src/platform/ct_wayland_window_handle.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_wayland_types.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_wayland_mapper.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_wayland_xdg_shell.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_wayland_event_source.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui/platform/wayland/ct_platform_window_wayland.cpp)
 endif()
 
@@ -138,18 +140,33 @@ if(CRISP_UI_X11 AND UNIX AND NOT APPLE)
         DEPENDS "${dual_ui_x11_deps}")
 endif()
 
-# W-UI2: native Wayland platform tests. The registered test is pure logic and
-# needs no compositor; input/axis/dual-run cases are added in W-UI3/W-UI4.
-if(CRISP_UI_WAYLAND_ACTIVE)
-    add_executable(ui3_wayland_platform_tests
-        platform/main.cpp
-        platform/test_wayland_platform.cpp)
-    target_include_directories(ui3_wayland_platform_tests PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/../event
-        ${CMAKE_CURRENT_SOURCE_DIR}/platform)
-    target_link_libraries(ui3_wayland_platform_tests PRIVATE crisp::ui crisp::event)
-    add_test(NAME ui3_wayland_platform_tests COMMAND ui3_wayland_platform_tests)
+# W-UI2/W-UI3: native Wayland platform tests. Pure logic, no compositor
+# needed. Registered on EVERY platform so the zero-allocation gate always
+# runs; when the native platform is off, the portable TUs are compiled into
+# this binary, otherwise they come from crisp::ui. alloc_counter.cpp defines
+# global operator new hooks and is linked ONLY here (no other ui test binary
+# sees them).
+set(WAYLAND_TEST_EXTRA_SOURCES)
+if(NOT CRISP_UI_WAYLAND_ACTIVE)
+    list(APPEND WAYLAND_TEST_EXTRA_SOURCES ${UI_TEST_EXTRA_SOURCES})
 endif()
+add_executable(ui3_wayland_platform_tests
+    platform/main.cpp
+    platform/test_wayland_platform.cpp
+    platform/test_wayland_event_source.cpp
+    platform/alloc_counter.cpp
+    ${WAYLAND_TEST_EXTRA_SOURCES})
+target_include_directories(ui3_wayland_platform_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../event
+    ${CMAKE_CURRENT_SOURCE_DIR}/platform)
+target_link_libraries(ui3_wayland_platform_tests PRIVATE crisp::ui crisp::event)
+if(MINGW)
+    # crisp_ui's Win32 platform layer pulls the GUI subsystem; force a console
+    # subsystem so the test main() links (same as ui_tests).
+    target_compile_options(ui3_wayland_platform_tests PRIVATE -O0)
+    target_link_options(ui3_wayland_platform_tests PRIVATE -mconsole)
+endif()
+add_test(NAME ui3_wayland_platform_tests COMMAND ui3_wayland_platform_tests)
 
 # ---------------------------------------------------------------------------
 # Widget-tree dual-run verification (UI3 O4: 控件树级完整双跑, §17). Two

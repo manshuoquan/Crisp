@@ -47,6 +47,10 @@ CtPlatformWindowWayland::~CtPlatformWindowWayland() {
         if (auto* loop = crisp::event::CtEventLoop::current())
             loop->detachSource(m_eventSource);
     }
+    // Destroy the source (releasing borrowed pointer/keyboard proxies) before
+    // releaseNative() destroys the owning seat and display.
+    m_inputSource.reset();
+    m_eventSource.reset();
     releaseNative();
 }
 
@@ -99,12 +103,55 @@ bool CtPlatformWindowWayland::initializeNative(const char* title) noexcept {
         return false;
     }
 
+    // W-UI3: create the input source after all native objects exist. Failure
+    // is non-fatal for the window (input degrades, surface still works).
+    (void)initializeEventSource();
+
     wl_surface_commit(surface);
     return true;
 #else
     (void)title;
     return false;
 #endif // CRISP_UI_WAYLAND
+}
+
+bool CtPlatformWindowWayland::initializeEventSource() noexcept {
+#ifdef CRISP_UI_WAYLAND
+    void* pointer = nullptr;
+    void* keyboard = nullptr;
+    if (!acquireWaylandInputObjects(m_connection.m_seat, &pointer, &keyboard))
+        return false;
+
+    wayland::CtWaylandBindings bindings{};
+    bindings.m_seat = m_connection.m_seat;
+    bindings.m_pointer = pointer;
+    bindings.m_keyboard = keyboard;
+    bindings.m_xdgSurface = m_xdgSurface;
+    bindings.m_xdgToplevel = m_xdgToplevel;
+
+    auto source =
+        std::make_shared<CtWaylandEventSource<CtUiEventSet>>(m_display,
+                                                             bindings);
+    if (!source->attachNativeListeners()) {
+        // `source` owns the bindings; its destructor releases the borrowed
+        // proxies. Releasing here as well would double-destroy them.
+        return false;
+    }
+    source->setConfigureHandler(this, &applyConfigureThunk);
+    m_inputSource = source;
+    m_eventSource = source;
+    return true;
+#else
+    // Logic-only builds keep the degraded contract: no native source.
+    return false;
+#endif // CRISP_UI_WAYLAND
+}
+
+void CtPlatformWindowWayland::applyConfigureThunk(
+    void* data, std::uint32_t serial, int width, int height) noexcept {
+    auto* self = static_cast<CtPlatformWindowWayland*>(data);
+    if (self != nullptr)
+        self->applyConfigure(serial, width, height);
 }
 
 void CtPlatformWindowWayland::releaseNative() noexcept {
@@ -162,7 +209,7 @@ void CtPlatformWindowWayland::hide() noexcept {
 
 std::shared_ptr<crisp::event::CtEventSource>
 CtPlatformWindowWayland::eventSource() {
-    return m_eventSource; // populated by W-UI3
+    return m_eventSource;
 }
 
 bool CtPlatformWindowWayland::isNull() const noexcept {
@@ -171,11 +218,13 @@ bool CtPlatformWindowWayland::isNull() const noexcept {
 }
 
 bool CtPlatformWindowWayland::closeRequested() const noexcept {
-    return m_closeRequested;
+    // The source owns the close state once configured; fall back to the
+    // locally observed flag in logic-only builds where no source exists.
+    return m_inputSource ? m_inputSource->closeRequested() : m_closeRequested;
 }
 
 bool CtPlatformWindowWayland::isActive() const noexcept {
-    return m_activated;
+    return m_inputSource ? m_inputSource->isActive() : m_activated;
 }
 
 void* CtPlatformWindowWayland::nativeDisplay() const noexcept {
@@ -266,14 +315,37 @@ void CtPlatformWindowWayland::recordCall(CtWaylandWindowOp op) noexcept {
     m_callLog.push(op);
 }
 
+void CtPlatformWindowWayland::enqueueToSource(
+    const wayland::CtWaylandMsg& msg) noexcept {
+    if (m_inputSource)
+        m_inputSource->enqueueNativeMessage(msg);
+}
+
 void CtPlatformWindowWayland::handleWmBasePing(void*, std::uint32_t) noexcept {}
 
-void CtPlatformWindowWayland::handleSurfaceConfigure(void* data,
-                                                     std::uint32_t serial) noexcept {
+void CtPlatformWindowWayland::handleSurfaceConfigure(
+    void* data, std::uint32_t serial) noexcept {
     auto* self = static_cast<CtPlatformWindowWayland*>(data);
-    if (self != nullptr)
+    if (self == nullptr)
+        return;
+    if (self->m_inputSource == nullptr) {
+        // Input degraded (no seat pointer/keyboard): the surface must still
+        // ack + resize + commit or it can never map. Fall back to the direct
+        // W-UI2 configure path in that case.
+        self->m_activated = self->m_pendingActivated; // keep isActive() honest
         self->applyConfigure(serial, self->m_pendingWidth,
                              self->m_pendingHeight);
+        return;
+    }
+    // Callbacks only enqueue. The configure is applied by the source's
+    // configure handler during poll() (D8/D9 ordering).
+    wayland::CtWaylandMsg msg;
+    msg.type = wayland::CtWaylandMsgType::kConfigure;
+    msg.serial = serial;
+    msg.x = self->m_pendingWidth;
+    msg.y = self->m_pendingHeight;
+    msg.state = self->m_pendingActivated ? 1u : 0u;
+    self->enqueueToSource(msg);
 }
 
 void CtPlatformWindowWayland::handleToplevelConfigure(
@@ -284,17 +356,21 @@ void CtPlatformWindowWayland::handleToplevelConfigure(
         return;
     self->m_pendingWidth = width > 0 ? width : self->m_width;
     self->m_pendingHeight = height > 0 ? height : self->m_height;
-    self->m_activated = false;
+    self->m_pendingActivated = false;
     for (std::size_t i = 0; i < stateCount; ++i) {
         if (states[i] == kXdgToplevelStateActivated)
-            self->m_activated = true;
+            self->m_pendingActivated = true;
     }
 }
 
 void CtPlatformWindowWayland::handleToplevelClose(void* data) noexcept {
     auto* self = static_cast<CtPlatformWindowWayland*>(data);
-    if (self != nullptr)
-        self->m_closeRequested = true;
+    if (self == nullptr)
+        return;
+    self->m_closeRequested = true;
+    wayland::CtWaylandMsg msg;
+    msg.type = wayland::CtWaylandMsgType::kClose;
+    self->enqueueToSource(msg);
 }
 
 } // namespace crisp::ui

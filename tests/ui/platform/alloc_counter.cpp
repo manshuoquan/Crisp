@@ -1,4 +1,4 @@
-// alloc_counter.cpp - global allocation counting (B-UI2).
+// alloc_counter.cpp - global allocation counting (B-UI2 / W-UI3).
 
 #include "alloc_counter.h"
 
@@ -41,6 +41,10 @@ void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
+// Over-aligned overloads use posix_memalign on POSIX. MinGW-w64 has no
+// posix_memalign; the runtime-provided aligned operators are used there
+// instead (the scoped Wayland/X11 hot paths contain no over-aligned types).
+#ifndef _WIN32
 void* operator new(std::size_t size, std::align_val_t alignment) {
     if (crisp::test::g_counting.load(std::memory_order_relaxed))
         crisp::test::g_allocCount.fetch_add(1, std::memory_order_relaxed);
@@ -62,3 +66,4 @@ void operator delete(void* p, std::size_t, std::align_val_t) noexcept {
 void operator delete[](void* p, std::size_t, std::align_val_t) noexcept {
     std::free(p);
 }
+#endif // _WIN32

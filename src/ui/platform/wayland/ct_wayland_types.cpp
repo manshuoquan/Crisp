@@ -1,7 +1,36 @@
 // ct_wayland_types.cpp - Wayland value helpers + registry/connection.
-// Native libwayland types stay inside guarded implementation TUs.
+// Native libwayland types stay inside guarded implementation TUs. The ring
+// helpers below are portable and are always compiled so logic-only test
+// binaries can link the W-UI3 event source without libwayland.
 
 #include "ct_wayland_types.h"
+
+namespace crisp::ui::wayland {
+
+void CtWaylandMsgRing::push(const CtWaylandMsg& msg) noexcept {
+    if ((m_tail + 1u) % kCapacity == m_head) {
+        ++m_dropped;
+        return;
+    }
+    m_ring[m_tail] = msg;
+    m_tail = (m_tail + 1u) % kCapacity;
+}
+
+bool CtWaylandMsgRing::pop(CtWaylandMsg* out) noexcept {
+    if (m_head == m_tail)
+        return false;
+    if (out != nullptr)
+        *out = m_ring[m_head];
+    m_head = (m_head + 1u) % kCapacity;
+    return true;
+}
+
+void CtWaylandMsgRing::clear() noexcept {
+    m_head = 0;
+    m_tail = 0;
+}
+
+} // namespace crisp::ui::wayland
 
 #ifdef CRISP_UI_WAYLAND
 
@@ -55,29 +84,6 @@ void registryGlobal(void* data, wl_registry* registry, std::uint32_t name,
 const wl_registry_listener kRegistryListener = {registryGlobal, nullptr};
 
 } // namespace
-
-void CtWaylandMsgRing::push(const CtWaylandMsg& msg) noexcept {
-    if ((m_tail + 1u) % kCapacity == m_head) {
-        ++m_dropped;
-        return;
-    }
-    m_ring[m_tail] = msg;
-    m_tail = (m_tail + 1u) % kCapacity;
-}
-
-bool CtWaylandMsgRing::pop(CtWaylandMsg* out) noexcept {
-    if (m_head == m_tail)
-        return false;
-    if (out != nullptr)
-        *out = m_ring[m_head];
-    m_head = (m_head + 1u) % kCapacity;
-    return true;
-}
-
-void CtWaylandMsgRing::clear() noexcept {
-    m_head = 0;
-    m_tail = 0;
-}
 
 bool connectWayland(CtWaylandConnection* out) noexcept {
     if (out == nullptr)

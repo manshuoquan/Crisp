@@ -1,10 +1,10 @@
 # CRISP UI 原生平台层：Wayland 原生 UI 平台层（A 方向）
 
 > 版本：**rev.3.2**（rev.3.1 基础上修正 D3 的 `wl_proxy_marshal_flags` 真实五参 ABI，并完成 W-UI2 窗口/surface/xdg/EGL handle；W-UI1 已落地）
-> 状态：`W_UI2_IMPLEMENTED_READY_FOR_W_UI3`；W-UI1/W-UI2 审计/审查 PASS 且本地 18/18，W-UI3–5 尚未编码，W-UI5 完成后回写 `DEPLOYED_OK`。
+> 状态：`W_UI3_IMPLEMENTED_READY_FOR_W_UI4`；W-UI1/W-UI2 审计/审查 PASS，W-UI3 事件源/输入语义已编码且本地 `ui3_wayland_platform_tests` 全绿（限定范围零分配断言通过），待审计/审查闭环；W-UI4–5 尚未编码，W-UI5 完成后回写 `DEPLOYED_OK`。
 > 权威前置：`AGENTS.md` 六原则（rev.3 将原则 6 明确为"无构建期代码生成"）；`docs/style-guide.md`；`docs/ui/16-native-ui-platform-layer.md` rev.3 D1–D10（`DEPLOYED_OK`，其中 **D9 为 golden trace fallback 机制权威**）；`docs/ui/13-rhi5-window-presentation.md` rev.6 §16–17（Linux X11/EGL 窗口 present，`DEPLOYED_OK`）；`docs/ui/06-ui3-architecture.md` §4.1；`docs/ui/09-ui3-o4-dual-run.md` **§2 固定语义序列 + §4 日志格式/golden**。
 > 基线：Win32 原生 + Qt 宿主双模式、X11 原生 UI 平台层、Linux X11/EGL present 均已 `DEPLOYED_OK`。本提案**只新增** Wayland 平台实现，不改写上述历史决策。
-> **公共头增量完整计数为 4 处，全部源码兼容、既有调用点零改动**：① `CtKeySourceKind::kWaylandKeySym = 3`；② `CtGlContext::create(CtGlApi&, CtRhiError&, void* nativeDisplay = nullptr)`；③ `CtRenderDeviceGl::create(const CtRenderDeviceDesc&, CtRhiError&, void* nativeDisplay = nullptr)`；④ `CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`。Win32/EGL 派生 override 属**实现签名**，不计入公共头增量，见 D10 与 §4 完整清单。
+> **公共头增量完整计数为 6 处，全部源码兼容、既有调用点零改动**：① `CtKeySourceKind::kWaylandKeySym = 3`；② `CtGlContext::create(CtGlApi&, CtRhiError&, void* nativeDisplay = nullptr)`；③ `CtRenderDeviceGl::create(const CtRenderDeviceDesc&, CtRhiError&, void* nativeDisplay = nullptr)`；④ `CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`；⑤ `src/event/ct_input.h` 增 `CtMouseScrollUnit { kPixel, kStep120 }`；⑥ `src/event/ct_mouse_payload.h` 增 `scrollDeltaX/scrollDeltaY/scrollUnit`（带默认值，旧聚合初始化调用点零改动）。Win32/EGL 派生 override 属**实现签名**，`CtWaylandMsg::isSelfRepeat` 等平台内部 POD 字段不对外暴露，二者均不计入公共头增量，见 D10 与 §4 完整清单。**当前 W-UI3 已落地 ①⑤⑥；②③④（三处 `nativeDisplay` 默认参数）属 W-UI5 交付，届时计入完整 6 处。**
 
 ### rev.2 → rev.3 闭合表（三项总体修正）
 
@@ -268,17 +268,21 @@
   3. **每次带时间戳事件处理完，无条件执行 `m_lastPlatformMs = eventMs`**（包括 `eventMs == 0`、包括发生回绕的那一次）；不允许出现“本地变量存了但没写回锚点”的断点。
   4. `deactivate()` 不重置 `m_anchored`；仅 `setTimeAnchorForTest()` 可显式重设锚点，供单测确定性注入。
 
-- **调用者过滤规则逐字对齐 `src/ui/platform/x11/ct_x11_event_source.inl:107-119`**：只有携带 compositor/server 时间戳的消息类型才调用 `notePlatformTime()`；`kConfigure` / `kClose` / `kKeymap` / `kRepeatInfo` / `kOther` 不携带时间戳，必须排除，其余类型（含 `time==0`）一律进入锚点更新：
+- **调用者过滤规则对齐 `src/ui/platform/x11/ct_x11_event_source.inl:107-119`**：只有携带 compositor/server 时间戳的消息类型才调用 `notePlatformTime()`；`kConfigure` / `kClose` / `kKeymap` / `kRepeatInfo` / `kOther` 不携带时间戳，必须排除；Wayland 的 `kFrame` / `kEnter` / `kLeave` / `kAxisValue120` 在 wire 上同样**没有 time 参数**（默认 0 不是真实时间，若进入锚点会伪造 2^32 跳变），同样排除；其余类型（含 `time==0`）一律进入锚点更新：
 
   ```cpp
-  // Wayland: kConfigure/kClose/kKeymap/kRepeatInfo/kOther carry no time.
-  // time == 0 is a LEGAL value after a 32-bit wrap: it must NOT skip wrap
-  // detection nor the unconditional m_lastPlatformMs = eventMs write-back.
+  // Wayland: these types carry NO compositor timestamp in the wire protocol.
+  // time == 0 on a timestamped type is a LEGAL post-wrap value: it must NOT
+  // skip wrap detection nor the unconditional m_lastPlatformMs write-back.
   if (msg.type != wayland::CtWaylandMsgType::kConfigure &&
       msg.type != wayland::CtWaylandMsgType::kClose &&
       msg.type != wayland::CtWaylandMsgType::kKeymap &&
       msg.type != wayland::CtWaylandMsgType::kRepeatInfo &&
-      msg.type != wayland::CtWaylandMsgType::kOther) {
+      msg.type != wayland::CtWaylandMsgType::kOther &&
+      msg.type != wayland::CtWaylandMsgType::kFrame &&
+      msg.type != wayland::CtWaylandMsgType::kEnter &&
+      msg.type != wayland::CtWaylandMsgType::kLeave &&
+      msg.type != wayland::CtWaylandMsgType::kAxisValue120) {
       notePlatformTime(m_anchor, msg.time);
   }
   ```
@@ -325,12 +329,12 @@
 - 新增 `CtWaylandAxisSequence` 状态（定义见 §4）：按 `frame` / `axis_stop` 定界，**per-axis** 维护 `m_legacySeen` / `m_value120Seen` / `m_lastTime`；自上一事件起 **1000ms 有界超时**也强制结束序列（覆盖缺 `axis_stop` 的 compositor）。
 - **抑制规则对到达顺序对称**：同一序列同一轴，若先见 value120 则忽略后续 legacy `axis`；若先见 legacy 则忽略后续 value120；不因到达先后改变胜者判定。`frame`/`axis_stop`/超时结束序列时清 seen 标志，下一序列重新判定。
 - `CtWaylandMsgType` 增加 `kFrame`（用于 `wl_pointer.frame`），事件源在 `poll()` 中据此推进序列状态。
-- `axis_source == kWheel` → 离散档语义；`kFinger` → 连续像素语义；未知源按像素处理。归一化结果用 `CtWaylandAxisUnit { kPixel, kStep120 }` 标记并写入 `CtMousePayload` 滚动字段。
+- `axis_source == kWheel` → 离散档语义；`kFinger` → 连续像素语义；未知源按像素处理。归一化结果用核心类型 `crisp::input::CtMouseScrollUnit { kPixel, kStep120 }` 标记并写入 `CtMousePayload` 的 `scrollDeltaX/scrollDeltaY/scrollUnit` 字段（非 axis 鼠标事件这三个字段保持零/默认 `kPixel`）。
 
 ### D8：事件源与轮询
 
 - libwayland 回调驱动：注册表绑定 `wl_compositor` / `wl_seat` / `xdg_wm_base`；窗口把 seat/pointer/keyboard/xdg_surface/xdg_toplevel 填入 `CtWaylandBindings`，并把 `m_nativeHandle.m_display`（`wl_display*`）**作为独立构造参数**传给 `CtWaylandEventSource(void* display, const CtWaylandBindings& bindings)`；**display 走构造参数，`CtWaylandBindings` 不含 display 字段**。`xdg_surface.configure` / `xdg_toplevel.close` 注册监听器。**回调只做一件事**：把 `CtWaylandMsg` 写入 `CtWaylandMsgRing::kCapacity = 256` 环形队列（不 push、不分配、不加锁）。
-- `CtWaylandEventSource<EventSet>::poll()` 顺序：①守卫 `m_active && m_display != nullptr`；②断言 `queue.eventSetId() == CtTypeKey<EventSet>::value()`（失败 assert + return）；③回放激活期固定容量缓存并上报丢弃计数；④`wl_display_flush()` → `wl_display_get_fd()` + POSIX `poll(fd, POLLIN, 0)` → `wl_display_dispatch_pending()`（必要时 `wl_display_dispatch()` 读 fd）→ 再 `flush()`；⑤排空 ring，按 D5 过滤调用 `notePlatformTime()`，再 `advanceAxisSequence()` / `mapWaylandMouse/mapWaylandKey` → `CtInputMapperResult` → `std::visit` → `static_cast<CtQueue<EventSet>&>(queue).push(broadcast, CtEvent<T>(kSystem, payload))`（签名逐字对齐 X11/Win32，空 `weak_ptr` 广播）；⑥未知 key / 激活丢弃 / 环形溢出 → `recordAsyncDrop()`。**步骤⑤的 `push()` 不计入零分配断言**（见 §2 口径）。
+- `CtWaylandEventSource<EventSet>::poll()` 顺序：①守卫 `m_active && m_display != nullptr`；②断言 `queue.eventSetId() == CtTypeKey<EventSet>::value()`（失败 assert + return）；③回放激活期固定容量缓存并上报丢弃计数；③′自研 `fireDueRepeats()` 在 pump 之前注入重复（携带 `CtWaylandMsg::isSelfRepeat`，保证 compositor 同批 release 不会把自研 repeat 误判为首次 press、不重开定时器）；④`wl_display_flush()` → `wl_display_get_fd()` + POSIX `poll(fd, POLLIN, 0)` → `wl_display_dispatch_pending()`（必要时 `wl_display_dispatch()` 读 fd）→ 再 `flush()`；⑤排空 ring，按 D5 过滤调用 `notePlatformTime()`，再 `advanceAxisSequence()` / `mapWaylandMouse/mapWaylandKey` → `CtInputMapperResult` → `std::visit` → `static_cast<CtQueue<EventSet>&>(queue).push(broadcast, CtEvent<T>(kSystem, payload))`（签名逐字对齐 X11/Win32，空 `weak_ptr` 广播）；⑥未知 key / 激活丢弃 / 环形溢出 → `recordAsyncDrop()`。**步骤⑤的 `push()` 不计入零分配断言**（见 §2 口径）。
 - `needsPollingWakeup() == true`：`CtEventLoop` 因而在队列空时用 16ms 定时等待；源内 `poll()` 走 **0ms** 就绪探测以免与多源定时等待叠加；组合最坏唤醒延迟 16ms。POLLERR/POLLHUP → `deactivate()` + drop 计数。
 
 ### D9：窗口生命周期、activation 与句柄
@@ -367,13 +371,15 @@
 | 3a（实现 override） | `bool CtGlPlatformWin32::createOffscreenContext(int major, int minor, CtRhiError& err, void* nativeDisplay) noexcept override;` | `src/rhi/gl/win32/ct_gl_platform_win32.h`、`src/rhi/gl/win32/ct_gl_context_win32.cpp` | 函数首部 `(void)nativeDisplay;` 显式忽略；WGL bootstrap / pixel format / core context 路径逐字不变 |
 | 3b（实现 override） | `bool CtGlPlatformEgl::createOffscreenContext(int major, int minor, CtRhiError& err, void* nativeDisplay) noexcept override;` | `src/rhi/gl/egl/ct_gl_platform_egl.cpp` | 仅当 `CRISP_RHI_EGL_WAYLAND` 且运行时 `EGL_PLATFORM=wayland` 且 `nativeDisplay != nullptr` 时，把该 `void*` 解释为 `wl_display*` 并传给 `eglGetPlatformDisplayEXT(EGL_PLATFORM_WAYLAND_EXT, nativeDisplay, nullptr)`；否则逐字沿用既有 `initializeDisplay()` |
 
-- **公共头增量完整准确计数（共 4 处，全部源码兼容、既有调用点零改动）**：
+- **公共头增量完整准确计数（共 6 处，全部源码兼容、既有调用点零改动）**：
   1. `src/ui/ct_input_mapper.h`：`enum class CtKeySourceKind` 增 `kWaylandKeySym = 3`；
   2. `src/rhi/gl/ct_gl_context.h`：`CtGlContext::create(CtGlApi&, CtRhiError&, void* nativeDisplay = nullptr)`；
   3. `src/rhi/gl/ct_render_device_gl.h`：`CtRenderDeviceGl::create(const CtRhiDeviceDesc&, CtRhiError&, void* nativeDisplay = nullptr)`；
-  4. `src/rhi/gl/ct_gl_platform.h`：`CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`。
+  4. `src/rhi/gl/ct_gl_platform.h`：`CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`；
+  5. `src/event/ct_input.h`（W-UI3/D7）：新增 `enum class CtMouseScrollUnit : uint8_t { kPixel = 0, kStep120 = 1 }`；
+  6. `src/event/ct_mouse_payload.h`（W-UI3/D7）：新增 `int scrollDeltaX = 0`、`int scrollDeltaY = 0`、`CtMouseScrollUnit scrollUnit = kPixel`（均带默认值，既有聚合初始化调用点零改动）。
 
-  3a/3b 是**实现签名**（派生 override），不计入公共头增量。三处默认参数保证 `CtRenderDeviceGl::create(desc, err)` / `CtGlContext::create(api, err)` / `createOffscreenContext(3, 3, err)` 等**全部既有调用点源码兼容、零改动**。
+  3a/3b 是**实现签名**（派生 override），不计入公共头增量。①②③④ 四处默认参数保证 `CtRenderDeviceGl::create(desc, err)` / `CtGlContext::create(api, err)` / `createOffscreenContext(3, 3, err)` 等**全部既有调用点源码兼容、零改动**；⑤⑥ 是纯增量字段/枚举，不修改任何既有字段。scroll unit 类型放在核心 `crisp::input` 命名空间（而非 `crisp::ui::wayland`），遵循「核心层不依赖平台层」的分层原则。
 
 - **wlDisplay 来源写死**：`CtPlatformWindowWayland` 构造成功后把 `m_nativeHandle.m_display` 作为借用 `wl_display*`，并以成员 `m_display` 保存、经 `nativeDisplay()` getter 暴露；Wayland present 适配层在 GL device 创建之前从窗口取该 getter，传入 `makeFrame(...)` → `CtRenderDeviceGl::create(desc, err, nativeDisplay)`。**display 走构造参数；`CtWaylandBindings` 不含 display**；事件源构造同样用独立 `void* display` 参数。EGL/事件源都不自行 connect 第二份 display。
 - 保持 surfaceless-first 默认；wayland display 创建失败则回退原路径并令窗口能力为 false。`chooseConfig()` 按实际选中的 display 决定 surface bit：wayland display 成功才用 `EGL_WINDOW_BIT | EGL_PBUFFER_BIT`，否则维持仅 `EGL_PBUFFER_BIT`，保证 `rhi_gl_tests` 离屏探针零回归。`supportsSurfaces()` 为运行时判定，非编译期 true。
@@ -383,8 +389,8 @@
 ### D11：测试设计
 
 - `ui3_wayland_platform_tests`（纯逻辑、无需 compositor，手写 test double，禁 mock 框架）：
-  1. mapper 表驱动：含大小写 keysym 归一、`0xff00+` 语义 keysym 保留、`kWaylandKeySym` 的 Tab `0xff09` / F1–F12 `0xffbe…0xffc9` / 方向 `0xff51…0xff54` / Enter/Backspace/Delete/Insert/Home/End/PageUp/PageDown/Escape/Space/CapsLock；
-  2. time anchor / wrap 边界：`==2^31` 不回绕、`>2^31` 才回绕；锚点固定后断言回绕修正相对朴素换算的时间戳跳变约 `2^32 ms`（不只查 epoch）；断言每次带时间戳事件后 `m_lastPlatformMs == eventMs`（含 `eventMs == 0`）、首事件后 `m_anchored` 恒 true；过滤类型表锁定 `kConfigure/kClose/kKeymap/kRepeatInfo/kOther` 不进入锚点；
+  1. mapper 表驱动：含大小写 keysym 归一、`0xff00+` 语义 keysym 保留、`kWaylandKeySym` 的 Tab `0xff09` / F1–F12 `0xffbe…0xffc9` / 方向 `0xff51…0xff54` / Enter/Backspace/Delete/Insert/Home/End/PageUp/PageDown/Escape/Space/CapsLock；双击窗口 `kWaylandDoubleClickGap=500ms` / `kWaylandDoubleClickDistance=4px` 由命名常量锁定并单测覆盖；
+  2. time anchor / wrap 边界：`==2^31` 不回绕、`>2^31` 才回绕；锚点固定后断言回绕修正相对朴素换算的时间戳跳变约 `2^32 ms`（不只查 epoch）；断言每次带时间戳事件后 `m_lastPlatformMs == eventMs`（含 `eventMs == 0`）、首事件后 `m_anchored` 恒 true；过滤类型表锁定 `kConfigure/kClose/kKeymap/kRepeatInfo/kOther/kFrame/kEnter/kLeave/kAxisValue120` 不进入锚点（后四者 wire 上无 time 参数）；
   3. repeat 缓存置位/释放、`repeat_info(0,0)` 只消费 compositor 事件；
   4. ring 容量 `CtWaylandMsgRing::kCapacity` 与溢出计数；
   5. xdg-shell 三表内容锁定，**区分“使用到”与“未调用”**：
@@ -602,8 +608,10 @@ enum class CtWaylandAxisSource : std::uint8_t {
     kUnknown = 0, kWheel = 1, kFinger = 2,
 };
 
-/// Unit carried by CtMousePayload after axis normalization.
-enum class CtWaylandAxisUnit : std::uint8_t { kPixel = 0, kStep120 = 1 };
+/// Unit carried by CtMousePayload after axis normalization. Defined in the
+/// CORE header src/event/ct_input.h (namespace crisp::input) so the payload
+/// never depends on the platform layer; see D7 and D10 item 5.
+/// enum class CtMouseScrollUnit : std::uint8_t { kPixel = 0, kStep120 = 1 };
 
 /// Per-axis state of one bounded axis sequence (frame/axis_stop delimited).
 struct CtWaylandAxisStep final {
@@ -663,6 +671,7 @@ struct CtWaylandMsg final {
     CtWaylandAxisSource axisSource = CtWaylandAxisSource::kUnknown;
     std::uint8_t axis = 0;       ///< 0 = horizontal, 1 = vertical
     std::uint32_t serial = 0;    ///< xdg/wl serial for ack_configure
+    bool isSelfRepeat = false;   ///< source-timer repeat (D6); not from wire
 };
 
 /// Fixed-capacity ring written by callbacks and drained by poll().

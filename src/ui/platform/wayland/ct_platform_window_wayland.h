@@ -9,8 +9,10 @@
 #include <memory>
 
 #include "../../../event/ct_event_source.h"
+#include "../../ct_input_mapper.h" // CtUiEventSet
 #include "../../ct_platform_window.h"
 #include "platform/ct_wayland_window_handle.h"
+#include "ct_wayland_event_source.h"
 #include "ct_wayland_types.h"
 #include "ct_wayland_xdg_shell.h"
 
@@ -37,7 +39,8 @@ struct CtWaylandWindowCallLog final {
 
 /// Wayland window owner. The connection result is adopted by value; the
 /// display is exposed through nativeDisplay() and is never connected twice.
-/// Event-source population belongs to W-UI3; this stage owns surface/xdg/EGL.
+/// This stage owns surface/xdg/EGL and the W-UI3 input event source; native
+/// callbacks only enqueue CtWaylandMsg values into the source ring.
 /// UI-thread only and not thread-safe: native callbacks mutate configure and
 /// activation state while wl_display_dispatch*() runs on that thread.
 class CtPlatformWindowWayland final : public CtPlatformWindow {
@@ -92,8 +95,15 @@ public:
 
 private:
     bool initializeNative(const char* title) noexcept;
+    bool initializeEventSource() noexcept;
     void releaseNative() noexcept;
     void recordCall(CtWaylandWindowOp op) noexcept;
+    void enqueueToSource(const wayland::CtWaylandMsg& msg) noexcept;
+
+    /// Configure handler registered with the source; runs on poll(), not in
+    /// a libwayland callback. Completes ack -> resize -> commit.
+    static void applyConfigureThunk(void* data, std::uint32_t serial,
+                                    int width, int height) noexcept;
 
     static void handleWmBasePing(void* data, std::uint32_t serial) noexcept;
     static void handleSurfaceConfigure(void* data, std::uint32_t serial) noexcept;
@@ -112,12 +122,14 @@ private:
     int m_height = 0;
     int m_pendingWidth = 0;
     int m_pendingHeight = 0;
+    bool m_pendingActivated = false;
     bool m_visible = false;
     bool m_closeRequested = false;
     bool m_activated = false;
     bool m_nativeCallsDisabledForTest = false;
     crisp::platform::CtWaylandWindowHandle m_nativeHandle{};
     CtWaylandWindowCallLog m_callLog{};
+    std::shared_ptr<CtWaylandEventSource<CtUiEventSet>> m_inputSource;
     std::shared_ptr<crisp::event::CtEventSource> m_eventSource;
 };
 

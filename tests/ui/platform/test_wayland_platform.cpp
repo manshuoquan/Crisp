@@ -135,7 +135,14 @@ TEST_CASE(wayland_window_contract_and_configure_order)
     const std::uint64_t generation = window.nativeHandle()->m_generation;
     EXPECT_TRUE(generation != 0u);
     EXPECT_EQ(window.nativeDisplay(), window.nativeHandle()->m_display);
-    EXPECT_TRUE(window.eventSource() == nullptr); // W-UI3 owns the source
+#ifdef CRISP_UI_WAYLAND
+    // Native builds own a W-UI3 input source (input degrades only if seat
+    // acquisition fails). Logic-only builds keep the degraded null contract.
+    if (!window.isNull())
+        EXPECT_TRUE(window.eventSource() != nullptr);
+#else
+    EXPECT_TRUE(window.eventSource() == nullptr); // logic-only: no source
+#endif
 
     if (window.isNull()) {
         // Degraded path: the adapter maps this to kSurfaceNotAttached for

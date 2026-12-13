@@ -18,9 +18,13 @@ using crisp::input::CtMouseAction;
 using crisp::input::CtMouseButton;
 using crisp::input::CtMouseButtons;
 using crisp::input::CtMousePayload;
+using crisp::input::CtMouseScrollUnit;
 using crisp::ui::platform::CtInputMapperResult;
 using crisp::ui::platform::CtKeySourceKind;
 using crisp::ui::platform::mapKeyToCt;
+
+constexpr auto kWaylandDoubleClickGap = std::chrono::milliseconds(500);
+constexpr int kWaylandDoubleClickDistance = 4;
 
 CtKeyButton normalizedKeyToCt(std::uint32_t keySym) noexcept {
     if (keySym >= 'A' && keySym <= 'Z') {
@@ -77,6 +81,24 @@ bool isBasicMouseMsg(CtWaylandMsgType type) noexcept {
            type == CtWaylandMsgType::kMotion;
 }
 
+bool isAxisMsg(CtWaylandMsgType type) noexcept {
+    return type == CtWaylandMsgType::kAxis ||
+           type == CtWaylandMsgType::kAxisValue120;
+}
+
+void fillScroll(CtMousePayload& payload, const CtWaylandMsg& msg) noexcept {
+    payload.scrollUnit = (msg.type == CtWaylandMsgType::kAxisValue120)
+                             ? CtMouseScrollUnit::kStep120
+                             : CtMouseScrollUnit::kPixel;
+    const int value = (msg.type == CtWaylandMsgType::kAxisValue120)
+                          ? msg.axisValue120
+                          : msg.axisValue;
+    if (msg.axis == 0)
+        payload.scrollDeltaX = value;
+    else if (msg.axis == 1)
+        payload.scrollDeltaY = value;
+}
+
 } // namespace
 
 std::uint32_t normalizeWaylandKeySym(std::uint32_t keySym) noexcept {
@@ -115,7 +137,8 @@ CtInputMapperResult mapWaylandMouse(
     crisp::ui::platform::CtDblClickState& dblClick,
     const crisp::ui::platform::CtPlatformTimeAnchor& anchor,
     CtMouseButtons heldButtons) noexcept {
-    if (!isBasicMouseMsg(msg.type) || widgetSize.isEmpty())
+    const bool axis = isAxisMsg(msg.type);
+    if ((!isBasicMouseMsg(msg.type) && !axis) || widgetSize.isEmpty())
         return CtInputMapperResult{std::monostate{}};
 
     CtMousePayload p;
@@ -127,8 +150,9 @@ CtInputMapperResult mapWaylandMouse(
     p.x = msg.x;
     p.y = msg.y;
     const CtMouseButton changed =
-        (msg.type == CtWaylandMsgType::kMotion) ? CtMouseButton::kNone
-                                                : changedButton(msg.button);
+        (msg.type == CtWaylandMsgType::kMotion || axis)
+            ? CtMouseButton::kNone
+            : changedButton(msg.button);
     if (p.action == CtMouseAction::kPress)
         heldButtons.bits |= buttonMask(changed);
     else if (p.action == CtMouseAction::kRelease)
@@ -139,10 +163,14 @@ CtInputMapperResult mapWaylandMouse(
                    : std::optional<CtMouseButton>{changed};
     p.timestamp = crisp::ui::platform::convertPlatformTime(anchor, msg.time);
 
+    if (axis) {
+        fillScroll(p, msg);
+        return CtInputMapperResult{p};
+    }
     if (p.action == CtMouseAction::kPress && p.button &&
         crisp::ui::platform::isDoubleClick(
-            dblClick, p.timestamp, p.x, p.y, std::chrono::milliseconds(500),
-            4)) {
+            dblClick, p.timestamp, p.x, p.y, kWaylandDoubleClickGap,
+            kWaylandDoubleClickDistance)) {
         p.action = CtMouseAction::kDblClick;
     }
     return CtInputMapperResult{p};

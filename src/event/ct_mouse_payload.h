@@ -33,6 +33,11 @@ struct CtMousePayload {
     std::optional<CtMouseButton> button; ///< the changed button (see above)
     CtMouseButtons buttons;  ///< all pressed buttons (bitmask, zero = none)
     CtModifiers modifiers;   ///< keyboard modifiers at event time
+    // W-UI3: wheel/axis input. Scroll fields are zero on all non-axis mouse
+    // events, so Win32/X11/Qt-host payload behavior stays byte-compatible.
+    int scrollDeltaX = 0; ///< horizontal wheel delta, unit = scrollUnit
+    int scrollDeltaY = 0; ///< vertical wheel delta, unit = scrollUnit
+    CtMouseScrollUnit scrollUnit = CtMouseScrollUnit::kPixel;
     // UI3 (open question #2 ruling, docs/ui/06-ui3-architecture.md §3.1):
     // steady-clock timestamp for double-click/hover windows. Win32 mapper
     // fills GetMessageTime(); Qt-host mode fills QMouseEvent::timestamp().

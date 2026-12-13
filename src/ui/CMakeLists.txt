@@ -72,6 +72,7 @@ elseif(CRISP_UI_WAYLAND AND UNIX AND NOT APPLE)
         platform/wayland/ct_wayland_types.cpp
         platform/wayland/ct_wayland_mapper.cpp
         platform/wayland/ct_wayland_xdg_shell.cpp
+        platform/wayland/ct_wayland_event_source.cpp
         platform/wayland/ct_platform_window_wayland.cpp)
     target_compile_definitions(crisp_ui PUBLIC CRISP_UI_WAYLAND)
     target_link_libraries(crisp_ui PUBLIC

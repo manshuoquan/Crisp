@@ -116,6 +116,13 @@ enum class CtMouseAction : uint8_t {
     kDblClick, ///< double click (time+dist window, platform-supplied)
 };
 
+/// (W-UI3) Unit carried by the scroll fields of CtMousePayload. Pixel deltas
+/// come from continuous devices; step-120 deltas come from wheel notches.
+enum class CtMouseScrollUnit : uint8_t {
+    kPixel = 0,   ///< continuous pixel delta
+    kStep120 = 1, ///< 120 units = one wheel notch
+};
+
 /// (UI pre-M1) Key action — CRISP-native discriminant for press/release.
 enum class CtKeyAction : uint8_t {
     kPress,   ///< key went down
