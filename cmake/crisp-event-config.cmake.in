@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+
+# Standalone package for the event subsystem (docs/event-system/):
+#
+#   find_package(crisp-event REQUIRED)
+#   target_link_libraries(app PRIVATE crisp::event)
+#
+# The imported targets live in the umbrella CRISP package directory.
+
+include("${CMAKE_CURRENT_LIST_DIR}/../CRISP/CRISPEventTargets.cmake")

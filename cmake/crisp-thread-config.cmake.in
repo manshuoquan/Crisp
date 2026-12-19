@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+
+# Standalone package for the threading subsystem (docs/threading/):
+#
+#   find_package(crisp-thread REQUIRED)
+#   target_link_libraries(app PRIVATE crisp::thread)
+#
+# The imported targets live in the umbrella CRISP package directory.
+
+include("${CMAKE_CURRENT_LIST_DIR}/../CRISP/CRISPThreadTargets.cmake")

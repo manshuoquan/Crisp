@@ -69,3 +69,88 @@ endif()
 # libraries/tests so its golden integration test can link crisp::ui. CMake
 # only compiles the checked-in golden header; no build-time code generation.
 add_subdirectory(tools/ui6_builder)
+
+# ---------------------------------------------------------------------------
+# Package export (v0.1.0)
+#
+# The event and threading subsystems are exported as two independent CMake
+# packages: a component-aware CRISP package plus standalone crisp-event and
+# crisp-thread packages. Only these two subsystems are packaged today; ui/rhi
+# stay build-tree only until their platform link dependencies are exported.
+# ---------------------------------------------------------------------------
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+set(CRISP_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/CRISP"
+    CACHE STRING "Install directory for the CRISP CMake package")
+set(CRISP_INSTALL_EVENT_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/crisp-event"
+    CACHE STRING "Install directory for the crisp-event CMake package")
+set(CRISP_INSTALL_THREAD_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/crisp-thread"
+    CACHE STRING "Install directory for the crisp-thread CMake package")
+
+# The exported names must match the build-tree aliases (crisp::event / thread).
+set_target_properties(crisp_event PROPERTIES EXPORT_NAME event)
+set_target_properties(crisp_thread PROPERTIES EXPORT_NAME thread)
+
+# Keep the src/<module>/ layout so relative includes inside installed headers
+# (e.g. ../../event/ct_receiver.h) resolve unchanged.
+install(DIRECTORY src/event/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/event"
+        FILES_MATCHING PATTERN "*.h" PATTERN "*.inl")
+install(DIRECTORY src/thread/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/thread"
+        FILES_MATCHING PATTERN "*.h" PATTERN "*.inl")
+
+install(TARGETS crisp_event EXPORT CRISPEventTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(TARGETS crisp_thread EXPORT CRISPThreadTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+install(EXPORT CRISPEventTargets
+        FILE CRISPEventTargets.cmake
+        NAMESPACE crisp::
+        DESTINATION "${CRISP_INSTALL_CMAKEDIR}")
+install(EXPORT CRISPThreadTargets
+        FILE CRISPThreadTargets.cmake
+        NAMESPACE crisp::
+        DESTINATION "${CRISP_INSTALL_CMAKEDIR}")
+
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CRISPConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/CRISPConfig.cmake"
+    INSTALL_DESTINATION "${CRISP_INSTALL_CMAKEDIR}")
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/crisp-event-config.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/crisp-event-config.cmake"
+    INSTALL_DESTINATION "${CRISP_INSTALL_EVENT_CMAKEDIR}")
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/crisp-thread-config.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/crisp-thread-config.cmake"
+    INSTALL_DESTINATION "${CRISP_INSTALL_THREAD_CMAKEDIR}")
+
+foreach(_crisp_version_file IN ITEMS
+        CRISPConfigVersion.cmake
+        crisp-event-config-version.cmake
+        crisp-thread-config-version.cmake)
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/${_crisp_version_file}"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMinorVersion)
+endforeach()
+
+install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/CRISPConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/CRISPConfigVersion.cmake"
+        DESTINATION "${CRISP_INSTALL_CMAKEDIR}")
+install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/crisp-event-config.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/crisp-event-config-version.cmake"
+        DESTINATION "${CRISP_INSTALL_EVENT_CMAKEDIR}")
+install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/crisp-thread-config.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/crisp-thread-config-version.cmake"
+        DESTINATION "${CRISP_INSTALL_THREAD_CMAKEDIR}")

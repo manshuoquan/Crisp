@@ -47,6 +47,48 @@ jobs:
             --no-tests=error \
             -R '^(event_tests|thread_tests|ui_tests|rhi_tests|ui6_builder_tests|ui6_golden_tests)$'
 
+  tsan:
+    name: ThreadSanitizer (core concurrency tests)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    # Clang TSan is stricter about atomics than GCC; keep the job Qt-free and
+    # core-only so reports come from CRISP code, not from Qt/X11 internals.
+    env:
+      CC: clang
+      CXX: clang++
+      CFLAGS: "-fsanitize=thread -fno-omit-frame-pointer -g"
+      CXXFLAGS: "-fsanitize=thread -fno-omit-frame-pointer -g"
+      LDFLAGS: "-fsanitize=thread"
+      TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang
+
+      - name: Configure
+        run: |
+          bash ci/ci_step.sh Configure cmake -S . -B build-tsan -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON \
+            -DCRISP_RHI_D3D11=OFF \
+            -DCRISP_RHI_OPENGL=OFF \
+            -DCRISP_UI_X11=OFF
+
+      - name: Verify ThreadSanitizer flags
+        run: grep -q 'fsanitize=thread' build-tsan/CMakeCache.txt
+
+      - name: Build
+        run: bash ci/ci_step.sh Build cmake --build build-tsan --parallel 2
+
+      - name: Test concurrency targets
+        run: |
+          bash ci/ci_step.sh Test ctest --test-dir build-tsan --output-on-failure \
+            --no-tests=error \
+            -R '^(event_tests|thread_tests)$'
+
   matrix:
     name: ${{ matrix.compiler }} / ${{ matrix.build_type }}
     runs-on: ubuntu-22.04
