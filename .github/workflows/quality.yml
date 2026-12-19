@@ -61,7 +61,10 @@ jobs:
       # line info for TSan reports while staying compatible with /usr/bin/ld.
       CFLAGS: "-fsanitize=thread -fno-omit-frame-pointer -g -gdwarf-4"
       CXXFLAGS: "-fsanitize=thread -fno-omit-frame-pointer -g -gdwarf-4"
-      LDFLAGS: "-fsanitize=thread"
+      # Use lld instead of GNU ld 2.38, which cannot parse DWARF emitted by
+      # clang 14 and aborts the link with opaque errors. lld also surfaces
+      # any remaining link error as `ld.lld: error:` so it is captured in CI.
+      LDFLAGS: "-fsanitize=thread -fuse-ld=lld"
       TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +72,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang
+          sudo apt-get install -y cmake ninja-build clang lld
 
       - name: Configure
         run: |
@@ -86,9 +89,21 @@ jobs:
         run: |
           grep -q 'fsanitize=thread' build-tsan/CMakeCache.txt
           grep -q 'gdwarf-4' build-tsan/CMakeCache.txt
+          grep -q -- '-fuse-ld=lld' build-tsan/CMakeCache.txt
+          ld.lld --version | head -n 1
 
       - name: Build
         run: bash ci/ci_step.sh Build cmake --build build-tsan --parallel 2
+
+      # The job-level annotations only carry grep-matched lines, so a linker
+      # failure with no matching keyword is invisible. Upload the full log to
+      # make any future failure diagnosable instead of guessed at.
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tsan-build-log
+          path: Build.log
 
       - name: Test concurrency targets
         run: |
