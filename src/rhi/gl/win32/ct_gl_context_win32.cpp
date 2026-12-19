@@ -68,7 +68,8 @@ bool CtGlPlatformWin32::hasCreateContextExtension() const noexcept {
 }
 
 bool CtGlPlatformWin32::createOffscreenContext(
-    int major, int minor, CtRhiError& err) noexcept {
+    int major, int minor, CtRhiError& err, void* nativeDisplay) noexcept {
+    (void)nativeDisplay; // WGL bootstrap does not consume a native display
     err = CtRhiError::kDeviceCreationFailed;
     if (m_module == nullptr || !createWindowAndDc())
         return false;

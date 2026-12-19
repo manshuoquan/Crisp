@@ -21,7 +21,10 @@ class CtGlContext {
 public:
     /// Bootstrap the platform context and resolve the 49 GL entries into
     /// `api`. On failure returns false, clears all handles and sets `err`.
-    bool create(CtGlApi& api, CtRhiError& err) noexcept;
+    /// nativeDisplay is forwarded unchanged to createOffscreenContext(); the
+    /// 2-argument form stays source-compatible via the default argument.
+    bool create(CtGlApi& api, CtRhiError& err,
+                void* nativeDisplay = nullptr) noexcept;
 
     /// Equivalent to resetCurrent(); dispose(). The caller MUST delete its GL
     /// objects while the context is current.

@@ -22,7 +22,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
-            -DCRISP_UI_X11=OFF
+            -DCRISP_UI_WAYLAND=OFF \
+            -DCRISP_UI_X11=OFF \
+            -DCRISP_UI_QT_HOST_ENABLED=ON
 
       - name: Build
         run: bash ci/ci_step.sh Build cmake --build build --parallel 2
@@ -69,7 +71,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=ON \
-            -DCRISP_UI_X11=OFF
+            -DCRISP_UI_WAYLAND=OFF \
+            -DCRISP_UI_X11=OFF \
+            -DCRISP_UI_QT_HOST_ENABLED=OFF
 
       - name: Verify headless EGL CTest config
         run: |
@@ -131,7 +135,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
-            -DCRISP_UI_X11=ON
+            -DCRISP_UI_WAYLAND=OFF \
+            -DCRISP_UI_X11=ON \
+            -DCRISP_UI_QT_HOST_ENABLED=OFF
 
       - name: Verify native UI test registration
         run: |
@@ -283,7 +289,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=ON \
-            -DCRISP_UI_X11=ON
+            -DCRISP_UI_WAYLAND=OFF \
+            -DCRISP_UI_X11=ON \
+            -DCRISP_UI_QT_HOST_ENABLED=OFF
 
       - name: Verify GL present test config
         run: |
@@ -308,3 +316,88 @@ jobs:
         run: |
           echo "=== Test.log tail ==="
           tail -n 100 Test.log || true
+
+  linux-gl-wayland-present:
+    name: Linux GL Wayland window present (headless weston, no skip)
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    env:
+      XDG_RUNTIME_DIR: /tmp/crisp-wayland-runtime
+      WAYLAND_DISPLAY: crisp-wayland
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ \
+            libwayland-dev libxkbcommon-dev wayland-protocols \
+            libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri weston
+
+      - name: Start headless weston compositor
+        run: |
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" \
+            > weston.log 2>&1 &
+          for i in $(seq 1 30); do
+            if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then break; fi
+            sleep 1
+          done
+          if [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
+            echo "::error::weston socket not ready" >&2
+            cat weston.log || true
+            exit 1
+          fi
+
+      - name: Configure Wayland GL present
+        run: |
+          bash ci/ci_step.sh Configure cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCRISP_RHI_D3D11=OFF \
+            -DCRISP_RHI_OPENGL=ON \
+            -DCRISP_UI_WAYLAND=ON \
+            -DCRISP_UI_X11=OFF \
+            -DCRISP_UI_QT_HOST_ENABLED=OFF
+
+      - name: Verify GL present registration
+        run: |
+          grep -q 'CRISP_UI_WAYLAND:BOOL=ON' build/CMakeCache.txt || {
+            echo "::error::CRISP_UI_WAYLAND was not enabled" >&2
+            exit 1
+          }
+          grep -q 'rhi_gl_tests' build/tests/rhi/CTestTestfile.cmake
+          grep -q 'rhi_gl_wayland_present_tests' build/tests/rhi/CTestTestfile.cmake
+          grep -q 'EGL_PLATFORM=wayland' build/tests/rhi/CTestTestfile.cmake || {
+            echo "::error::wayland EGL env not isolated on the present target" >&2
+            exit 1
+          }
+
+      - name: Build Wayland GL present
+        run: bash ci/ci_step.sh Build cmake --build build --parallel 2
+
+      - name: Test with no-skip gate
+        run: |
+          bash ci/ci_step.sh Test ctest --test-dir build \
+            --output-on-failure --no-tests=error
+          LOG=Test.log
+          for target in rhi_gl_tests rhi_gl_wayland_present_tests; do
+            grep -q "$target" "$LOG" || {
+              echo "::error::target not present in $LOG: $target"
+              exit 1
+            }
+          done
+          if grep -Eq '\*\*\*Skipped|\*\*\*Not Run' "$LOG"; then
+            echo "::error::skipped or not-run test detected" >&2
+            exit 1
+          fi
+
+      - name: Dump GL logs on failure
+        if: failure()
+        run: |
+          echo "=== Test.log tail ==="
+          tail -n 100 Test.log || true
+          echo "=== weston.log tail ==="
+          tail -n 60 weston.log || true

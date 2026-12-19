@@ -82,8 +82,12 @@ if(CRISP_RHI_OPENGL)
     endif()
     target_sources(crisp_rhi PRIVATE ${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES})
     set(GL_COMPILE_DEFS CRISP_RHI_OPENGL)
+    # W-UI5: an active Wayland platform selects the EGL wayland bridge. The
+    # two platform macros are mutually exclusive (docs/ui/17 D1).
     if(UNIX AND NOT APPLE AND CRISP_UI_X11)
         list(APPEND GL_COMPILE_DEFS CRISP_RHI_EGL_X11)
+    elseif(UNIX AND NOT APPLE AND CRISP_UI_WAYLAND)
+        list(APPEND GL_COMPILE_DEFS CRISP_RHI_EGL_WAYLAND)
     endif()
     set_source_files_properties(${GL_COMMON_SOURCES} ${GL_PLATFORM_SOURCES}
         PROPERTIES COMPILE_DEFINITIONS "${GL_COMPILE_DEFS}")

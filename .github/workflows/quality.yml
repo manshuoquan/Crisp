@@ -33,7 +33,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
-            -DCRISP_UI_X11=OFF
+            -DCRISP_UI_WAYLAND=OFF \
+            -DCRISP_UI_X11=OFF \
+            -DCRISP_UI_QT_HOST_ENABLED=ON
 
       - name: Verify sanitizer flags
         run: grep -q 'fsanitize' build-sanitize/CMakeCache.txt
@@ -80,7 +82,9 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
-            -DCRISP_UI_X11=OFF
+            -DCRISP_UI_WAYLAND=OFF \
+            -DCRISP_UI_X11=OFF \
+            -DCRISP_UI_QT_HOST_ENABLED=OFF
 
       - name: Verify ThreadSanitizer flags
         run: |
@@ -132,7 +136,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
-            -DCRISP_UI_X11=OFF
+            -DCRISP_UI_WAYLAND=OFF \
+            -DCRISP_UI_X11=OFF \
+            -DCRISP_UI_QT_HOST_ENABLED=ON
 
       - name: Build
         run: |
@@ -160,7 +166,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
-            -DCRISP_UI_X11=OFF
+            -DCRISP_UI_WAYLAND=OFF \
+            -DCRISP_UI_X11=OFF \
+            -DCRISP_UI_QT_HOST_ENABLED=ON
 
       - name: Build
         run: bash ci/ci_step.sh Build cmake --build build-repeat --parallel 2

@@ -46,6 +46,13 @@ struct CtWaylandWindowCallLog final {
 class CtPlatformWindowWayland final : public CtPlatformWindow {
 public:
     CtPlatformWindowWayland(const char* title, int width, int height);
+
+    /// Secondary window that shares an already-connected wl_display instead
+    /// of opening a second connection (docs/ui/17 D11 RHI6 same-display rule).
+    /// `sharedDisplay` is borrowed and must outlive this window; this window
+    /// binds its own globals but never disconnects the borrowed display.
+    CtPlatformWindowWayland(const char* title, int width, int height,
+                            void* sharedDisplay);
     ~CtPlatformWindowWayland() override;
 
     CtPlatformWindowWayland(const CtPlatformWindowWayland&) = delete;
@@ -94,7 +101,13 @@ public:
     void setNativeCallsDisabledForTest(bool disabled) noexcept;
 
 private:
-    bool initializeNative(const char* title) noexcept;
+    bool initializeNative(const char* title, void* sharedDisplay) noexcept;
+    /// Create wl_surface + xdg_surface + xdg_toplevel and store them. Rolls
+    /// back the partial chain on failure. Connection globals must be bound.
+    bool createSurfaceObjects() noexcept;
+    /// Release only the connection's global proxies, or also disconnect when
+    /// this window owns the display. Used on early setup failure.
+    void releaseConnection() noexcept;
     bool initializeEventSource() noexcept;
     void releaseNative() noexcept;
     void recordCall(CtWaylandWindowOp op) noexcept;
@@ -126,6 +139,7 @@ private:
     bool m_visible = false;
     bool m_closeRequested = false;
     bool m_activated = false;
+    bool m_ownsDisplay = true; ///< false when sharing a borrowed display
     bool m_nativeCallsDisabledForTest = false;
     crisp::platform::CtWaylandWindowHandle m_nativeHandle{};
     CtWaylandWindowCallLog m_callLog{};

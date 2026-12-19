@@ -30,13 +30,18 @@ void CtWaylandWindowCallLog::push(CtWaylandWindowOp op) noexcept {
 
 CtPlatformWindowWayland::CtPlatformWindowWayland(const char* title, int width,
                                                  int height)
+    : CtPlatformWindowWayland(title, width, height, nullptr) {}
+
+CtPlatformWindowWayland::CtPlatformWindowWayland(const char* title, int width,
+                                                 int height,
+                                                 void* sharedDisplay)
     : m_width(width > 0 ? width : 1), m_height(height > 0 ? height : 1),
       m_pendingWidth(width > 0 ? width : 1),
       m_pendingHeight(height > 0 ? height : 1) {
     static std::atomic<std::uint64_t> s_generation{0};
     m_nativeHandle.m_generation =
         s_generation.fetch_add(1, std::memory_order_relaxed) + 1u;
-    if (!initializeNative(title))
+    if (!initializeNative(title, sharedDisplay))
         releaseNative();
 }
 
@@ -54,51 +59,36 @@ CtPlatformWindowWayland::~CtPlatformWindowWayland() {
     releaseNative();
 }
 
-bool CtPlatformWindowWayland::initializeNative(const char* title) noexcept {
+bool CtPlatformWindowWayland::initializeNative(const char* title,
+                                               void* sharedDisplay) noexcept {
 #ifdef CRISP_UI_WAYLAND
-    if (!wayland::connectWayland(&m_connection))
+    m_ownsDisplay = (sharedDisplay == nullptr);
+    const bool connected = m_ownsDisplay
+        ? wayland::connectWayland(&m_connection)
+        : wayland::connectWaylandOn(sharedDisplay, &m_connection);
+    if (!connected)
         return false;
     if (m_connection.m_xdgWmBase == nullptr) {
-        wayland::disconnectWayland(m_connection);
+        releaseConnection();
         return false;
     }
 
-    auto* compositor = static_cast<wl_compositor*>(m_connection.m_compositor);
-    auto* surface = wl_compositor_create_surface(compositor);
-    if (surface == nullptr) {
-        wayland::disconnectWayland(m_connection);
+    if (!createSurfaceObjects()) {
+        releaseConnection();
         return false;
     }
-    void* xdgSurface = wayland::createXdgSurface(m_connection.m_xdgWmBase,
-                                                 surface);
-    if (xdgSurface == nullptr) {
-        wl_surface_destroy(surface);
-        wayland::disconnectWayland(m_connection);
-        return false;
-    }
-    void* xdgToplevel = wayland::createXdgToplevel(xdgSurface);
-    if (xdgToplevel == nullptr) {
-        wayland::destroyXdgSurface(xdgSurface);
-        wl_surface_destroy(surface);
-        wayland::disconnectWayland(m_connection);
-        return false;
-    }
-
     m_display = m_connection.m_display;
-    m_surface = surface;
-    m_xdgSurface = xdgSurface;
-    m_xdgToplevel = xdgToplevel;
     m_nativeHandle.m_display = m_display;
     m_nativeHandle.m_surface = m_surface;
 
-    wayland::setXdgToplevelTitle(xdgToplevel, title);
+    wayland::setXdgToplevelTitle(m_xdgToplevel, title);
     m_xdgListenerState.m_userData = this;
     m_xdgListenerState.m_onWmBasePing = &handleWmBasePing;
     m_xdgListenerState.m_onSurfaceConfigure = &handleSurfaceConfigure;
     m_xdgListenerState.m_onToplevelConfigure = &handleToplevelConfigure;
     m_xdgListenerState.m_onToplevelClose = &handleToplevelClose;
-    if (!wayland::attachXdgListeners(m_connection.m_xdgWmBase, xdgSurface,
-                                     xdgToplevel, &m_xdgListenerState)) {
+    if (!wayland::attachXdgListeners(m_connection.m_xdgWmBase, m_xdgSurface,
+                                     m_xdgToplevel, &m_xdgListenerState)) {
         releaseNative();
         return false;
     }
@@ -107,10 +97,38 @@ bool CtPlatformWindowWayland::initializeNative(const char* title) noexcept {
     // is non-fatal for the window (input degrades, surface still works).
     (void)initializeEventSource();
 
-    wl_surface_commit(surface);
+    wl_surface_commit(static_cast<wl_surface*>(m_surface));
     return true;
 #else
     (void)title;
+    (void)sharedDisplay;
+    return false;
+#endif // CRISP_UI_WAYLAND
+}
+
+bool CtPlatformWindowWayland::createSurfaceObjects() noexcept {
+#ifdef CRISP_UI_WAYLAND
+    auto* compositor = static_cast<wl_compositor*>(m_connection.m_compositor);
+    auto* surface = wl_compositor_create_surface(compositor);
+    if (surface == nullptr)
+        return false;
+    void* xdgSurface = wayland::createXdgSurface(m_connection.m_xdgWmBase,
+                                                 surface);
+    if (xdgSurface == nullptr) {
+        wl_surface_destroy(surface);
+        return false;
+    }
+    void* xdgToplevel = wayland::createXdgToplevel(xdgSurface);
+    if (xdgToplevel == nullptr) {
+        wayland::destroyXdgSurface(xdgSurface);
+        wl_surface_destroy(surface);
+        return false;
+    }
+    m_surface = surface;
+    m_xdgSurface = xdgSurface;
+    m_xdgToplevel = xdgToplevel;
+    return true;
+#else
     return false;
 #endif // CRISP_UI_WAYLAND
 }
@@ -154,6 +172,15 @@ void CtPlatformWindowWayland::applyConfigureThunk(
         self->applyConfigure(serial, width, height);
 }
 
+void CtPlatformWindowWayland::releaseConnection() noexcept {
+#ifdef CRISP_UI_WAYLAND
+    if (m_ownsDisplay)
+        wayland::disconnectWayland(m_connection);
+    else
+        wayland::releaseWaylandGlobals(m_connection);
+#endif
+}
+
 void CtPlatformWindowWayland::releaseNative() noexcept {
     // D9/D3: deactivate already happened; send all xdg destroy requests
     // before releasing the lazy EGL window and the wl_surface.
@@ -168,7 +195,7 @@ void CtPlatformWindowWayland::releaseNative() noexcept {
 #ifdef CRISP_UI_WAYLAND
     if (m_surface != nullptr)
         wl_surface_destroy(static_cast<wl_surface*>(m_surface));
-    wayland::disconnectWayland(m_connection);
+    releaseConnection();
 #endif // CRISP_UI_WAYLAND
     m_surface = nullptr;
     m_display = nullptr;

@@ -428,7 +428,8 @@ void CtRenderDeviceGl::releaseAllSurfaces(Impl& impl) noexcept {
 }
 
 std::unique_ptr<CtRenderDeviceGl> CtRenderDeviceGl::create(
-    const CtRhiDeviceDesc& desc, CtRhiError& err) noexcept {
+    const CtRhiDeviceDesc& desc, CtRhiError& err,
+    void* nativeDisplay) noexcept {
     err = CtRhiError::kOk;
     if (desc.surfaceSize.width <= 0 || desc.surfaceSize.height <= 0) {
         err = CtRhiError::kTargetSizeInvalid;
@@ -468,7 +469,7 @@ std::unique_ptr<CtRenderDeviceGl> CtRenderDeviceGl::create(
     device->m_impl->width = desc.surfaceSize.width;
     device->m_impl->height = desc.surfaceSize.height;
 
-    if (!device->m_ctx.create(device->m_impl->api, err))
+    if (!device->m_ctx.create(device->m_impl->api, err, nativeDisplay))
         return nullptr; // handles rolled back by ~CtGlContext
 
     if (!finishBootstrap(*device->m_impl, desc, err))

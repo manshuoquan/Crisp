@@ -83,6 +83,19 @@ void registryGlobal(void* data, wl_registry* registry, std::uint32_t name,
 
 const wl_registry_listener kRegistryListener = {registryGlobal, nullptr};
 
+/// Bind core globals through the registry on an already-open display.
+/// `out` must have m_display set and m_* globals cleared by the caller.
+bool bindGlobals(CtWaylandConnection* out) noexcept {
+    auto* display = static_cast<wl_display*>(out->m_display);
+    wl_registry* registry = wl_display_get_registry(display);
+    if (registry == nullptr)
+        return false;
+    wl_registry_add_listener(registry, &kRegistryListener, out);
+    wl_display_roundtrip(display);
+    wl_registry_destroy(registry);
+    return out->m_compositor != nullptr && out->m_seat != nullptr;
+}
+
 } // namespace
 
 bool connectWayland(CtWaylandConnection* out) noexcept {
@@ -93,24 +106,26 @@ bool connectWayland(CtWaylandConnection* out) noexcept {
     if (display == nullptr)
         return false;
     out->m_display = display;
-
-    wl_registry* registry = wl_display_get_registry(display);
-    if (registry == nullptr) {
-        disconnectWayland(*out);
-        return false;
-    }
-    wl_registry_add_listener(registry, &kRegistryListener, out);
-    wl_display_roundtrip(display);
-    wl_registry_destroy(registry);
-
-    if (out->m_compositor == nullptr || out->m_seat == nullptr) {
+    if (!bindGlobals(out)) {
         disconnectWayland(*out);
         return false;
     }
     return true;
 }
 
-void disconnectWayland(CtWaylandConnection& connection) noexcept {
+bool connectWaylandOn(void* display, CtWaylandConnection* out) noexcept {
+    if (display == nullptr || out == nullptr)
+        return false;
+    *out = CtWaylandConnection{};
+    out->m_display = display; // borrowed; never disconnected here
+    if (!bindGlobals(out)) {
+        releaseWaylandGlobals(*out);
+        return false;
+    }
+    return true;
+}
+
+void releaseWaylandGlobals(CtWaylandConnection& connection) noexcept {
     destroyXdgWmBase(connection.m_xdgWmBase);
     connection.m_xdgWmBase = nullptr;
     if (connection.m_seat != nullptr) {
@@ -122,6 +137,10 @@ void disconnectWayland(CtWaylandConnection& connection) noexcept {
             static_cast<wl_compositor*>(connection.m_compositor));
         connection.m_compositor = nullptr;
     }
+}
+
+void disconnectWayland(CtWaylandConnection& connection) noexcept {
+    releaseWaylandGlobals(connection);
     if (connection.m_display != nullptr) {
         wl_display_disconnect(static_cast<wl_display*>(connection.m_display));
         connection.m_display = nullptr;

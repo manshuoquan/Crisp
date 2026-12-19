@@ -36,9 +36,11 @@ class CtRenderDeviceGl final : public CtRenderDevice {
 public:
     /// Bootstrap steps 1-9 (doc section 3.2). Failure -> nullptr + `err`, no
     /// platform context or drawable left behind. I1: kResourceLimit on a
-    /// second device.
+    /// second device. nativeDisplay is forwarded unchanged to
+    /// CtGlContext::create(); the 2-argument form stays source-compatible.
     static std::unique_ptr<CtRenderDeviceGl> create(
-        const CtRhiDeviceDesc& desc, CtRhiError& err) noexcept;
+        const CtRhiDeviceDesc& desc, CtRhiError& err,
+        void* nativeDisplay = nullptr) noexcept;
 
     /// Doc section 3.5 steps 1-3; each a NO-OP when its state is absent, so
     /// an empty shell (no impl / invalid context) is safe to destroy.

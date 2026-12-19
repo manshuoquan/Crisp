@@ -21,6 +21,8 @@
 
 #if defined(CRISP_RHI_EGL_X11)
 #include "platform/ct_x11_window_handle.h"
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+#include "platform/ct_wayland_window_handle.h"
 #endif
 
 namespace crisp::rhi::gl::egl {
@@ -32,7 +34,7 @@ constexpr EGLint kEglMinor15 = 5;
 constexpr std::size_t kMaxWindowSurfaces = 4;
 constexpr std::uintptr_t kMinValidHandleAddress = 0x1000u;
 
-#if defined(CRISP_RHI_EGL_X11)
+#if defined(CRISP_RHI_EGL_X11) || defined(CRISP_RHI_EGL_WAYLAND)
 struct SurfaceSlot final {
     EGLSurface surface = EGL_NO_SURFACE;
     GlNativeHandle native = nullptr;
@@ -66,7 +68,8 @@ bool isAtLeastEgl15(EGLint major, EGLint minor) noexcept {
 
 /// EGL platform state: display, config, core context and an optional pbuffer
 /// drawable. Surfaceless is the default; an X11 window bridge is compiled in
-/// via CRISP_RHI_EGL_X11. No GBM/Qt dependency. All EGL resources are released
+/// via CRISP_RHI_EGL_X11, and a Wayland bridge via CRISP_RHI_EGL_WAYLAND
+/// (mutually exclusive). No GBM/Qt dependency. All EGL resources are released
 /// by destroyContext().
 class CtGlPlatformEgl final : public CtGlPlatform {
 public:
@@ -78,8 +81,8 @@ public:
     CtGlPlatformEgl(CtGlPlatformEgl&&) = delete;
     CtGlPlatformEgl& operator=(CtGlPlatformEgl&&) = delete;
 
-    bool createOffscreenContext(int major, int minor,
-                                CtRhiError& err) noexcept override;
+    bool createOffscreenContext(int major, int minor, CtRhiError& err,
+                                void* nativeDisplay) noexcept override;
     bool isCurrent() const noexcept override;
     bool makeCurrent(GlDrawable drawable, GlContext context) noexcept override;
     GlContext context() const noexcept override;
@@ -105,7 +108,15 @@ public:
     bool swapBuffers(GlDrawable drawable) noexcept override;
 
 private:
-    bool initializeDisplay() noexcept;
+    bool initializeDisplay(void* nativeDisplay) noexcept;
+#if defined(CRISP_RHI_EGL_X11)
+    bool initializeX11Display(PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay,
+                              void* nativeDisplay) noexcept;
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+    bool initializeWaylandDisplay(
+        PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay,
+        void* nativeDisplay) noexcept;
+#endif
     bool chooseConfig() noexcept;
     bool createCoreContext(const char* extensions, int major,
                            int minor) noexcept;
@@ -113,6 +124,14 @@ private:
 #if defined(CRISP_RHI_EGL_X11)
     const crisp::platform::CtX11WindowHandle* validateNative(
         GlNativeHandle native) const noexcept;
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+    const crisp::platform::CtWaylandWindowHandle* validateNative(
+        GlNativeHandle native) const noexcept;
+#endif
+#if defined(CRISP_RHI_EGL_X11) || defined(CRISP_RHI_EGL_WAYLAND)
+    /// Native window handle and its slot mirror value for the active bridge.
+    EGLNativeWindowType nativeWindowOf(const void* handle) const noexcept;
+    std::uintptr_t windowValueOf(const void* handle) const noexcept;
     int findSurfaceIndex(GlDrawable drawable) const noexcept;
     int findSurfaceIndexByNative(GlNativeHandle native) const noexcept;
     void destroyWindowSurfaces() noexcept;
@@ -124,41 +143,85 @@ private:
     EGLSurface m_surface = EGL_NO_SURFACE;
     EGLint m_eglMajor = 0;
     EGLint m_eglMinor = 0;
-#if defined(CRISP_RHI_EGL_X11)
+#if defined(CRISP_RHI_EGL_X11) || defined(CRISP_RHI_EGL_WAYLAND)
     SurfaceSlot m_windowSurfaces[kMaxWindowSurfaces]{};
+#endif
+#if defined(CRISP_RHI_EGL_X11)
     bool m_x11Display = false;
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+    bool m_waylandDisplay = false;
 #endif
 };
 
 /// Step 1-3: bind OpenGL, try the surfaceless platform display first and fall
 /// back to the default display. EGL 1.5 / surfaceless extensions are recorded
 /// for step 6.
-bool CtGlPlatformEgl::initializeDisplay() noexcept {
+#if defined(CRISP_RHI_EGL_X11)
+bool CtGlPlatformEgl::initializeX11Display(
+    PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay,
+    void* nativeDisplay) noexcept {
+    (void)nativeDisplay; // the X11 bridge always uses EGL_DEFAULT_DISPLAY
+    m_x11Display = false;
+    const char* requestedPlatform = std::getenv("EGL_PLATFORM");
+    if (requestedPlatform == nullptr ||
+        std::strcmp(requestedPlatform, "x11") != 0)
+        return false;
+    EGLDisplay x11Display = getPlatformDisplay != nullptr
+        ? getPlatformDisplay(EGL_PLATFORM_X11_KHR, EGL_DEFAULT_DISPLAY, nullptr)
+        : eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (x11Display != EGL_NO_DISPLAY &&
+        eglInitialize(x11Display, &m_eglMajor, &m_eglMinor) == EGL_TRUE) {
+        m_display = x11Display;
+        m_x11Display = true;
+        return true;
+    }
+    if (x11Display != EGL_NO_DISPLAY)
+        (void)eglTerminate(x11Display);
+    m_eglMajor = 0;
+    m_eglMinor = 0;
+    return false;
+}
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+bool CtGlPlatformEgl::initializeWaylandDisplay(
+    PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay,
+    void* nativeDisplay) noexcept {
+    m_waylandDisplay = false;
+    const char* requestedPlatform = std::getenv("EGL_PLATFORM");
+    if (requestedPlatform == nullptr ||
+        std::strcmp(requestedPlatform, "wayland") != 0 ||
+        nativeDisplay == nullptr || getPlatformDisplay == nullptr)
+        return false;
+    // nativeDisplay is the borrowed wl_display* injected by the window.
+    EGLDisplay waylandDisplay = getPlatformDisplay(
+        EGL_PLATFORM_WAYLAND_EXT, nativeDisplay, nullptr);
+    if (waylandDisplay != EGL_NO_DISPLAY &&
+        eglInitialize(waylandDisplay, &m_eglMajor, &m_eglMinor) == EGL_TRUE) {
+        m_display = waylandDisplay;
+        m_waylandDisplay = true;
+        return true;
+    }
+    if (waylandDisplay != EGL_NO_DISPLAY)
+        (void)eglTerminate(waylandDisplay);
+    m_eglMajor = 0;
+    m_eglMinor = 0;
+    return false;
+}
+#endif
+
+bool CtGlPlatformEgl::initializeDisplay(void* nativeDisplay) noexcept {
     if (eglBindAPI(EGL_OPENGL_API) != EGL_TRUE)
         return false;
     auto getPlatformDisplay =
         reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
             eglGetProcAddress("eglGetPlatformDisplayEXT"));
 #if defined(CRISP_RHI_EGL_X11)
-    m_x11Display = false;
-    const char* requestedPlatform = std::getenv("EGL_PLATFORM");
-    if (requestedPlatform != nullptr &&
-        std::strcmp(requestedPlatform, "x11") == 0) {
-        EGLDisplay x11Display = getPlatformDisplay != nullptr
-            ? getPlatformDisplay(EGL_PLATFORM_X11_KHR, EGL_DEFAULT_DISPLAY,
-                                 nullptr)
-            : eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if (x11Display != EGL_NO_DISPLAY &&
-            eglInitialize(x11Display, &m_eglMajor, &m_eglMinor) == EGL_TRUE) {
-            m_display = x11Display;
-            m_x11Display = true;
-            return true;
-        }
-        if (x11Display != EGL_NO_DISPLAY)
-            (void)eglTerminate(x11Display);
-        m_eglMajor = 0;
-        m_eglMinor = 0;
-    }
+    if (initializeX11Display(getPlatformDisplay, nativeDisplay))
+        return true;
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+    if (initializeWaylandDisplay(getPlatformDisplay, nativeDisplay))
+        return true;
+#else
+    (void)nativeDisplay;
 #endif
     if (getPlatformDisplay != nullptr) {
         EGLDisplay surfaceless =
@@ -189,6 +252,9 @@ bool CtGlPlatformEgl::chooseConfig() noexcept {
     EGLint surfaceBits = EGL_PBUFFER_BIT;
 #if defined(CRISP_RHI_EGL_X11)
     if (m_x11Display)
+        surfaceBits = EGL_WINDOW_BIT | EGL_PBUFFER_BIT;
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+    if (m_waylandDisplay)
         surfaceBits = EGL_WINDOW_BIT | EGL_PBUFFER_BIT;
 #endif
     const EGLint attribs[] = {
@@ -258,9 +324,10 @@ bool CtGlPlatformEgl::createPbufferSurface() noexcept {
 }
 
 bool CtGlPlatformEgl::createOffscreenContext(int major, int minor,
-                                             CtRhiError& err) noexcept {
+                                             CtRhiError& err,
+                                             void* nativeDisplay) noexcept {
     err = CtRhiError::kDeviceCreationFailed;
-    if (!initializeDisplay())
+    if (!initializeDisplay(nativeDisplay))
         return false;
     const char* extensions = eglQueryString(m_display, EGL_EXTENSIONS);
     const bool surfaceless =
@@ -316,7 +383,7 @@ void CtGlPlatformEgl::destroyContext() noexcept {
     if (m_display == EGL_NO_DISPLAY)
         return;
     resetCurrent();
-#if defined(CRISP_RHI_EGL_X11)
+#if defined(CRISP_RHI_EGL_X11) || defined(CRISP_RHI_EGL_WAYLAND)
     destroyWindowSurfaces();
 #endif
     if (m_surface != EGL_NO_SURFACE) {
@@ -356,6 +423,8 @@ bool CtGlPlatformEgl::resolveBootstrapEntries(
 bool CtGlPlatformEgl::supportsSurfaces() const noexcept {
 #if defined(CRISP_RHI_EGL_X11)
     return m_x11Display && m_config != nullptr;
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+    return m_waylandDisplay && m_config != nullptr;
 #else
     return false;
 #endif
@@ -377,6 +446,47 @@ const crisp::platform::CtX11WindowHandle* CtGlPlatformEgl::validateNative(
         handle->m_window == 0)
         return nullptr;
     return handle;
+}
+#elif defined(CRISP_RHI_EGL_WAYLAND)
+const crisp::platform::CtWaylandWindowHandle* CtGlPlatformEgl::validateNative(
+    GlNativeHandle native) const noexcept {
+    if (!crisp::platform::isValidWaylandWindowHandle(native))
+        return nullptr;
+    const auto* handle =
+        static_cast<const crisp::platform::CtWaylandWindowHandle*>(native);
+    if (handle->m_generation == 0 || handle->m_display == nullptr ||
+        handle->m_eglWindow == nullptr)
+        return nullptr;
+    return handle;
+}
+#endif
+
+#if defined(CRISP_RHI_EGL_X11) || defined(CRISP_RHI_EGL_WAYLAND)
+EGLNativeWindowType CtGlPlatformEgl::nativeWindowOf(
+    const void* handle) const noexcept {
+#if defined(CRISP_RHI_EGL_X11)
+    const auto* h = static_cast<const crisp::platform::CtX11WindowHandle*>(
+        handle);
+    return static_cast<EGLNativeWindowType>(h->m_window);
+#else
+    const auto* h = static_cast<const crisp::platform::CtWaylandWindowHandle*>(
+        handle);
+    // Wayland's native window is the lazily created wl_egl_window*.
+    return reinterpret_cast<EGLNativeWindowType>(h->m_eglWindow);
+#endif
+}
+
+std::uintptr_t CtGlPlatformEgl::windowValueOf(
+    const void* handle) const noexcept {
+#if defined(CRISP_RHI_EGL_X11)
+    const auto* h = static_cast<const crisp::platform::CtX11WindowHandle*>(
+        handle);
+    return h->m_window;
+#else
+    const auto* h = static_cast<const crisp::platform::CtWaylandWindowHandle*>(
+        handle);
+    return reinterpret_cast<std::uintptr_t>(h->m_eglWindow);
+#endif
 }
 
 int CtGlPlatformEgl::findSurfaceIndex(GlDrawable drawable) const noexcept {
@@ -419,7 +529,7 @@ CtRhiError CtGlPlatformEgl::createSurface(
         *outHeight = 0;
     if (outPixelFormat != nullptr)
         *outPixelFormat = 0;
-#if !defined(CRISP_RHI_EGL_X11)
+#if !defined(CRISP_RHI_EGL_X11) && !defined(CRISP_RHI_EGL_WAYLAND)
     (void)native;
     return CtRhiError::kUnsupportedOperation;
 #else
@@ -438,8 +548,7 @@ CtRhiError CtGlPlatformEgl::createSurface(
     if (index < 0)
         return CtRhiError::kResourceLimit;
     EGLSurface surface = eglCreateWindowSurface(
-        m_display, m_config,
-        static_cast<EGLNativeWindowType>(handle->m_window), nullptr);
+        m_display, m_config, nativeWindowOf(handle), nullptr);
     if (surface == EGL_NO_SURFACE)
         return CtRhiError::kDeviceCreationFailed;
     EGLint width = 0;
@@ -453,7 +562,7 @@ CtRhiError CtGlPlatformEgl::createSurface(
     slot.surface = surface;
     slot.native = native;
     slot.magic = handle->m_magic;
-    slot.window = handle->m_window;
+    slot.window = windowValueOf(handle);
     slot.generation = handle->m_generation;
     if (outDrawable != nullptr)
         *outDrawable = static_cast<GlDrawable>(surface);
@@ -467,7 +576,7 @@ CtRhiError CtGlPlatformEgl::createSurface(
 
 void CtGlPlatformEgl::destroySurface(GlNativeHandle native,
                                      GlDrawable drawable) noexcept {
-#if defined(CRISP_RHI_EGL_X11)
+#if defined(CRISP_RHI_EGL_X11) || defined(CRISP_RHI_EGL_WAYLAND)
     const int index = findSurfaceIndex(drawable);
     if (index < 0)
         return;
@@ -484,7 +593,7 @@ void CtGlPlatformEgl::destroySurface(GlNativeHandle native,
 
 bool CtGlPlatformEgl::isValidSurface(GlNativeHandle native,
                                      GlDrawable drawable) const noexcept {
-#if !defined(CRISP_RHI_EGL_X11)
+#if !defined(CRISP_RHI_EGL_X11) && !defined(CRISP_RHI_EGL_WAYLAND)
     (void)native;
     (void)drawable;
     return false;
@@ -501,14 +610,14 @@ bool CtGlPlatformEgl::isValidSurface(GlNativeHandle native,
         return false;
     const SurfaceSlot& slot = m_windowSurfaces[static_cast<std::size_t>(index)];
     return slot.native == native && slot.magic == handle->m_magic &&
-           slot.window == handle->m_window &&
+           slot.window == windowValueOf(handle) &&
            slot.generation == handle->m_generation;
 #endif
 }
 
 bool CtGlPlatformEgl::getSurfaceSize(GlNativeHandle native, int* outWidth,
                                      int* outHeight) const noexcept {
-#if !defined(CRISP_RHI_EGL_X11)
+#if !defined(CRISP_RHI_EGL_X11) && !defined(CRISP_RHI_EGL_WAYLAND)
     (void)native;
     (void)outWidth;
     (void)outHeight;
@@ -523,7 +632,7 @@ bool CtGlPlatformEgl::getSurfaceSize(GlNativeHandle native, int* outWidth,
     if (index < 0)
         return false;
     const SurfaceSlot& slot = m_windowSurfaces[static_cast<std::size_t>(index)];
-    if (slot.window != handle->m_window ||
+    if (slot.window != windowValueOf(handle) ||
         slot.generation != handle->m_generation)
         return false;
     EGLint width = 0;
@@ -542,7 +651,7 @@ bool CtGlPlatformEgl::getSurfaceSize(GlNativeHandle native, int* outWidth,
 }
 
 bool CtGlPlatformEgl::swapBuffers(GlDrawable drawable) noexcept {
-#if defined(CRISP_RHI_EGL_X11)
+#if defined(CRISP_RHI_EGL_X11) || defined(CRISP_RHI_EGL_WAYLAND)
     const int index = findSurfaceIndex(drawable);
     if (index >= 0) {
         return eglSwapBuffers(

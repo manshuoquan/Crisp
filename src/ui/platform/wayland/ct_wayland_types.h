@@ -103,6 +103,17 @@ struct CtWaylandConnection final {
 /// allowed and the roundtrip may block: setup path, never a hot path.
 bool connectWayland(CtWaylandConnection* out) noexcept;
 
+/// Bind core globals on an EXTERNALLY owned wl_display without connecting a
+/// new one (docs/ui/17 D11 RHI6 same-display constraint). The caller owns
+/// `display` and must keep it alive until releaseWaylandGlobals() returns;
+/// this function never calls wl_display_disconnect(). Used by secondary
+/// present-test windows that share one display with the primary window.
+bool connectWaylandOn(void* display, CtWaylandConnection* out) noexcept;
+
+/// Destroy bound globals ONLY; leave the (externally owned) display connected.
+/// Pair with connectWaylandOn(). Safe on a partial connection.
+void releaseWaylandGlobals(CtWaylandConnection& connection) noexcept;
+
 /// Destroy bound globals and disconnect the display. Safe on a partial
 /// connection; leaves the object empty.
 void disconnectWayland(CtWaylandConnection& connection) noexcept;

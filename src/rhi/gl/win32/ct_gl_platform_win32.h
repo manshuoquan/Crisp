@@ -37,8 +37,8 @@ public:
     CtGlPlatformWin32(CtGlPlatformWin32&&) = delete;
     CtGlPlatformWin32& operator=(CtGlPlatformWin32&&) = delete;
 
-    bool createOffscreenContext(int major, int minor,
-                                CtRhiError& err) noexcept override;
+    bool createOffscreenContext(int major, int minor, CtRhiError& err,
+                                void* nativeDisplay) noexcept override;
     bool isCurrent() const noexcept override;
     bool makeCurrent(GlDrawable drawable, GlContext context) noexcept override;
     GlContext context() const noexcept override;

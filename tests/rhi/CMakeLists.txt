@@ -107,3 +107,27 @@ if(CRISP_RHI_OPENGL AND (WIN32 OR (UNIX AND NOT APPLE AND CRISP_UI_X11)))
             "EGL_PLATFORM=x11;LIBGL_ALWAYS_SOFTWARE=1")
     endif()
 endif()
+
+# ---------------------------------------------------------------------------
+# W-UI5: rhi_gl_wayland_present_tests - RHI5/RHI6/RHI7 window present on the
+# Wayland platform. Reuses the SAME probe entry and adapter TU as the X11
+# present target; CRISP_UI_WAYLAND comes PUBLIC from crisp::ui. EGL_PLATFORM is
+# isolated to "wayland" on this target only, so linux-gl (surfaceless) and
+# linux-gl-present (x11) keep their existing environment (docs/ui/17 D10/D12).
+# ---------------------------------------------------------------------------
+if(CRISP_RHI_OPENGL AND UNIX AND NOT APPLE AND CRISP_UI_WAYLAND)
+    add_executable(rhi_gl_wayland_present_tests
+        gl_present_main.cpp
+        test_rhi_gl_present.cpp
+    )
+    target_include_directories(rhi_gl_wayland_present_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../event)
+    target_link_libraries(rhi_gl_wayland_present_tests PRIVATE
+        crisp::rhi crisp::ui crisp::event)
+    target_compile_definitions(rhi_gl_wayland_present_tests PRIVATE CRISP_RHI_OPENGL)
+    target_compile_features(rhi_gl_wayland_present_tests PRIVATE cxx_std_17)
+    add_test(NAME rhi_gl_wayland_present_tests COMMAND rhi_gl_wayland_present_tests)
+    set_tests_properties(rhi_gl_wayland_present_tests PROPERTIES
+        SKIP_RETURN_CODE 77
+        ENVIRONMENT "EGL_PLATFORM=wayland;LIBGL_ALWAYS_SOFTWARE=1")
+endif()

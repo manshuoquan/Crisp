@@ -9,14 +9,15 @@
 
 namespace crisp::rhi::gl {
 
-bool CtGlContext::create(CtGlApi& api, CtRhiError& err) noexcept {
+bool CtGlContext::create(CtGlApi& api, CtRhiError& err,
+                         void* nativeDisplay) noexcept {
     m_valid = false;
     m_platform = createGlPlatform();
     if (!m_platform) {
         err = CtRhiError::kOutOfDeviceMemory;
         return false;
     }
-    if (!m_platform->createOffscreenContext(3, 3, err))
+    if (!m_platform->createOffscreenContext(3, 3, err, nativeDisplay))
         return false;
     if (!glResolve(api, *m_platform)) {
         err = CtRhiError::kDeviceCreationFailed;

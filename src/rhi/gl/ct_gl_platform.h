@@ -32,8 +32,12 @@ public:
     /// Create an off-screen context of the requested version and make it
     /// current. Bootstrap is platform-specific: Win32 resolves WGL entries
     /// before creating the core context; EGL performs no bootstrap resolution.
-    virtual bool createOffscreenContext(int major, int minor,
-                                        CtRhiError& err) noexcept = 0;
+    /// nativeDisplay is forwarded unchanged by the common GL layer. Win32
+    /// ignores it; the EGL backend interprets a non-null value as a wl_display*
+    /// only when EGL_PLATFORM=wayland is selected at run time. The default
+    /// keeps every existing 3-argument call site source-compatible.
+    virtual bool createOffscreenContext(int major, int minor, CtRhiError& err,
+                                        void* nativeDisplay = nullptr) noexcept = 0;
 
     /// True when this platform's context is current on the calling thread.
     virtual bool isCurrent() const noexcept = 0;
