@@ -56,8 +56,11 @@ jobs:
     env:
       CC: clang
       CXX: clang++
-      CFLAGS: "-fsanitize=thread -fno-omit-frame-pointer -g"
-      CXXFLAGS: "-fsanitize=thread -fno-omit-frame-pointer -g"
+      # Ubuntu 22.04's clang emits DWARF 5 by default; GNU ld 2.38 cannot
+      # parse DW_FORM 0x23 and aborts the link. Force DWARF 4 to keep debug
+      # line info for TSan reports while staying compatible with /usr/bin/ld.
+      CFLAGS: "-fsanitize=thread -fno-omit-frame-pointer -g -gdwarf-4"
+      CXXFLAGS: "-fsanitize=thread -fno-omit-frame-pointer -g -gdwarf-4"
       LDFLAGS: "-fsanitize=thread"
       TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
     steps:
@@ -72,13 +75,17 @@ jobs:
         run: |
           bash ci/ci_step.sh Configure cmake -S . -B build-tsan -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O2 -g -gdwarf-4 -DNDEBUG" \
+            -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g -gdwarf-4 -DNDEBUG" \
             -DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
             -DCRISP_UI_X11=OFF
 
       - name: Verify ThreadSanitizer flags
-        run: grep -q 'fsanitize=thread' build-tsan/CMakeCache.txt
+        run: |
+          grep -q 'fsanitize=thread' build-tsan/CMakeCache.txt
+          grep -q 'gdwarf-4' build-tsan/CMakeCache.txt
 
       - name: Build
         run: bash ci/ci_step.sh Build cmake --build build-tsan --parallel 2
