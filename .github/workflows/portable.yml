@@ -318,6 +318,8 @@ jobs:
     env:
       XDG_RUNTIME_DIR: /tmp/crisp-wayland-runtime
       WAYLAND_DISPLAY: crisp-wayland
+      LIBGL_ALWAYS_SOFTWARE: 1
+      GALLIUM_DRIVER: llvmpipe
     steps:
       - uses: actions/checkout@v4
 
@@ -326,21 +328,51 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++ \
             libwayland-dev libxkbcommon-dev wayland-protocols \
-            libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri weston
+            libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri weston \
+            libegl1 libegl-mesa0 libgles2 libgbm1 libdrm2 libopengl0 \
+            libwayland-egl1 libxkbcommon0 xkb-data mesa-utils
 
-      - name: Start headless weston compositor
+      - name: Start headless weston compositor on GL renderer
         run: |
           mkdir -p -m 700 "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
-          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" \
-            > weston.log 2>&1 &
-          for i in $(seq 1 30); do
-            if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then break; fi
-            sleep 1
+          weston --version
+          socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          log=weston.log
+          started=0
+          for args in \
+            "--backend=headless-backend.so --renderer=gl" \
+            "--backend=headless-backend.so --use-gl"; do
+            echo "Trying: weston $args"
+            rm -f "$socket" "$socket.lock"
+            : > "$log"
+            # shellcheck disable=SC2086
+            nohup weston $args --socket="$WAYLAND_DISPLAY" \
+              --width=1920 --height=1080 --idle-time=0 \
+              > "$log" 2>&1 &
+            pid=$!
+            for i in $(seq 1 60); do
+              if [ -S "$socket" ]; then break; fi
+              if ! kill -0 "$pid" 2>/dev/null; then break; fi
+              sleep 0.5
+            done
+            if [ -S "$socket" ] && grep -qE 'Using GL renderer|GL renderer: ' "$log"; then
+              echo "::notice::weston GL renderer active: $args"
+              started=1
+              break
+            fi
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            echo "--- weston.log for: $args ---"
+            cat "$log" || true
           done
-          if [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
-            echo "::error::weston socket not ready" >&2
-            cat weston.log || true
+          if [ "$started" -ne 1 ]; then
+            echo "::error::weston never came up on the GL renderer" >&2
+            exit 1
+          fi
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::weston exited after creating its socket" >&2
+            cat "$log" || true
             exit 1
           fi
 
