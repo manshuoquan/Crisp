@@ -418,7 +418,7 @@ jobs:
           EGL_LOG_LEVEL: debug
           MESA_DEBUG: 1
           LIBGL_DEBUG: verbose
-          MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
+          MESA_LOADER_DRIVER_OVERRIDE: kms_swrast
         run: |
           bash ci/ci_step.sh Test ctest --test-dir build \
             --output-on-failure --no-tests=error
