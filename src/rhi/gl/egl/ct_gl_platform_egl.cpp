@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -187,10 +188,18 @@ bool CtGlPlatformEgl::initializeWaylandDisplay(
     void* nativeDisplay) noexcept {
     m_waylandDisplay = false;
     const char* requestedPlatform = std::getenv("EGL_PLATFORM");
-    if (requestedPlatform == nullptr ||
-        std::strcmp(requestedPlatform, "wayland") != 0 ||
-        nativeDisplay == nullptr || getPlatformDisplay == nullptr)
+    const bool platformMatch = requestedPlatform != nullptr &&
+        std::strcmp(requestedPlatform, "wayland") == 0;
+    if (!platformMatch || nativeDisplay == nullptr ||
+        getPlatformDisplay == nullptr) {
+        std::fprintf(stderr,
+                     "[wayland-egl] skip: platform=%s display=%s "
+                     "getPlatformDisplay=%s\n",
+                     requestedPlatform != nullptr ? requestedPlatform : "(null)",
+                     nativeDisplay != nullptr ? "set" : "null",
+                     getPlatformDisplay != nullptr ? "yes" : "no");
         return false;
+    }
     // nativeDisplay is the borrowed wl_display* injected by the window.
     EGLDisplay waylandDisplay = getPlatformDisplay(
         EGL_PLATFORM_WAYLAND_EXT, nativeDisplay, nullptr);
@@ -200,6 +209,9 @@ bool CtGlPlatformEgl::initializeWaylandDisplay(
         m_waylandDisplay = true;
         return true;
     }
+    std::fprintf(stderr, "[wayland-egl] failed: display=%s eglError=0x%x\n",
+                 waylandDisplay != EGL_NO_DISPLAY ? "created" : "no-display",
+                 static_cast<unsigned>(eglGetError()));
     if (waylandDisplay != EGL_NO_DISPLAY)
         (void)eglTerminate(waylandDisplay);
     m_eglMajor = 0;
@@ -211,9 +223,15 @@ bool CtGlPlatformEgl::initializeWaylandDisplay(
 bool CtGlPlatformEgl::initializeDisplay(void* nativeDisplay) noexcept {
     if (eglBindAPI(EGL_OPENGL_API) != EGL_TRUE)
         return false;
+    // Try the extension entry point first, then the plain symbol: some Mesa
+    // builds export eglGetPlatformDisplayEXT via dlsym but not the extension
+    // query. Avoid resolveEntry() here to keep bootDiag semantics unchanged.
+    void* platformDisplayEntry =
+        reinterpret_cast<void*>(eglGetProcAddress("eglGetPlatformDisplayEXT"));
+    if (platformDisplayEntry == nullptr)
+        platformDisplayEntry = dlsym(RTLD_DEFAULT, "eglGetPlatformDisplayEXT");
     auto getPlatformDisplay =
-        reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
-            eglGetProcAddress("eglGetPlatformDisplayEXT"));
+        reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(platformDisplayEntry);
 #if defined(CRISP_RHI_EGL_X11)
     if (initializeX11Display(getPlatformDisplay, nativeDisplay))
         return true;

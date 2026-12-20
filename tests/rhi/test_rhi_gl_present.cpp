@@ -140,7 +140,14 @@ CtRhiError attachWindow(CtRenderDeviceGl& dev,
                         const PresentWindow& window) noexcept {
     if (!window)
         return CtRhiError::kSurfaceNotAttached;
-    return dev.attachSurface(surfaceHandle(window));
+    const CtRhiError err = dev.attachSurface(surfaceHandle(window));
+#if defined(CRISP_UI_WAYLAND)
+    // Wayland EGL surface attach is the W-UI5 path under CI; surface the
+    // concrete error so a headless compositor/EGL failure is diagnosable.
+    std::fprintf(stderr, "[wayland-present] attachSurface -> %s (%d)\n",
+                 crisp::rhi::toString(err), static_cast<int>(err));
+#endif
+    return err;
 }
 
 CtRhiError registerWindow(CtRenderDeviceGl& dev, const PresentWindow& window,
