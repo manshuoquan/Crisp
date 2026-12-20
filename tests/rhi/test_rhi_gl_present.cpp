@@ -121,7 +121,12 @@ PresentWindow createPresentWindow(int clientW, int clientH,
 CtRhiSurfaceHandle surfaceHandle(const PresentWindow& window) noexcept {
     CtRhiSurfaceHandle h;
 #if defined(CRISP_UI_X11) || defined(CRISP_UI_WAYLAND)
-    h.native = window ? window->nativeHandle() : nullptr;
+    // X11 returns void*; Wayland returns const CtWaylandWindowHandle*.
+    // The RHI keeps this as an opaque handle and never mutates through it,
+    // so dropping constness is safe and mirrors the X11 getter's own cast.
+    h.native = window
+        ? const_cast<void*>(static_cast<const void*>(window->nativeHandle()))
+        : nullptr;
 #else
     h.native = reinterpret_cast<void*>(window);
 #endif

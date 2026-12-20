@@ -22,9 +22,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
-            -DCRISP_UI_WAYLAND=OFF \
-            -DCRISP_UI_X11=OFF \
-            -DCRISP_UI_QT_HOST_ENABLED=ON
+            -DCRISP_UI_X11=OFF
 
       - name: Build
         run: bash ci/ci_step.sh Build cmake --build build --parallel 2
@@ -71,9 +69,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=ON \
-            -DCRISP_UI_WAYLAND=OFF \
-            -DCRISP_UI_X11=OFF \
-            -DCRISP_UI_QT_HOST_ENABLED=OFF
+            -DCRISP_UI_X11=OFF
 
       - name: Verify headless EGL CTest config
         run: |
@@ -135,9 +131,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=OFF \
-            -DCRISP_UI_WAYLAND=OFF \
-            -DCRISP_UI_X11=ON \
-            -DCRISP_UI_QT_HOST_ENABLED=OFF
+            -DCRISP_UI_X11=ON
 
       - name: Verify native UI test registration
         run: |
@@ -289,9 +283,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCRISP_RHI_D3D11=OFF \
             -DCRISP_RHI_OPENGL=ON \
-            -DCRISP_UI_WAYLAND=OFF \
-            -DCRISP_UI_X11=ON \
-            -DCRISP_UI_QT_HOST_ENABLED=OFF
+            -DCRISP_UI_X11=ON
 
       - name: Verify GL present test config
         run: |
