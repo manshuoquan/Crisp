@@ -311,7 +311,7 @@ jobs:
 
   linux-gl-wayland-present:
     name: Linux GL Wayland window present (headless weston, no skip)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     defaults:
       run:
         shell: bash -eo pipefail {0}
@@ -330,7 +330,7 @@ jobs:
             libwayland-dev libxkbcommon-dev wayland-protocols \
             libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri weston \
             libegl1 libegl-mesa0 libgles2 libgbm1 libdrm2 libopengl0 \
-            libwayland-egl1 libxkbcommon0 xkb-data mesa-utils
+            libwayland-egl1 libxkbcommon0 xkb-data mesa-utils wayland-utils
 
       - name: Start headless weston compositor on GL renderer
         run: |
@@ -341,6 +341,7 @@ jobs:
           log=weston.log
           started=0
           for args in \
+            "--backend=headless --renderer=gl" \
             "--backend=headless-backend.so --renderer=gl" \
             "--backend=headless-backend.so --use-gl"; do
             echo "Trying: weston $args"
@@ -375,6 +376,7 @@ jobs:
             cat "$log" || true
             exit 1
           fi
+          wayland-info 2>/dev/null | grep -E 'wl_compositor|zwp_linux_dmabuf_v1|wl_drm|wl_seat' | sed 's/^/::notice::[wayland-globals] /' || true
 
       - name: Configure Wayland GL present
         run: |
