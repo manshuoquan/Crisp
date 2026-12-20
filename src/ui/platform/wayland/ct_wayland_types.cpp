@@ -85,6 +85,10 @@ const wl_registry_listener kRegistryListener = {registryGlobal, nullptr};
 
 /// Bind core globals through the registry on an already-open display.
 /// `out` must have m_display set and m_* globals cleared by the caller.
+/// A wl_seat is optional: headless Weston advertises none, and input degrades
+/// gracefully in CtPlatformWindowWayland::initializeEventSource(). Only the
+/// compositor is required to create a surface; xdg_wm_base is validated at
+/// the window layer.
 bool bindGlobals(CtWaylandConnection* out) noexcept {
     auto* display = static_cast<wl_display*>(out->m_display);
     wl_registry* registry = wl_display_get_registry(display);
@@ -93,7 +97,7 @@ bool bindGlobals(CtWaylandConnection* out) noexcept {
     wl_registry_add_listener(registry, &kRegistryListener, out);
     wl_display_roundtrip(display);
     wl_registry_destroy(registry);
-    return out->m_compositor != nullptr && out->m_seat != nullptr;
+    return out->m_compositor != nullptr;
 }
 
 } // namespace

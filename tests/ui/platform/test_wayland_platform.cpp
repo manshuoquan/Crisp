@@ -136,10 +136,12 @@ TEST_CASE(wayland_window_contract_and_configure_order)
     EXPECT_TRUE(generation != 0u);
     EXPECT_EQ(window.nativeDisplay(), window.nativeHandle()->m_display);
 #ifdef CRISP_UI_WAYLAND
-    // Native builds own a W-UI3 input source (input degrades only if seat
-    // acquisition fails). Logic-only builds keep the degraded null contract.
-    if (!window.isNull())
-        EXPECT_TRUE(window.eventSource() != nullptr);
+    // Native builds own a W-UI3 input source only when the compositor offers
+    // a wl_seat and acquisition succeeds. Headless compositors may omit the
+    // seat, so a live surface with a null source is a valid degraded state;
+    // its presence depends on the environment, so no assertion is made here.
+    // The W-UI2 configure ordering is asserted directly below and is
+    // independent of input. Logic-only builds are always null (#else).
 #else
     EXPECT_TRUE(window.eventSource() == nullptr); // logic-only: no source
 #endif

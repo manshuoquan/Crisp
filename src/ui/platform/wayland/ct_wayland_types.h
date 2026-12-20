@@ -96,10 +96,11 @@ struct CtWaylandConnection final {
     void* m_xdgWmBase = nullptr;    ///< owned xdg_wm_base* (W-UI2)
 };
 
-/// Connect to the default compositor and bind the core globals (compositor +
-/// seat) through the wl_registry listener. xdg_wm_base is optional here and is
-/// checked as a window-level degradation in W-UI2. Returns false only on a
-/// missing core global; no partial connection is left behind. Allocation is
+/// Connect to the default compositor and bind globals through the wl_registry
+/// listener. Only wl_compositor is required; wl_seat is optional (headless
+/// compositors may omit it and input degrades in initializeEventSource()).
+/// xdg_wm_base is validated at the window layer. Returns false only when the
+/// compositor is missing; no partial connection is left behind. Allocation is
 /// allowed and the roundtrip may block: setup path, never a hot path.
 bool connectWayland(CtWaylandConnection* out) noexcept;
 

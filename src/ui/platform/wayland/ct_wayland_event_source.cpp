@@ -310,6 +310,10 @@ bool attachWaylandInputListeners(
     if (outState == nullptr)
         return false;
     *outState = nullptr;
+    // A compositor may omit wl_seat (e.g. headless); input then degrades.
+    if (bindings.m_seat == nullptr || bindings.m_pointer == nullptr ||
+        bindings.m_keyboard == nullptr)
+        return false;
     // RAII: ownership transfers to the source only after all three listeners
     // attach successfully; every early return releases xkb state via ~NativeState.
     std::unique_ptr<NativeState> state = std::make_unique<NativeState>();
