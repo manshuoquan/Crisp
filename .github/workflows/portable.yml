@@ -345,22 +345,22 @@ jobs:
           if compgen -G '/dev/dri/renderD*' > /dev/null; then
             sudo chmod 666 /dev/dri/renderD* || true
           fi
-          vkms_card=""
-          for card in /sys/class/drm/card*; do
-            if grep -q '^DRIVER=vkms$' "$card/device/uevent" 2>/dev/null; then
-              vkms_card=$(basename "$card")
-              break
-            fi
-          done
           echo "::notice::[dri] devices: $(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
-          echo "::notice::[dri] vkms card: ${vkms_card:-none}"
+          dri_cards=()
+          for card in /sys/class/drm/card*; do
+            [ -e "$card/device/uevent" ] || continue
+            driver=$(grep '^DRIVER=' "$card/device/uevent" 2>/dev/null | cut -d= -f2)
+            name=$(basename "$card")
+            echo "::notice::[dri] card: $name driver: ${driver:-unknown}"
+            dri_cards+=("$name")
+          done
           socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
           log=weston.log
           started=0
           args_list=()
-          if [ -n "$vkms_card" ]; then
-            args_list+=("--backend=drm-backend.so --renderer=gl --device=$vkms_card --shell=kiosk")
-          fi
+          for card in "${dri_cards[@]}"; do
+            args_list+=("--backend=drm-backend.so --renderer=gl --device=$card --shell=kiosk")
+          done
           args_list+=(
             "--backend=headless --renderer=gl --width=1920 --height=1080"
             "--backend=headless-backend.so --renderer=gl --width=1920 --height=1080"
