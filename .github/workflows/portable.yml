@@ -384,7 +384,7 @@ jobs:
             exit 1
           fi
           wayland-info 2>/dev/null | grep -E 'wl_compositor|zwp_linux_dmabuf_v1|wl_drm|wl_seat' | sed 's/^/::notice::[wayland-globals] /' || true
-          EGL_LOG_LEVEL=debug EGL_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe \
+          EGL_LOG_LEVEL=debug EGL_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=kms_swrast \
             timeout 30s eglinfo 2>&1 | head -n 80 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::notice::[eglinfo] /' || true
 
       - name: Configure Wayland GL present
