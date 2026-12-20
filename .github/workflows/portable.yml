@@ -337,8 +337,12 @@ jobs:
           mkdir -p -m 700 "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           weston --version
+          sudo modprobe vgem || true
           sudo modprobe vkms || true
           ls -l /dev/dri 2>/dev/null || true
+          if compgen -G '/dev/dri/renderD*' > /dev/null; then
+            sudo chmod 666 /dev/dri/renderD* || true
+          fi
           echo "::notice::[dri] devices: $(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
           socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
           log=weston.log
