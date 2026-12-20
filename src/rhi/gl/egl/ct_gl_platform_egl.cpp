@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <type_traits>
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -117,6 +118,9 @@ private:
     bool initializeWaylandDisplay(
         PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay,
         void* nativeDisplay) noexcept;
+    /// Try one EGLDisplay creation route and report the result to CI.
+    bool tryInitializeWaylandDisplay(EGLDisplay display,
+                                     const char* route) noexcept;
 #endif
     bool chooseConfig() noexcept;
     bool createCoreContext(const char* extensions, int major,
@@ -183,6 +187,35 @@ bool CtGlPlatformEgl::initializeX11Display(
     return false;
 }
 #elif defined(CRISP_RHI_EGL_WAYLAND)
+bool CtGlPlatformEgl::tryInitializeWaylandDisplay(EGLDisplay display,
+                                                  const char* route) noexcept {
+    if (display == EGL_NO_DISPLAY) {
+        // Display creation may leave the previous EGL error untouched.
+        std::fprintf(stderr,
+                     "::notice::[wayland-egl] failed: route=%s "
+                     "display=no-display\n",
+                     route);
+        return false;
+    }
+    if (eglInitialize(display, &m_eglMajor, &m_eglMinor) == EGL_TRUE) {
+        m_display = display;
+        m_waylandDisplay = true;
+        std::fprintf(stderr,
+                     "::notice::[wayland-egl] initialized: route=%s egl=%d.%d\n",
+                     route, static_cast<int>(m_eglMajor),
+                     static_cast<int>(m_eglMinor));
+        return true;
+    }
+    std::fprintf(stderr,
+                 "::notice::[wayland-egl] failed: route=%s display=created "
+                 "eglError=0x%x\n",
+                 route, static_cast<unsigned>(eglGetError()));
+    (void)eglTerminate(display);
+    m_eglMajor = 0;
+    m_eglMinor = 0;
+    return false;
+}
+
 bool CtGlPlatformEgl::initializeWaylandDisplay(
     PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay,
     void* nativeDisplay) noexcept {
@@ -190,8 +223,7 @@ bool CtGlPlatformEgl::initializeWaylandDisplay(
     const char* requestedPlatform = std::getenv("EGL_PLATFORM");
     const bool platformMatch = requestedPlatform != nullptr &&
         std::strcmp(requestedPlatform, "wayland") == 0;
-    if (!platformMatch || nativeDisplay == nullptr ||
-        getPlatformDisplay == nullptr) {
+    if (!platformMatch || nativeDisplay == nullptr) {
         std::fprintf(stderr,
                      "::notice::[wayland-egl] skip: platform=%s display=%s "
                      "getPlatformDisplay=%s\n",
@@ -201,23 +233,21 @@ bool CtGlPlatformEgl::initializeWaylandDisplay(
         return false;
     }
     // nativeDisplay is the borrowed wl_display* injected by the window.
-    EGLDisplay waylandDisplay = getPlatformDisplay(
-        EGL_PLATFORM_WAYLAND_EXT, nativeDisplay, nullptr);
-    if (waylandDisplay != EGL_NO_DISPLAY &&
-        eglInitialize(waylandDisplay, &m_eglMajor, &m_eglMinor) == EGL_TRUE) {
-        m_display = waylandDisplay;
-        m_waylandDisplay = true;
-        return true;
+    // libGLvnd may return an unusable display from the EXT entry point, so
+    // also try the platform-selected legacy entry point with the same handle.
+    if (getPlatformDisplay != nullptr) {
+        EGLDisplay extDisplay = getPlatformDisplay(
+            EGL_PLATFORM_WAYLAND_EXT, nativeDisplay, nullptr);
+        if (tryInitializeWaylandDisplay(extDisplay, "platform-ext"))
+            return true;
     }
-    std::fprintf(stderr,
-                 "::notice::[wayland-egl] failed: display=%s eglError=0x%x\n",
-                 waylandDisplay != EGL_NO_DISPLAY ? "created" : "no-display",
-                 static_cast<unsigned>(eglGetError()));
-    if (waylandDisplay != EGL_NO_DISPLAY)
-        (void)eglTerminate(waylandDisplay);
-    m_eglMajor = 0;
-    m_eglMinor = 0;
-    return false;
+    // EGL_PLATFORM=wayland makes the vendor interpret this pointer as the
+    // borrowed wl_display*; keep the cast type-checked for pointer handles.
+    static_assert(std::is_pointer_v<EGLNativeDisplayType>,
+                  "Wayland EGLNativeDisplayType must remain a pointer handle");
+    EGLDisplay plainDisplay =
+        eglGetDisplay(static_cast<EGLNativeDisplayType>(nativeDisplay));
+    return tryInitializeWaylandDisplay(plainDisplay, "get-display");
 }
 #endif
 

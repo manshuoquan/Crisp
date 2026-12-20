@@ -405,6 +405,10 @@ jobs:
         run: bash ci/ci_step.sh Build cmake --build build --parallel 2
 
       - name: Test with no-skip gate
+        env:
+          EGL_LOG_LEVEL: debug
+          MESA_DEBUG: 1
+          LIBGL_DEBUG: verbose
         run: |
           bash ci/ci_step.sh Test ctest --test-dir build \
             --output-on-failure --no-tests=error
@@ -425,5 +429,7 @@ jobs:
         run: |
           echo "=== Test.log tail ==="
           tail -n 100 Test.log || true
+          echo "=== EGL/MESA diagnostics ==="
+          grep -Ei 'libegl|mesa|egl|dmabuf|wayland|failed' Test.log | tail -n 120 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::notice::[egl-diag] /' || true
           echo "=== weston.log tail ==="
           tail -n 60 weston.log || true
