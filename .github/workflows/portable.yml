@@ -337,6 +337,9 @@ jobs:
           mkdir -p -m 700 "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           weston --version
+          sudo modprobe vkms || true
+          ls -l /dev/dri 2>/dev/null || true
+          echo "::notice::[dri] devices: $(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
           socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
           log=weston.log
           started=0
@@ -377,6 +380,8 @@ jobs:
             exit 1
           fi
           wayland-info 2>/dev/null | grep -E 'wl_compositor|zwp_linux_dmabuf_v1|wl_drm|wl_seat' | sed 's/^/::notice::[wayland-globals] /' || true
+          EGL_LOG_LEVEL=debug EGL_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe \
+            timeout 30s eglinfo 2>&1 | head -n 80 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::notice::[eglinfo] /' || true
 
       - name: Configure Wayland GL present
         run: |
@@ -409,6 +414,7 @@ jobs:
           EGL_LOG_LEVEL: debug
           MESA_DEBUG: 1
           LIBGL_DEBUG: verbose
+          MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
         run: |
           bash ci/ci_step.sh Test ctest --test-dir build \
             --output-on-failure --no-tests=error
@@ -430,6 +436,6 @@ jobs:
           echo "=== Test.log tail ==="
           tail -n 100 Test.log || true
           echo "=== EGL/MESA diagnostics ==="
-          grep -Ei 'libegl|mesa|egl|dmabuf|wayland|failed' Test.log | tail -n 120 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::notice::[egl-diag] /' || true
+          grep -Ei 'libEGL (debug|info|warning)|MESA-LOADER|MESA:|failed|error|drm|renderD|dmabuf|modifier|swrast|llvmpipe' Test.log | grep -Ev 'libEGL debug: +0x[0-9a-f]+ +[0-9]+ +[0-9]+ +[0-9]+' | head -n 160 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::notice::[egl-diag] /' || true
           echo "=== weston.log tail ==="
           tail -n 60 weston.log || true
