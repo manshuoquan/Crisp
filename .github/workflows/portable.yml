@@ -338,7 +338,6 @@ jobs:
           chmod 700 "$XDG_RUNTIME_DIR"
           weston --version
           sudo modprobe vgem || true
-          sudo modprobe vkms || true
           ls -l /dev/dri 2>/dev/null || true
           if compgen -G '/dev/dri/renderD*' > /dev/null; then
             sudo chmod 666 /dev/dri/renderD* || true
@@ -384,7 +383,7 @@ jobs:
             exit 1
           fi
           wayland-info 2>/dev/null | grep -E 'wl_compositor|zwp_linux_dmabuf_v1|wl_drm|wl_seat' | sed 's/^/::notice::[wayland-globals] /' || true
-          EGL_LOG_LEVEL=debug EGL_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=kms_swrast \
+          EGL_LOG_LEVEL=debug EGL_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
             timeout 30s eglinfo 2>&1 | head -n 80 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::notice::[eglinfo] /' || true
 
       - name: Configure Wayland GL present
@@ -418,7 +417,6 @@ jobs:
           EGL_LOG_LEVEL: debug
           MESA_DEBUG: 1
           LIBGL_DEBUG: verbose
-          MESA_LOADER_DRIVER_OVERRIDE: kms_swrast
         run: |
           bash ci/ci_step.sh Test ctest --test-dir build \
             --output-on-failure --no-tests=error
