@@ -193,7 +193,7 @@ bool CtGlPlatformEgl::initializeWaylandDisplay(
     if (!platformMatch || nativeDisplay == nullptr ||
         getPlatformDisplay == nullptr) {
         std::fprintf(stderr,
-                     "[wayland-egl] skip: platform=%s display=%s "
+                     "::notice::[wayland-egl] skip: platform=%s display=%s "
                      "getPlatformDisplay=%s\n",
                      requestedPlatform != nullptr ? requestedPlatform : "(null)",
                      nativeDisplay != nullptr ? "set" : "null",
@@ -209,7 +209,8 @@ bool CtGlPlatformEgl::initializeWaylandDisplay(
         m_waylandDisplay = true;
         return true;
     }
-    std::fprintf(stderr, "[wayland-egl] failed: display=%s eglError=0x%x\n",
+    std::fprintf(stderr,
+                 "::notice::[wayland-egl] failed: display=%s eglError=0x%x\n",
                  waylandDisplay != EGL_NO_DISPLAY ? "created" : "no-display",
                  static_cast<unsigned>(eglGetError()));
     if (waylandDisplay != EGL_NO_DISPLAY)
