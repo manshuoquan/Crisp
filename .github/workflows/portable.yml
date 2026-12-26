@@ -354,6 +354,7 @@ jobs:
           # shellcheck source=ci/wayland_egl_setup.sh
           source ci/wayland_egl_setup.sh
           crisp_wayland_probe || true
+          crisp_wayland_alias_render_node || true
           crisp_wayland_start_weston || {
             echo "::error::Wayland EGL present requires a KMS render node (vkms) and wl_drm; see ci/wayland-egl-setup.md" >&2
             exit 1

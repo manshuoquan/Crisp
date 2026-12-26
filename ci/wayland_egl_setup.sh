@@ -91,6 +91,20 @@ crisp_wayland_probe() {
     return 1
 }
 
+# Virtual KMS drivers such as vkms may expose only a primary card node and no
+# renderD* node, while Mesa's dmabuf-only Wayland EGL path looks for a render
+# node to create its GBM device. Alias the KMS card as renderD128 so Mesa opens
+# the same DRM device Weston is presenting on.
+crisp_wayland_alias_render_node() {
+    if compgen -G '/dev/dri/renderD*' >/dev/null 2>&1; then
+        return 0
+    fi
+    local card="${CRISP_WAYLAND_KMS_CARD:-card0}"
+    [ -e "/dev/dri/$card" ] || return 1
+    sudo ln -sf "$card" /dev/dri/renderD128
+    _crisp_notice "[render-alias] /dev/dri/renderD128 -> $card"
+}
+
 # Ensure a seat daemon provides /run/seatd.sock for Weston's libseat-backed
 # drm-backend. GitHub-hosted runners ship neither logind nor seatd, so even
 # root Weston cannot acquire DRM master without this. Idempotent.
