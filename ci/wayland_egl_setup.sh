@@ -146,7 +146,10 @@ crisp_wayland_start_weston() {
         rm -f "$socket" "$socket.lock"
         : > "$log"
         # shellcheck disable=SC2086
-        $sudo_prefix nohup weston $args --socket="$CRISP_WAYLAND_DISPLAY" --idle-time=0 \
+        # sudo resets XDG_RUNTIME_DIR; keep the socket in our runtime dir so
+        # the readiness probe and clients use the same path.
+        $sudo_prefix env XDG_RUNTIME_DIR="$CRISP_WAYLAND_RUNTIME" \
+            nohup weston $args --socket="$CRISP_WAYLAND_DISPLAY" --idle-time=0 \
             > "$log" 2>&1 &
         pid=$!
         for i in $(seq 1 60); do
