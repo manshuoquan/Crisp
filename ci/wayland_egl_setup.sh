@@ -131,7 +131,7 @@ crisp_wayland_start_weston() {
     # sudo: CI has no logind/seatd, so only root may DRM_SET_MASTER on a card.
     # Then fall back to headless GL renderers as an unprivileged user.
     for card in ${CRISP_WAYLAND_KMS_CARDS:-}; do
-        args_list+=("sudo|--backend=drm-backend.so --renderer=gl --device=$card --shell=kiosk")
+        args_list+=("sudo|--backend=drm-backend.so --renderer=gl --drm-device=$card --shell=kiosk")
     done
     args_list+=(
         "|--backend=headless --renderer=gl --width=1920 --height=1080"
