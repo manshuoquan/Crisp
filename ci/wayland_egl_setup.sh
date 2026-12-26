@@ -95,26 +95,28 @@ crisp_wayland_start_weston() {
     chmod 700 "$CRISP_WAYLAND_RUNTIME"
     local socket="$CRISP_WAYLAND_RUNTIME/$CRISP_WAYLAND_DISPLAY"
     local log="weston.log"
-    local args_list=() args pid i started=0
+    local args_list=() entry sudo_prefix args pid i started=0 err try_diag=""
 
-    # Try drm-backend.so on each candidate card (KMS-output cards first), then
-    # fall back to headless GL renderers.
-    # shellcheck disable=SC2086
+    # Try drm-backend.so on each candidate card (KMS-output cards first) under
+    # sudo: CI has no logind/seatd, so only root may DRM_SET_MASTER on a card.
+    # Then fall back to headless GL renderers as an unprivileged user.
     for card in ${CRISP_WAYLAND_KMS_CARDS:-}; do
-        args_list+=("--backend=drm-backend.so --renderer=gl --device=$card --shell=kiosk")
+        args_list+=("sudo|--backend=drm-backend.so --renderer=gl --device=$card --shell=kiosk")
     done
     args_list+=(
-        "--backend=headless --renderer=gl --width=1920 --height=1080"
-        "--backend=headless-backend.so --renderer=gl --width=1920 --height=1080"
-        "--backend=headless-backend.so --use-gl --width=1920 --height=1080"
+        "|--backend=headless --renderer=gl --width=1920 --height=1080"
+        "|--backend=headless-backend.so --renderer=gl --width=1920 --height=1080"
+        "|--backend=headless-backend.so --use-gl --width=1920 --height=1080"
     )
 
-    for args in "${args_list[@]}"; do
-        echo "Trying: weston $args"
+    for entry in "${args_list[@]}"; do
+        sudo_prefix="${entry%%|*}"
+        args="${entry#*|}"
+        echo "Trying: ${sudo_prefix:+$sudo_prefix }weston $args"
         rm -f "$socket" "$socket.lock"
         : > "$log"
         # shellcheck disable=SC2086
-        nohup weston $args --socket="$CRISP_WAYLAND_DISPLAY" --idle-time=0 \
+        $sudo_prefix nohup weston $args --socket="$CRISP_WAYLAND_DISPLAY" --idle-time=0 \
             > "$log" 2>&1 &
         pid=$!
         for i in $(seq 1 60); do
@@ -123,27 +125,35 @@ crisp_wayland_start_weston() {
             sleep 0.5
         done
         if [ -S "$socket" ] && grep -qE 'Using GL renderer|GL renderer: ' "$log"; then
-            _crisp_notice "weston GL renderer active: $args"
+            # A root-owned socket must be writable by the unprivileged client.
+            if [ -n "$sudo_prefix" ]; then
+                sudo chmod 666 "$socket" 2>/dev/null || true
+            fi
+            _crisp_notice "weston GL renderer active: $args (sudo=${sudo_prefix:+yes})"
             CRISP_WAYLAND_WESTON_PID="$pid"
             started=1
             break
         fi
-        kill "$pid" 2>/dev/null || true
+        err=$(grep -iE 'error|failed|could not|cannot|no modeset|unable|fatal|denied' "$log" \
+            | head -n 1 | cut -c1-140 || true)
+        try_diag="$try_diag [${args%% --*}|sudo=${sudo_prefix:+yes}]: ${err:-no-socket}"
+        sudo kill "$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
         echo "--- weston.log for: $args ---"
         cat "$log" || true
     done
 
+    _crisp_notice "[weston-try]$try_diag"
     if [ "$started" -ne 1 ]; then
         _crisp_error "weston never came up on the GL renderer"
         return 1
     fi
-    wayland-info 2>/dev/null \
+    local globals
+    globals=$(wayland-info 2>/dev/null \
         | grep -E 'wl_compositor|zwp_linux_dmabuf_v1|wl_drm|wl_seat' \
-        | sed 's/^/::notice::[wayland-globals] /' || true
+        | sed -E "s/.*interface: '([^']+)'.*/\1/" | tr '\n' ' ' || true)
+    _crisp_notice "[wayland-globals] $globals"
     if [ "$CRISP_WAYLAND_REQUIRE_DRM" -eq 1 ]; then
-        local globals
-        globals=$(wayland-info 2>/dev/null || true)
         if ! printf '%s\n' "$globals" | grep -qE 'wl_drm|zwp_linux_dmabuf_v1'; then
             _crisp_error "no wl_drm or zwp_linux_dmabuf_v1 global: Mesa Wayland EGL has no buffer path"
             return 1
@@ -157,13 +167,16 @@ crisp_wayland_start_weston() {
     return 0
 }
 
-# Verify Mesa EGL_PLATFORM=wayland initializes cleanly via eglinfo.
+# Verify Mesa EGL_PLATFORM=wayland initializes cleanly via eglinfo. Emit ONE
+# compact notice with the decisive lines so the 10-annotation cap is respected.
 crisp_wayland_verify_egl() {
-    local out
+    local out summary
     out=$(EGL_LOG_LEVEL=debug EGL_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 \
         GALLIUM_DRIVER=llvmpipe timeout 30s eglinfo 2>&1 || true)
-    printf '%s\n' "$out" | head -n 80 \
-        | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::notice::[eglinfo] /' || true
+    summary=$(printf '%s\n' "$out" \
+        | grep -iE 'EGL version|EGL vendor|OpenGL|EGL_NOT_INITIALIZED|gbm device|surfaceless swrast|error' \
+        | head -n 6 | tr '\r' ' ' | tr '\n' ';' | cut -c1-600 || true)
+    _crisp_notice "[eglinfo] $summary"
     if printf '%s\n' "$out" | grep -qE 'EGL_NOT_INITIALIZED|failed to create gbm device'; then
         _crisp_error "Mesa Wayland EGL failed to initialize (gbm device unavailable)"
         return 1
