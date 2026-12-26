@@ -48,19 +48,40 @@ Wayland EGL clients). This is an environment limitation, not a code defect.
 The `--no-tests=error` and no-`***Skipped` gates are intentionally kept strict;
 do not relax them in the workflow.
 
-## What is required to pass this job
+## Adopted solution: self-hosted runner
 
-Run `linux-gl-wayland-present` on a self-hosted runner (or VM/container with a
-GBM-capable KMS render node) where:
+`linux-gl-wayland-present` in `.github/workflows/portable.yml` now targets
+`runs-on: [self-hosted, linux, x64, crisp-wayland-gbm]`, so it is no longer
+scheduled on GitHub-hosted runners. Register a Linux runner with the
+`crisp-wayland-gbm` label where:
 
 1. `/dev/dri/renderD*` belongs to a KMS/GBM-capable driver
-   (e.g. `vkms` with `DRIVER_RENDER`, or a real GPU with `kms_swrast`);
-2. `seatd` is running (the snippet starts it if absent);
-3. Weston starts with `--backend=drm-backend.so --renderer=gl --drm-device=<card>`;
+   (e.g. a real GPU with `kms_swrast`, or `vkms` with `DRIVER_RENDER`);
+2. `seatd` is running (the snippet starts it if absent) and `sudo` is available
+   for DRM master / socket permissions;
+3. Weston starts with `--backend=drm-backend.so --renderer=gl --drm-device=<card>`
+   (headless GL fallback also works once a GBM-capable renderD node exists);
 4. `EGL_PLATFORM=wayland eglinfo` initializes without `EGL_NOT_INITIALIZED`.
 
-`ci/wayland_egl_setup.sh` checks these and emits `::notice::` / `::error::`
-diagnostics so a failure is attributable in one CI run.
+Kernel virtual-module bring-up (`linux-modules-extra` + `modprobe vkms` +
+`rmmod vgem`) runs only when no `/dev/dri/renderD*` node is present, so a
+real-GPU host is left untouched. All other 15 jobs remain on GitHub-hosted
+runners. The `--no-tests=error` and no-`***Skipped` gates are unchanged.
+
+`ci/wayland_egl_setup.sh` checks these conditions and emits `::notice::` /
+`::error::` diagnostics so any failure is attributable in one CI run.
+
+### Runner setup checklist
+
+- Install `cmake ninja-build g++ libwayland-dev libxkbcommon-dev
+  wayland-protocols libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri weston
+  libegl1 libegl-mesa0 libgles2 libgbm1 libdrm2 libopengl0 libwayland-egl1
+  libxkbcommon0 xkb-data mesa-utils wayland-utils seatd`, plus the kernel's
+  DRM driver and `libgl1-mesa-dri` (provides `kms_swrast_dri.so`).
+- Verify `EGL_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+  eglinfo` succeeds before registering the runner.
+- The runner should be dedicated to CI: the snippet `chmod 666`s `/dev/dri/*`
+  and starts a root-owned Weston on `$XDG_RUNTIME_DIR`.
 
 ## Ruled out (do not retry these)
 

@@ -310,8 +310,13 @@ jobs:
           tail -n 100 Test.log || true
 
   linux-gl-wayland-present:
-    name: Linux GL Wayland window present (headless weston, no skip)
-    runs-on: ubuntu-24.04
+    name: Linux GL Wayland window present (GBM-capable self-hosted runner, no skip)
+    # Requires a self-hosted Linux runner registered with the `crisp-wayland-gbm`
+    # label and a GBM-capable KMS renderD* node (/dev/dri/renderD*); see
+    # ci/wayland-egl-setup.md. GitHub-hosted ubuntu-24.04 cannot pass this job:
+    # its vkms has KMS but no renderD node, while vgem's renderD node has no KMS
+    # or GBM driver, so Mesa's Wayland EGL cannot create a GBM device.
+    runs-on: [self-hosted, linux, x64, crisp-wayland-gbm]
     defaults:
       run:
         shell: bash -eo pipefail {0}
@@ -335,22 +340,25 @@ jobs:
       - name: Start weston compositor on GL renderer (reusable setup snippet)
         run: |
           weston --version
-          # GitHub-hosted ubuntu-24.04 does not ship linux-modules-extra, so
-          # vkms/vgem are absent unless installed for the exact running ABI.
-          sudo apt-get update
+          # Virtual-kernel bring-up (modules-extra + vkms) is only needed when
+          # the host has no renderD* node yet. A self-hosted runner with a real
+          # GBM-capable renderD* node needs none of it and must not be perturbed.
           installed=""
-          for pkg in "linux-modules-extra-$(uname -r)" linux-modules-extra-azure; do
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "$pkg"; then
-              installed="$pkg"
-              break
-            fi
-          done
-          sudo modprobe vkms 2>&1 | sed 's/^/::notice::[modprobe-vkms] /' || true
-          # vgem creates a non-KMS renderD* node that Mesa picks for its GBM
-          # device, so drop it to keep only the KMS-capable vkms DRM device.
-          sudo modprobe -r vgem 2>&1 | sed 's/^/::notice::[rmmod-vgem] /' || true
+          if ! compgen -G '/dev/dri/renderD*' >/dev/null 2>&1; then
+            sudo apt-get update
+            for pkg in "linux-modules-extra-$(uname -r)" linux-modules-extra-azure; do
+              if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "$pkg"; then
+                installed="$pkg"
+                break
+              fi
+            done
+            sudo modprobe vkms 2>&1 | sed 's/^/::notice::[modprobe-vkms] /' || true
+            # vgem creates a non-KMS renderD* node that Mesa picks for its GBM
+            # device, so drop it to keep only the KMS-capable vkms DRM device.
+            sudo modprobe -r vgem 2>&1 | sed 's/^/::notice::[rmmod-vgem] /' || true
+          fi
           sudo udevadm settle || true
-          echo "::notice::[modprobe] uname=$(uname -r) installed=$installed lsmod=[$(lsmod | grep -E 'vkms|vgem' | awk '{print $1}' | tr '\n' ' ')]"
+          echo "::notice::[modprobe] uname=$(uname -r) installed=${installed:-host-render-node} lsmod=[$(lsmod | grep -E 'vkms|vgem' | awk '{print $1}' | tr '\n' ' ')]"
           # shellcheck source=ci/wayland_egl_setup.sh
           source ci/wayland_egl_setup.sh
           crisp_wayland_probe || true
