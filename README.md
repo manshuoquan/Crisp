@@ -144,6 +144,84 @@ ctest --test-dir build --output-on-failure
 cmake --build build --parallel 2 --clean-first
 ```
 
+### 3.6 安装与下游集成（find_package）
+
+`event` 与 `thread` 两个子系统以 CMake package 形式导出（组件名 `event` / `thread`，导入目标 `crisp::event` / `crisp::thread`）。`ui` / `rhi` 暂仅支持 build-tree 使用，尚未导出安装目标。
+
+安装到自定义前缀（推荐放在工程外，例如 `D:\crisp-install`）：
+
+```powershell
+cmake --install build --prefix D:\crisp-install
+```
+
+安装内容包括头文件（`include/event`、`include/thread`）、静态库（`lib/libcrisp_event.a`、`lib/libcrisp_thread.a`）以及 CMake 包配置（`lib/cmake/CRISP`、`lib/cmake/crisp-event`、`lib/cmake/crisp-thread`）。
+
+下游工程用 `find_package(CRISP REQUIRED COMPONENTS event thread)` 引入（同样建议显式指定 MinGW 8.1 编译器以避开 §2 的 PATH 陷阱）：
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(my_app LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(CRISP REQUIRED COMPONENTS event thread)
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE crisp::event crisp::thread)
+```
+
+```powershell
+cmake -S . -B build -G "MinGW Makefiles" `
+      -DCMAKE_CXX_COMPILER=C:/mingw64/bin/c++.exe `
+      -DCMAKE_PREFIX_PATH=D:/crisp-install
+cmake --build build --parallel 2
+.\build\my_app.exe
+```
+
+最小 `main.cpp`（事件分发 + 并行归约，验证两组件均可用）：
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <vector>
+#include "event/ct_dispatcher.h"
+#include "event/ct_receiver.h"
+#include "thread/ct_parallel.h"
+#include "thread/ct_thread_pool.h"
+
+struct Ping { int value = 0; };
+CRISP_EVENT_TYPE(Ping, "Ping");
+using PingSet = crisp::event::CtEventSet<Ping>;
+
+class CtListener : public crisp::event::CtReceiver {
+public:
+    int last = 0;
+    void onPing(crisp::event::CtEvent<Ping>& ev) {
+        last = ev.payload().value;
+        ev.accept();
+    }
+};
+
+int main() {
+    auto dispatcher = std::make_shared<crisp::event::CtDispatcher<PingSet>>();
+    auto listener = crisp::event::createReceiver<CtListener>();
+    auto token = dispatcher->addHandler<Ping>(
+        listener, [&](crisp::event::CtEvent<Ping>& ev) { listener->onPing(ev); });
+    crisp::event::CtEvent<Ping> ev(Ping{42});
+    dispatcher->send(listener, ev);
+
+    crisp::thread::CtThreadPool pool;
+    pool.start(2);
+    std::vector<int> data{1, 2, 3, 4};
+    const int sum = crisp::thread::CtParallel::reduce(
+        pool, data.begin(), data.end(), 0,
+        [](int a, int b) { return a + b; });
+    std::printf("event=%d thread_sum=%d\n", listener->last, sum);
+    return (listener->last == 42 && sum == 10) ? 0 : 1;
+}
+```
+
+成功时输出 `event=42 thread_sum=10`。也可只请求单个组件：`find_package(CRISP REQUIRED COMPONENTS event)` 或 `find_package(crisp-thread REQUIRED)`（独立包配置）。上述命令已在 MinGW 8.1 + CMake 3.30 实测通过。
+
 ## 4. 库设计原理与目的
 
 ### 4.1 为什么重写 Qt 事件系统
