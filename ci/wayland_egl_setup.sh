@@ -43,15 +43,17 @@ CRISP_WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-crisp-wayland}"
 _crisp_notice() { printf '::notice::%s\n' "$*"; }
 _crisp_error()  { printf '::error::%s\n' "$*" >&2; }
 
-# Probe DRM cards, render nodes, and the uevent driver of each card. Identify
-# the KMS card that owns the first renderD* node (its `device` symlink target
-# matches the render node's `device`), regardless of the driver name: modern
-# kernels may register vkms as a "faux_driver" DRM device. Returns 0 when at
-# least one renderD* node exists, 1 otherwise. Emits ONE compact notice so a
-# GitHub Actions step's 10-annotation cap cannot hide later diagnostics.
+# Probe DRM cards, render nodes, and the uevent driver of each card. Collect
+# every real card (excluding connector children like card0-Virtual-1) and sort
+# those with KMS outputs first: Weston's drm-backend.so + --shell=kiosk needs a
+# card with a connector, while a pure render node (vgem) has none. Modern
+# kernels may register vkms as "faux_driver", so driver names are advisory.
+# Returns 0 when at least one renderD* node exists, 1 otherwise. Emits ONE
+# compact notice to stay under a GitHub Actions step's 10-annotation cap.
 crisp_wayland_probe() {
-    local devices render_list="" drivers="" kms_card="" render_dev card_dev
-    local card driver name node
+    local devices render_list="" drivers="" render_dev card_dev
+    local card driver name node outputs
+    local with_outputs=() without_outputs=()
     devices=$(ls /dev/dri 2>/dev/null | tr '\n' ' ')
     if compgen -G '/dev/dri/renderD*' >/dev/null 2>&1; then
         render_list=$(ls /dev/dri/renderD* | xargs -n1 basename | tr '\n' ' ')
@@ -59,19 +61,23 @@ crisp_wayland_probe() {
     fi
     for card in /sys/class/drm/card*; do
         [ -e "$card/device/uevent" ] || continue
-        driver=$(grep '^DRIVER=' "$card/device/uevent" 2>/dev/null | cut -d= -f2 || true)
         name=$(basename "$card")
-        drivers="$drivers $name:${driver:-unknown}"
+        [[ "$name" =~ ^card[0-9]+$ ]] || continue
+        driver=$(grep '^DRIVER=' "$card/device/uevent" 2>/dev/null | cut -d= -f2 || true)
+        outputs=$(find /sys/class/drm -maxdepth 1 -mindepth 1 -name "${name}-*" 2>/dev/null | wc -l)
+        drivers="$drivers $name:${driver:-unknown}/out=${outputs}"
         card_dev=$(readlink -f "$card/device" 2>/dev/null || true)
-        if [ -n "$render_dev" ] && [ "$card_dev" = "$render_dev" ]; then
-            kms_card="$name"
-        fi
-        if [ "$driver" = "vkms" ] && [ -z "$kms_card" ]; then
-            kms_card="$name"
+        if [ "$outputs" -gt 0 ]; then
+            with_outputs+=("$name")
+        elif [ -n "$render_dev" ] && [ "$card_dev" = "$render_dev" ]; then
+            without_outputs=("$name" "${without_outputs[@]}")
+        else
+            without_outputs+=("$name")
         fi
     done
-    CRISP_WAYLAND_KMS_CARD="$kms_card"
-    _crisp_notice "[dri] devices=[$devices] render=[${render_list:-none}] kms_card=${kms_card:-none} drivers=[$drivers]"
+    CRISP_WAYLAND_KMS_CARDS="${with_outputs[*]:-} ${without_outputs[*]:-}"
+    CRISP_WAYLAND_KMS_CARD="${with_outputs[0]:-${without_outputs[0]:-}}"
+    _crisp_notice "[dri] devices=[$devices] render=[${render_list:-none}] kms_cards=[$CRISP_WAYLAND_KMS_CARDS] drivers=[$drivers]"
     if [ -n "$render_list" ]; then
         for node in /dev/dri/card* /dev/dri/renderD*; do
             [ -e "$node" ] && sudo chmod 666 "$node" 2>/dev/null || true
@@ -91,9 +97,12 @@ crisp_wayland_start_weston() {
     local log="weston.log"
     local args_list=() args pid i started=0
 
-    if [ -n "${CRISP_WAYLAND_KMS_CARD:-}" ]; then
-        args_list+=("--backend=drm-backend.so --renderer=gl --device=$CRISP_WAYLAND_KMS_CARD --shell=kiosk")
-    fi
+    # Try drm-backend.so on each candidate card (KMS-output cards first), then
+    # fall back to headless GL renderers.
+    # shellcheck disable=SC2086
+    for card in ${CRISP_WAYLAND_KMS_CARDS:-}; do
+        args_list+=("--backend=drm-backend.so --renderer=gl --device=$card --shell=kiosk")
+    done
     args_list+=(
         "--backend=headless --renderer=gl --width=1920 --height=1080"
         "--backend=headless-backend.so --renderer=gl --width=1920 --height=1080"
