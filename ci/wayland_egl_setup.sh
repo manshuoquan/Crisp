@@ -43,29 +43,38 @@ CRISP_WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-crisp-wayland}"
 _crisp_notice() { printf '::notice::%s\n' "$*"; }
 _crisp_error()  { printf '::error::%s\n' "$*" >&2; }
 
-# Probe DRM cards, render nodes, and the uevent driver of each card. Returns
-# 0 when at least one renderD* node exists, 1 otherwise.
+# Probe DRM cards, render nodes, and the uevent driver of each card. Identify
+# the KMS card that owns the first renderD* node (its `device` symlink target
+# matches the render node's `device`), regardless of the driver name: modern
+# kernels may register vkms as a "faux_driver" DRM device. Returns 0 when at
+# least one renderD* node exists, 1 otherwise. Emits ONE compact notice so a
+# GitHub Actions step's 10-annotation cap cannot hide later diagnostics.
 crisp_wayland_probe() {
-    _crisp_notice "[dri] devices: $(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
-    local card driver name found_render=0
+    local devices render_list="" drivers="" kms_card="" render_dev card_dev
+    local card driver name node
+    devices=$(ls /dev/dri 2>/dev/null | tr '\n' ' ')
+    if compgen -G '/dev/dri/renderD*' >/dev/null 2>&1; then
+        render_list=$(ls /dev/dri/renderD* | xargs -n1 basename | tr '\n' ' ')
+        render_dev=$(readlink -f "/sys/class/drm/$(printf '%s' "$render_list" | awk '{print $1}')/device" 2>/dev/null || true)
+    fi
     for card in /sys/class/drm/card*; do
         [ -e "$card/device/uevent" ] || continue
         driver=$(grep '^DRIVER=' "$card/device/uevent" 2>/dev/null | cut -d= -f2 || true)
         name=$(basename "$card")
-        _crisp_notice "[dri] card: $name driver: ${driver:-unknown}"
-        if [ "$driver" = "vkms" ]; then
-            CRISP_WAYLAND_KMS_CARD="$name"
+        drivers="$drivers $name:${driver:-unknown}"
+        card_dev=$(readlink -f "$card/device" 2>/dev/null || true)
+        if [ -n "$render_dev" ] && [ "$card_dev" = "$render_dev" ]; then
+            kms_card="$name"
+        fi
+        if [ "$driver" = "vkms" ] && [ -z "$kms_card" ]; then
+            kms_card="$name"
         fi
     done
-    if compgen -G '/dev/dri/renderD*' >/dev/null 2>&1; then
-        found_render=1
-        _crisp_notice "[dri] render-node: $(ls /dev/dri/renderD* | tr '\n' ' ')"
-    else
-        _crisp_notice "[dri] render-node: none (Mesa Wayland EGL needs one)"
-    fi
-    if [ "$found_render" -eq 1 ]; then
-        for card in /dev/dri/card* /dev/dri/renderD*; do
-            [ -e "$card" ] && sudo chmod 666 "$card" 2>/dev/null || true
+    CRISP_WAYLAND_KMS_CARD="$kms_card"
+    _crisp_notice "[dri] devices=[$devices] render=[${render_list:-none}] kms_card=${kms_card:-none} drivers=[$drivers]"
+    if [ -n "$render_list" ]; then
+        for node in /dev/dri/card* /dev/dri/renderD*; do
+            [ -e "$node" ] && sudo chmod 666 "$node" 2>/dev/null || true
         done
         return 0
     fi
