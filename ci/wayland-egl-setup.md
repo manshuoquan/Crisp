@@ -1,56 +1,81 @@
 # Wayland EGL present: CI setup decision record
 
-Saved after 14 environment-debugging commits on 2026-12-20 (`f9e5003`..`8c07b85`)
-for the `linux-gl-wayland-present` job in `.github/workflows/portable.yml`.
-Goal: never repeat those 14 trials. Use `ci/wayland_egl_setup.sh` as the single
-reusable setup snippet.
+Consolidated diagnosis for the `linux-gl-wayland-present` job in
+`.github/workflows/portable.yml`. Use `ci/wayland_egl_setup.sh` as the single
+reusable setup snippet. Goal: never repeat the environment-debugging trials.
 
-## Root cause
+## Resolved environment steps (GitHub-hosted ubuntu-24.04, kernel 7.0.0-1020-azure)
 
-Mesa's `EGL_PLATFORM=wayland` backend needs a GBM device to satisfy
-`eglInitialize()`. Creating that GBM device requires a DRM/KMS render node
-(`/dev/dri/renderD*`) plus a compositor that exposes the legacy `wl_drm`
-global (Weston `drm-backend.so` on a KMS card, e.g. `vkms`).
+The following were real blockers and are now fixed in the reusable snippet:
 
-On GitHub-hosted `ubuntu-24.04` runners:
+1. Missing kernel modules: install `linux-modules-extra-$(uname -r)` with
+   fallback `linux-modules-extra-azure`, then `modprobe vkms`.
+2. `libseat` had no seat daemon: install and start `seatd -n -b /run/seatd.sock`
+   before Weston. `sudo weston` alone cannot satisfy `libseat`; without seatd
+   every drm-backend attempt dies at `seatd.c:64`. With seatd, Weston logs
+   `[libseat/backend/seatd.c:212] Enabling seat` and
+   `libseat: session control granted`.
+3. Weston's DRM device option is `--drm-device=CARD`, not `--device=CARD`.
+4. `sudo` resets `XDG_RUNTIME_DIR`; pass it via `sudo env XDG_RUNTIME_DIR=...`
+   so Weston creates its socket where the readiness probe and clients look.
+5. Under `set -o pipefail`, `printf ... | grep -q` can fail via SIGPIPE and
+   invert the EGL gate. Use here-strings (`grep -q ... <<< "$out"`) so
+   `EGL_NOT_INITIALIZED` truly fails setup.
 
-- `/dev/dri` contains only `card0` (`driver=simple-framebuffer`) and `card1`;
-  there is **no `renderD*` node**.
-- `modprobe vkms` / `modprobe vgem` do not create a usable KMS render node.
-- Headless Weston (`--backend=headless --renderer=gl`) exposes
-  `zwp_linux_dmabuf_v1` and `wl_compositor`, but **no `wl_drm`**.
-- Mesa logs `EGL user error 0x3001 (EGL_NOT_INITIALIZED)` +
-  `DRI2: failed to create gbm device`, then falls back to surfaceless swrast
-  without DRM. `CtGlPlatformEgl::supportsSurfaces()` is false,
-  `attachSurface()` fails, and `rhi_gl_wayland_present_tests` segfaults.
+With these fixed, Weston starts on the GL renderer via
+`--backend=drm-backend.so --renderer=gl --drm-device=card0 --shell=kiosk`
+under sudo, and `wayland-info` reports
+`wl_compositor wl_seat zwp_linux_dmabuf_v1`.
 
-Therefore a **real** Wayland GL window-present test cannot pass on
-GitHub-hosted runners. It is an environment limitation, not a code defect.
+## Remaining host capability wall
 
-## What to use instead
+Mesa's `EGL_PLATFORM=wayland` backend (`dri2_initialize_wayland_dmabuf`) needs
+a DRM **render node** (`/dev/dri/renderD*`) to create a GBM device via
+`gbm_create_device()`. Modern Weston (13.x) no longer advertises the legacy
+`wl_drm` global, so Mesa cannot obtain the compositor's `/dev/dri/card*` device
+name from the protocol. On this GitHub-hosted kernel:
 
-Run `linux-gl-wayland-present` on a self-hosted runner (or VM/container with
-`--device /dev/dri` and `vkms` loaded) where:
+- `vkms` is the only KMS-capable virtual driver (card0, 2 outputs) but it
+  creates **no `renderD*` node** (`render=[none]` after removing `vgem`).
+- `vgem` creates `renderD128` but is not a KMS/GBM-capable driver
+  (`ERROR: DRM device 'card2' is not a KMS device`), so `gbm_create_device()`
+  fails with `EGL user error 0x3001 (EGL_NOT_INITIALIZED) ... DRI2: failed to
+  create gbm device`, followed by `0x3009 (EGL_BAD_MATCH) in eglCreateContext`.
 
-1. `/sys/class/drm/card*/device/uevent` reports `DRIVER=vkms` and
-   `/dev/dri/renderD*` exists;
-2. Weston starts with `--backend=drm-backend.so --renderer=gl --device=<card>`;
-3. `wayland-info` lists `wl_drm`;
+Thus no DRM device on the runner is simultaneously KMS-capable (for Weston
+drm-backend / Wayland present) and exposes a GBM-capable render node (for Mesa
+Wayland EGL clients). This is an environment limitation, not a code defect.
+The `--no-tests=error` and no-`***Skipped` gates are intentionally kept strict;
+do not relax them in the workflow.
+
+## What is required to pass this job
+
+Run `linux-gl-wayland-present` on a self-hosted runner (or VM/container with a
+GBM-capable KMS render node) where:
+
+1. `/dev/dri/renderD*` belongs to a KMS/GBM-capable driver
+   (e.g. `vkms` with `DRIVER_RENDER`, or a real GPU with `kms_swrast`);
+2. `seatd` is running (the snippet starts it if absent);
+3. Weston starts with `--backend=drm-backend.so --renderer=gl --drm-device=<card>`;
 4. `EGL_PLATFORM=wayland eglinfo` initializes without `EGL_NOT_INITIALIZED`.
 
-`ci/wayland_egl_setup.sh` checks all four and emits `::notice::` / `::error::`
+`ci/wayland_egl_setup.sh` checks these and emits `::notice::` / `::error::`
 diagnostics so a failure is attributable in one CI run.
 
 ## Ruled out (do not retry these)
 
 | Attempt | Commits | Result |
 |---------|---------|--------|
-| Weston GL renderer / ubuntu-24.04 | `f9e5003`, `848eabc` | Weston up on headless GL, no `wl_drm` |
+| Workflow-only renderer/env changes | `f9e5003`, `848eabc` | Weston up on headless GL, no `wl_drm` |
 | `eglGetDisplay` fallback in EGL TU | `0b2d04f` | Still `0x3001` |
-| `MESA_LOADER_DRIVER_OVERRIDE=llvmpipe`/`kms_swrast`, no override | `672207c`, `d59a5ba`, `fdbd887` | gbm device still fails |
-| `modprobe vgem` render node | `e118d67`, `7a26b42` | No KMS card, no `wl_drm` |
-| `modprobe vkms` + drm-backend on vkms card | `ad2770f` | `vkms card: none` on GH runner |
-| Enumerate all `/sys/class/drm/card*` for drm-backend | `8c07b85` | Regression: tried `simple-framebuffer`, Weston failed to start; reverted |
+| `MESA_LOADER_DRIVER_OVERRIDE=llvmpipe`/`kms_swrast`, none | `672207c`, `d59a5ba`, `fdbd887` | gbm device still fails |
+| `modprobe vgem` render node | `e118d67`, `7a26b42`, `643f0e1` | renderD128 from vgem, not KMS, no GBM |
+| `vkms` + drm-backend on vkms card | `ad2770f` | `vkms card: none` (no modules-extra) |
+| Enumerate all `/sys/class/drm/card*` | `8c07b85` | Regression: tried `simple-framebuffer`; reverted |
+| `sudo weston` drm-backend without seatd | `86bc66d` | `seatd.c:64`, no `/run/seatd.sock` |
+| `--device=cardN` | `25099f4` | `fatal: unhandled option` (correct flag is `--drm-device`) |
+| `vgem` removed so only `vkms` remains | `ec7b8d4` | `render=[none]`: vkms creates no render node |
+| Symlink `/dev/dri/renderD128 -> card0` | `88f6318` | Ignored by libdrm's sysfs device enumeration |
 
 ## Local verification note
 
