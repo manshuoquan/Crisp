@@ -124,11 +124,17 @@ crisp_wayland_start_weston() {
         | grep -E 'wl_compositor|zwp_linux_dmabuf_v1|wl_drm|wl_seat' \
         | sed 's/^/::notice::[wayland-globals] /' || true
     if [ "$CRISP_WAYLAND_REQUIRE_DRM" -eq 1 ]; then
-        if ! wayland-info 2>/dev/null | grep -q 'wl_drm'; then
-            _crisp_error "no wl_drm global: Mesa Wayland EGL will fail with EGL_NOT_INITIALIZED (0x3001); use a KMS render node (vkms) on a self-hosted runner"
+        local globals
+        globals=$(wayland-info 2>/dev/null || true)
+        if ! printf '%s\n' "$globals" | grep -qE 'wl_drm|zwp_linux_dmabuf_v1'; then
+            _crisp_error "no wl_drm or zwp_linux_dmabuf_v1 global: Mesa Wayland EGL has no buffer path"
             return 1
         fi
-        _crisp_notice "[wayland-globals] wl_drm present: Mesa GBM path available"
+        if printf '%s\n' "$globals" | grep -q 'wl_drm'; then
+            _crisp_notice "[wayland-globals] wl_drm present: Mesa GBM path available"
+        else
+            _crisp_notice "[wayland-globals] dmabuf-only compositor: verifying via eglinfo"
+        fi
     fi
     return 0
 }
