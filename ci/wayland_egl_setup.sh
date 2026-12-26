@@ -165,10 +165,9 @@ crisp_wayland_start_weston() {
             break
         fi
         # Skip libseat's benign seatd probe noise and capture the decisive
-        # fatal line (modeset / master / gbm / EGL / seat) from this attempt.
-        err=$(grep -iE 'modeset|master|gbm|EGL|drm-backend|failed to|unable|cannot|denied|no seat|fatal' "$log" \
-            | grep -ivE 'seatd\.c:64|Could not connect to socket /run/seatd' \
-            | tail -n 1 | cut -c1-160 || true)
+        # tail of this attempt (fatal mode/seat/master errors are emitted last).
+        err=$(grep -ivE 'seatd\.c:64|Could not connect to socket /run/seatd' "$log" \
+            | tail -n 6 | cut -c1-140 | tr '\r' ' ' | tr '\n' '|' || true)
         try_diag="$try_diag [${args%% --*}|sudo=${sudo_prefix:+yes}]: ${err:-no-socket}"
         sudo kill "$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
