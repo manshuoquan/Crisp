@@ -335,7 +335,15 @@ jobs:
       - name: Start weston compositor on GL renderer (reusable setup snippet)
         run: |
           weston --version
+          # GitHub-hosted ubuntu-24.04 does not ship linux-modules-extra, so
+          # vkms/vgem are absent unless installed for the exact running ABI.
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)"
           sudo modprobe vkms || true
+          sudo modprobe vgem || true
+          sudo udevadm settle || true
+          lsmod | grep -E 'vkms|vgem' || true
+          echo "::notice::[modprobe] uname=$(uname -r)"
+          echo "::notice::[dri] raw: $(ls -l /dev/dri 2>/dev/null | tr '\n' ' ')"
           # shellcheck source=ci/wayland_egl_setup.sh
           source ci/wayland_egl_setup.sh
           crisp_wayland_probe || true
