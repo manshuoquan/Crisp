@@ -332,75 +332,21 @@ jobs:
             libegl1 libegl-mesa0 libgles2 libgbm1 libdrm2 libopengl0 \
             libwayland-egl1 libxkbcommon0 xkb-data mesa-utils wayland-utils
 
-      - name: Start headless weston compositor on GL renderer
+      - name: Start weston compositor on GL renderer (reusable setup snippet)
         run: |
-          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-          chmod 700 "$XDG_RUNTIME_DIR"
           weston --version
           sudo modprobe vkms || true
-          ls -l /dev/dri 2>/dev/null || true
-          if compgen -G '/dev/dri/card*' > /dev/null; then
-            sudo chmod 666 /dev/dri/card* || true
-          fi
-          if compgen -G '/dev/dri/renderD*' > /dev/null; then
-            sudo chmod 666 /dev/dri/renderD* || true
-          fi
-          echo "::notice::[dri] devices: $(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
-          dri_cards=()
-          for card in /sys/class/drm/card*; do
-            [ -e "$card/device/uevent" ] || continue
-            driver=$(grep '^DRIVER=' "$card/device/uevent" 2>/dev/null | cut -d= -f2)
-            name=$(basename "$card")
-            echo "::notice::[dri] card: $name driver: ${driver:-unknown}"
-            dri_cards+=("$name")
-          done
-          socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-          log=weston.log
-          started=0
-          args_list=()
-          for card in "${dri_cards[@]}"; do
-            args_list+=("--backend=drm-backend.so --renderer=gl --device=$card --shell=kiosk")
-          done
-          args_list+=(
-            "--backend=headless --renderer=gl --width=1920 --height=1080"
-            "--backend=headless-backend.so --renderer=gl --width=1920 --height=1080"
-            "--backend=headless-backend.so --use-gl --width=1920 --height=1080"
-          )
-          for args in "${args_list[@]}"; do
-            echo "Trying: weston $args"
-            rm -f "$socket" "$socket.lock"
-            : > "$log"
-            # shellcheck disable=SC2086
-            nohup weston $args --socket="$WAYLAND_DISPLAY" --idle-time=0 \
-              > "$log" 2>&1 &
-            pid=$!
-            for i in $(seq 1 60); do
-              if [ -S "$socket" ]; then break; fi
-              if ! kill -0 "$pid" 2>/dev/null; then break; fi
-              sleep 0.5
-            done
-            if [ -S "$socket" ] && grep -qE 'Using GL renderer|GL renderer: ' "$log"; then
-              echo "::notice::weston GL renderer active: $args"
-              started=1
-              break
-            fi
-            kill "$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
-            echo "--- weston.log for: $args ---"
-            cat "$log" || true
-          done
-          if [ "$started" -ne 1 ]; then
-            echo "::error::weston never came up on the GL renderer" >&2
+          # shellcheck source=ci/wayland_egl_setup.sh
+          source ci/wayland_egl_setup.sh
+          crisp_wayland_probe || true
+          crisp_wayland_start_weston || {
+            echo "::error::Wayland EGL present requires a KMS render node (vkms) and wl_drm; see ci/wayland-egl-setup.md" >&2
             exit 1
-          fi
-          if ! kill -0 "$pid" 2>/dev/null; then
-            echo "::error::weston exited after creating its socket" >&2
-            cat "$log" || true
+          }
+          crisp_wayland_verify_egl || {
+            echo "::error::Mesa Wayland EGL cannot initialize on this runner; see ci/wayland-egl-setup.md" >&2
             exit 1
-          fi
-          wayland-info 2>/dev/null | grep -E 'wl_compositor|zwp_linux_dmabuf_v1|wl_drm|wl_seat' | sed 's/^/::notice::[wayland-globals] /' || true
-          EGL_LOG_LEVEL=debug EGL_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
-            timeout 30s eglinfo 2>&1 | head -n 80 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::notice::[eglinfo] /' || true
+          }
 
       - name: Configure Wayland GL present
         run: |
