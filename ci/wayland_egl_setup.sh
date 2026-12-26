@@ -52,12 +52,16 @@ _crisp_error()  { printf '::error::%s\n' "$*" >&2; }
 # compact notice to stay under a GitHub Actions step's 10-annotation cap.
 crisp_wayland_probe() {
     local devices render_list="" drivers="" render_dev card_dev
-    local card driver name node outputs
+    local card driver name node outputs render_owner="" render_driver=""
     local with_outputs=() without_outputs=()
     devices=$(ls /dev/dri 2>/dev/null | tr '\n' ' ')
     if compgen -G '/dev/dri/renderD*' >/dev/null 2>&1; then
         render_list=$(ls /dev/dri/renderD* | xargs -n1 basename | tr '\n' ' ')
         render_dev=$(readlink -f "/sys/class/drm/$(printf '%s' "$render_list" | awk '{print $1}')/device" 2>/dev/null || true)
+        if [ -n "$render_dev" ]; then
+            render_owner=$(basename "$render_dev")
+            render_driver=$(grep '^DRIVER=' "$render_dev/uevent" 2>/dev/null | cut -d= -f2 || true)
+        fi
     fi
     for card in /sys/class/drm/card*; do
         [ -e "$card/device/uevent" ] || continue
@@ -77,7 +81,7 @@ crisp_wayland_probe() {
     done
     CRISP_WAYLAND_KMS_CARDS="${with_outputs[*]:-} ${without_outputs[*]:-}"
     CRISP_WAYLAND_KMS_CARD="${with_outputs[0]:-${without_outputs[0]:-}}"
-    _crisp_notice "[dri] devices=[$devices] render=[${render_list:-none}] kms_cards=[$CRISP_WAYLAND_KMS_CARDS] drivers=[$drivers]"
+    _crisp_notice "[dri] devices=[$devices] render=[${render_list:-none}] render_owner=[${render_owner:-none}/${render_driver:-none}] kms_cards=[$CRISP_WAYLAND_KMS_CARDS] drivers=[$drivers]"
     if [ -n "$render_list" ]; then
         for node in /dev/dri/card* /dev/dri/renderD*; do
             [ -e "$node" ] && sudo chmod 666 "$node" 2>/dev/null || true

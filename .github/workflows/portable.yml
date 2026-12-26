@@ -346,7 +346,9 @@ jobs:
             fi
           done
           sudo modprobe vkms 2>&1 | sed 's/^/::notice::[modprobe-vkms] /' || true
-          sudo modprobe vgem 2>&1 | sed 's/^/::notice::[modprobe-vgem] /' || true
+          # vgem creates a non-KMS renderD* node that Mesa picks for its GBM
+          # device, so drop it to keep only the KMS-capable vkms DRM device.
+          sudo modprobe -r vgem 2>&1 | sed 's/^/::notice::[rmmod-vgem] /' || true
           sudo udevadm settle || true
           echo "::notice::[modprobe] uname=$(uname -r) installed=$installed lsmod=[$(lsmod | grep -E 'vkms|vgem' | awk '{print $1}' | tr '\n' ' ')]"
           # shellcheck source=ci/wayland_egl_setup.sh
