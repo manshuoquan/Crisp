@@ -87,6 +87,32 @@ crisp_wayland_probe() {
     return 1
 }
 
+# Ensure a seat daemon provides /run/seatd.sock for Weston's libseat-backed
+# drm-backend. GitHub-hosted runners ship neither logind nor seatd, so even
+# root Weston cannot acquire DRM master without this. Idempotent.
+crisp_wayland_start_seatd() {
+    if [ -S /run/seatd.sock ]; then
+        _crisp_notice "[seatd] /run/seatd.sock already present"
+        return 0
+    fi
+    if ! command -v seatd >/dev/null 2>&1; then
+        sudo apt-get install -y seatd >/dev/null || return 1
+    fi
+    sudo nohup seatd -n -b /run/seatd.sock > seatd.log 2>&1 < /dev/null &
+    local i
+    for i in $(seq 1 40); do
+        [ -S /run/seatd.sock ] && break
+        sleep 0.25
+    done
+    if [ -S /run/seatd.sock ]; then
+        sudo chmod 666 /run/seatd.sock 2>/dev/null || true
+        _crisp_notice "[seatd] /run/seatd.sock ready"
+        return 0
+    fi
+    _crisp_error "seatd failed to create /run/seatd.sock: $(tail -n 3 seatd.log 2>/dev/null | tr '\n' ';')"
+    return 1
+}
+
 # Start Weston on a GL renderer. Prefers drm-backend.so on a KMS card (the
 # only path that exposes wl_drm), then falls back to headless GL renderers.
 # On success exports CRISP_WAYLAND_WESTON_PID and prints the active args.
@@ -96,6 +122,10 @@ crisp_wayland_start_weston() {
     local socket="$CRISP_WAYLAND_RUNTIME/$CRISP_WAYLAND_DISPLAY"
     local log="weston.log"
     local args_list=() entry sudo_prefix args pid i started=0 err try_diag=""
+
+    # drm-backend uses libseat even under sudo; without a seat daemon every
+    # drm-backend attempt dies at seatd.c:64 before modesetting.
+    crisp_wayland_start_seatd || true
 
     # Try drm-backend.so on each candidate card (KMS-output cards first) under
     # sudo: CI has no logind/seatd, so only root may DRM_SET_MASTER on a card.
@@ -134,8 +164,11 @@ crisp_wayland_start_weston() {
             started=1
             break
         fi
-        err=$(grep -iE 'error|failed|could not|cannot|no modeset|unable|fatal|denied' "$log" \
-            | head -n 1 | cut -c1-140 || true)
+        # Skip libseat's benign seatd probe noise and capture the decisive
+        # fatal line (modeset / master / gbm / EGL / seat) from this attempt.
+        err=$(grep -iE 'modeset|master|gbm|EGL|drm-backend|failed to|unable|cannot|denied|no seat|fatal' "$log" \
+            | grep -ivE 'seatd\.c:64|Could not connect to socket /run/seatd' \
+            | tail -n 1 | cut -c1-160 || true)
         try_diag="$try_diag [${args%% --*}|sudo=${sudo_prefix:+yes}]: ${err:-no-socket}"
         sudo kill "$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
@@ -154,11 +187,14 @@ crisp_wayland_start_weston() {
         | sed -E "s/.*interface: '([^']+)'.*/\1/" | tr '\n' ' ' || true)
     _crisp_notice "[wayland-globals] $globals"
     if [ "$CRISP_WAYLAND_REQUIRE_DRM" -eq 1 ]; then
-        if ! printf '%s\n' "$globals" | grep -qE 'wl_drm|zwp_linux_dmabuf_v1'; then
+        # Use here-strings instead of pipes: under `set -o pipefail`, grep -q
+        # can close the pipe early and make printf die of SIGPIPE, reversing
+        # the intended gate result.
+        if ! grep -qE 'wl_drm|zwp_linux_dmabuf_v1' <<< "$globals"; then
             _crisp_error "no wl_drm or zwp_linux_dmabuf_v1 global: Mesa Wayland EGL has no buffer path"
             return 1
         fi
-        if printf '%s\n' "$globals" | grep -q 'wl_drm'; then
+        if grep -q 'wl_drm' <<< "$globals"; then
             _crisp_notice "[wayland-globals] wl_drm present: Mesa GBM path available"
         else
             _crisp_notice "[wayland-globals] dmabuf-only compositor: verifying via eglinfo"
@@ -177,7 +213,7 @@ crisp_wayland_verify_egl() {
         | grep -iE 'EGL version|EGL vendor|OpenGL|EGL_NOT_INITIALIZED|gbm device|surfaceless swrast|error' \
         | head -n 6 | tr '\r' ' ' | tr '\n' ';' | cut -c1-600 || true)
     _crisp_notice "[eglinfo] $summary"
-    if printf '%s\n' "$out" | grep -qE 'EGL_NOT_INITIALIZED|failed to create gbm device'; then
+    if grep -qE 'EGL_NOT_INITIALIZED|failed to create gbm device' <<< "$out"; then
         _crisp_error "Mesa Wayland EGL failed to initialize (gbm device unavailable)"
         return 1
     fi
