@@ -104,7 +104,7 @@ jobs:
         run: |
           bash ci/ci_step.sh Test ctest --test-dir build-tsan --output-on-failure \
             --no-tests=error \
-            -R '^(event_tests|thread_tests)$'
+            -R '^(event_tests|thread_tests|ui_tests)$'
 
   matrix:
     name: ${{ matrix.compiler }} / ${{ matrix.build_type }}

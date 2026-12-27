@@ -71,11 +71,11 @@ TEST_CASE(event_origin_ctor_with_multiple_args)
 TEST_CASE(event_accept_ignore_roundtrip)
 {
     CtEvent<KeyPressPayload> ev(KeyPressPayload{65});
-    EXPECT_EQ(ev.accepted, false);
+    EXPECT_EQ(ev.accepted(), false);
     ev.accept();
-    EXPECT_EQ(ev.accepted, true);
+    EXPECT_EQ(ev.accepted(), true);
     ev.ignore();
-    EXPECT_EQ(ev.accepted, false);
+    EXPECT_EQ(ev.accepted(), false);
 }
 
 TEST_CASE(event_is_copyable_value_semantics)

@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -55,18 +56,18 @@ struct CtDispatchTables {
         detail::ErasedHandler fn;             ///< type-erased callable (safe, §6.5)
         CtHandlerId id = 0;                   ///< unique registration id (order key)
         CtHandlerPriority priority{CtHandlerPriority::kNormal};
-        std::string_view name;                ///< registration name for traces
+        std::string name;                     ///< owned registration name (no dangling view)
     };
     struct FilterEntry {
         detail::ErasedFilter fn;
         uint64_t filterSeq = 0;               ///< user-assigned deterministic order
         CtHandlerId id = 0;
-        std::string_view name;
+        std::string name;                     ///< owned registration name (no dangling view)
     };
     struct ObserverEntry {
         detail::ErasedObserver fn;
         CtHandlerId id = 0;
-        std::string_view name;
+        std::string name;                     ///< owned registration name (no dangling view)
     };
 
     // E1: sorted flat tables (docs 08 §2). Key = CtTypeKey<T>::value().

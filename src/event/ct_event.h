@@ -145,13 +145,14 @@ public:
 
     /// Mark the event as accepted (consumed) — called by a handler during
     /// delivery (§8.1 Step 6). v0 API preserved (§7.3 契约 #6).
-    void accept() { accepted = true; }
+    void accept() noexcept { m_accepted = true; }
 
     /// Mark the event as not accepted — v0 API preserved.
-    void ignore() { accepted = false; }
+    void ignore() noexcept { m_accepted = false; }
 
-    /// The accepted flag (v0 kept as a PUBLIC member — see 契约 #6).
-    bool accepted = false;
+    /// Read the dispatch accepted flag (§8.1 Step 6 / §8.2 Step 6).
+    /// Encapsulated so only accept()/ignore() and the dispatcher can mutate it.
+    bool accepted() const noexcept { return m_accepted; }
 
 private:
     // (Rev 5, P2-2 / Rev 7, P1-1) §8.1/§8.2 Step 3's event.setSequence(...)
@@ -170,6 +171,7 @@ private:
     void setSequence(uint64_t seq) noexcept { m_sequence = seq; }
 
     T m_payload; ///< value semantics, no heap allocation
+    bool m_accepted = false; ///< dispatch state, mutated only via accept()/ignore()
     CtEventOrigin m_origin{CtEventOrigin::kApplication};
     uint64_t m_sequence = 0; ///< assigned by the dispatcher, not the producer
     uint64_t m_priority = 0; ///< ordering hint for queues (public setPriority)

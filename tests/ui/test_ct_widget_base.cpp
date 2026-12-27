@@ -158,19 +158,19 @@ TEST_CASE(widget_disabled_rejects_input)
     CtEvent<CtMousePayload> mouse(CtEventOrigin::kApplication,
                                   CtMousePayload{});
     w->dispatchInput(mouse);
-    EXPECT_FALSE(mouse.accepted); // disabled: ignored, not delivered
+    EXPECT_FALSE(mouse.accepted()); // disabled: ignored, not delivered
 
     CtEvent<CtKeyPayload> key(CtEventOrigin::kApplication,
                               CtKeyPayload{});
     w->dispatchInput(key);
-    EXPECT_FALSE(key.accepted);
+    EXPECT_FALSE(key.accepted());
 
     // Re-enabled widgets pass the gate (UI1: no handlers yet -> unhandled).
     w->setEnabled(true);
     CtEvent<CtMousePayload> mouse2(CtEventOrigin::kApplication,
                                    CtMousePayload{});
     w->dispatchInput(mouse2);
-    EXPECT_FALSE(mouse2.accepted);
+    EXPECT_FALSE(mouse2.accepted());
 }
 
 TEST_CASE(widget_state_defaults_are_explicit)

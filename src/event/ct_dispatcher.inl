@@ -65,7 +65,9 @@ CtHandlerToken CtDispatcher<EventSet>::addHandler(
     entry.fn = detail::makeErasedHandler<T>(std::move(handler));
     entry.id = id;
     entry.priority = CtHandlerPriority::kNormal;
-    entry.name = name;
+    // Own a copy: registration is a cold path, and a string_view into a
+    // caller's temporary std::string would dangle after add* returns.
+    entry.name = std::string(name);
     tables->handlers[key].push_back(std::move(entry));
     ++tables->version;
 
@@ -100,7 +102,9 @@ CtHandlerToken CtDispatcher<EventSet>::addFilter(CtFilter<T> filter,
     entry.fn = detail::makeErasedFilter<T>(std::move(filter));
     entry.filterSeq = 0; // M1: user order not exposed; registration order
     entry.id = id;
-    entry.name = name;
+    // Own a copy: registration is a cold path, and a string_view into a
+    // caller's temporary std::string would dangle after add* returns.
+    entry.name = std::string(name);
     tables->filters[key].push_back(std::move(entry));
     ++tables->version;
 
@@ -132,7 +136,9 @@ CtHandlerToken CtDispatcher<EventSet>::addObserver(CtObserver<T> observer,
     detail::CtDispatchTables::ObserverEntry entry;
     entry.fn = detail::makeErasedObserver<T>(std::move(observer));
     entry.id = id;
-    entry.name = name;
+    // Own a copy: registration is a cold path, and a string_view into a
+    // caller's temporary std::string would dangle after add* returns.
+    entry.name = std::string(name);
     tables->observers[key].push_back(std::move(entry));
     ++tables->version;
 
@@ -177,7 +183,7 @@ CtDispatchResult CtDispatcher<EventSet>::send(
 
     // §8.1 Step 3 — sequence + accepted reset + kDispatched.
     event.setSequence(++m_nextSequence);
-    event.accepted = false;
+    event.ignore();
     m_trace.record(CtEventTraits<T>::name, CtTracePhase::kDispatched,
                    CtDispatchContext{}, receiver->objectId());
 
@@ -229,7 +235,7 @@ CtDispatchResult CtDispatcher<EventSet>::broadcast(CtEvent<T>& event) {
 
     // §8.2 Step 3 — sequence + accepted reset + kDispatched (receiverId=0).
     event.setSequence(++m_nextSequence);
-    event.accepted = false;
+    event.ignore();
     m_trace.record(CtEventTraits<T>::name, CtTracePhase::kDispatched,
                    CtDispatchContext{}, 0);
 
@@ -302,7 +308,7 @@ void CtDispatcher<EventSet>::dispatchAny(CtPendingEventBase& pending) {
             // accepted is reset, kDispatched is recorded with the
             // QUEUE-STAMPED enqueue order — the sequence is NOT re-assigned
             // (async events never go through the sync counter).
-            ev.accepted = false;
+            ev.ignore();
             m_trace.record(CtEventTraits<T>::name, CtTracePhase::kDispatched,
                            CtDispatchContext{}, receiverId);
 
@@ -455,7 +461,7 @@ CtDispatchResult CtDispatcher<EventSet>::runDirectedHandlers(
         ctx.m_elapsed = std::chrono::steady_clock::now() - start;
         m_trace.record(CtEventTraits<T>::name, CtTracePhase::kDelivered,
                        ctx, target->objectId());
-        if (event.accepted)
+        if (event.accepted())
             return CtDispatchResult::kHandled; // first accept stops (§8.1)
     }
     return CtDispatchResult::kUnhandled; // no accept: matched or not (§8.1)
@@ -485,7 +491,7 @@ CtDispatchResult CtDispatcher<EventSet>::runBroadcastHandlers(
             ctx.m_elapsed = std::chrono::steady_clock::now() - start;
             m_trace.record(CtEventTraits<T>::name, CtTracePhase::kDelivered,
                            ctx, 0);
-            anyAccepted = anyAccepted || event.accepted;
+            anyAccepted = anyAccepted || event.accepted();
             continue;
         }
         auto target = entry.receiver.lock();
@@ -500,7 +506,7 @@ CtDispatchResult CtDispatcher<EventSet>::runBroadcastHandlers(
         ctx.m_elapsed = std::chrono::steady_clock::now() - start;
         m_trace.record(CtEventTraits<T>::name, CtTracePhase::kDelivered,
                        ctx, target->objectId());
-        anyAccepted = anyAccepted || event.accepted;
+        anyAccepted = anyAccepted || event.accepted();
     }
 
     if (!anyCalled)

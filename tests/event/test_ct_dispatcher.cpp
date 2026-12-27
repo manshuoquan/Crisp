@@ -391,4 +391,55 @@ TEST_CASE(m1_cow_mutation_during_dispatch_keeps_current_view)
     EXPECT_EQ(secondCalls, 1);
 }
 
+// --- owned registration name (P1: no dangling std::string_view) ------------
+
+class NameInspectorDispatcher : public TestDispatcher {
+public:
+    std::shared_ptr<const detail::CtDispatchTables> tables() const {
+        return snapshot();
+    }
+};
+
+TEST_CASE(m1_registration_name_owned_after_temporary_destroyed)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    auto receiver = makeReceiver();
+    const uint64_t key = CtTypeKey<MousePayload>::value();
+
+    // Heap-backed (>15 bytes, beyond SSO) temporary std::strings passed as
+    // string_view to every add* path: with the old std::string_view member the
+    // freed heap buffer would dangle once the statement ended. The owned
+    // std::string copy must keep the names valid.
+    const std::string handlerName = "handler_tmp_" + std::string(48, 'x');
+    const std::string filterName = "filter_tmp_" + std::string(48, 'y');
+    const std::string observerName = "observer_tmp_" + std::string(48, 'z');
+
+    auto h = dispatcher->addHandler<MousePayload>(
+        receiver, [](CtEvent<MousePayload>&) {}, std::string(handlerName));
+    auto f = dispatcher->addFilter<MousePayload>(
+        [](CtEvent<MousePayload>&) { return false; },
+        std::string(filterName));
+    auto o = dispatcher->addObserver<MousePayload>(
+        [](const CtEvent<MousePayload>&, const CtDispatchContext&) {},
+        std::string(observerName));
+
+    const auto tables = dispatcher->tables();
+    const auto* handlers = tables->handlers.find(key);
+    const auto* filters = tables->filters.find(key);
+    const auto* observers = tables->observers.find(key);
+    EXPECT_TRUE(handlers != nullptr && !handlers->empty());
+    EXPECT_TRUE(filters != nullptr && !filters->empty());
+    EXPECT_TRUE(observers != nullptr && !observers->empty());
+    if (handlers && !handlers->empty())
+        EXPECT_EQ(handlers->back().name, handlerName);
+    if (filters && !filters->empty())
+        EXPECT_EQ(filters->back().name, filterName);
+    if (observers && !observers->empty())
+        EXPECT_EQ(observers->back().name, observerName);
+
+    (void)h;
+    (void)f;
+    (void)o;
+}
+
 } // namespace
