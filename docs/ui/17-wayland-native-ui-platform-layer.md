@@ -1,10 +1,10 @@
 # CRISP UI 原生平台层：Wayland 原生 UI 平台层（A 方向）
 
-> 版本：**rev.3.2**（rev.3.1 基础上修正 D3 的 `wl_proxy_marshal_flags` 真实五参 ABI，并完成 W-UI2 窗口/surface/xdg/EGL handle；W-UI1 已落地）
-> 状态：`W_UI4_IMPLEMENTED_READY_FOR_W_UI5`；W-UI1/W-UI2/W-UI3/W-UI4 审计/审查 PASS。W-UI3 事件源/输入语义已落地且本地 `ui3_wayland_platform_tests` 21 用例全绿（限定范围零分配断言通过）；`c9c01f4` / `b7b4e20` 上 CI/Portable/Quality #53（run `49071867247` / `49071867296` / `49071867237`、`49073577780` / `49073577783` / `49073577779`）13 个 check 全绿。W-UI4 控件树级 Wayland 双跑已落地：`dual_run_ui_wayland` + `dual_ui_wayland_compare` + `linux-wayland-ui` job，日志与 `docs/ui/09 §4` 15 行 golden 一致；本地 ctest 21/21 全绿。`a7af215`（实现）、`6e2642a`（修 `wl_interface` 编译错误）、`aa0cbec`（修 `xkbcommon` 链接）三次提交后，`aa0cbec` 上 CI/Portable/Quality 共 14 个 check 全绿（run `49101457223` 等），`linux-wayland-ui` 由失败转成功；两次失败均为 W-UI2/W-UI3 遗留缺陷（此前所有 job 均 `CRISP_UI_WAYLAND=OFF`，native 块从未编译，W-UI4 首次开启才暴露），已审计复核闭合。W-UI5 尚未编码，完成后回写 `DEPLOYED_OK`。
+> 版本：**rev.3.3**（rev.3.2 基础上闭合 W-UI5 Wayland GL 窗口 present 并回写 `DEPLOYED_OK`，含 Linux 平台验证豁免说明）
+> 状态：**DEPLOYED_OK（含 Linux 平台验证豁免；W-UI5 已编码并审计/审查 PASS）**；W-UI1/W-UI2/W-UI3/W-UI4 审计/审查 PASS。W-UI3 事件源/输入语义已落地且本地 `ui3_wayland_platform_tests` 21 用例全绿（限定范围零分配断言通过）；`c9c01f4` / `b7b4e20` 上 CI/Portable/Quality #53（run `49071867247` / `49071867296` / `49071867237`、`49073577780` / `49073577783` / `49073577779`）13 个 check 全绿。W-UI4 控件树级 Wayland 双跑已落地：`dual_run_ui_wayland` + `dual_ui_wayland_compare` + `linux-wayland-ui` job，日志与 `docs/ui/09 §4` 15 行 golden 一致；本地 ctest 21/21 全绿。`a7af215`（实现）、`6e2642a`（修 `wl_interface` 编译错误）、`aa0cbec`（修 `xkbcommon` 链接）三次提交后，`aa0cbec` 上 CI/Portable/Quality 共 14 个 check 全绿（run `49101457223` 等），`linux-wayland-ui` 由失败转成功；两次失败均为 W-UI2/W-UI3 遗留缺陷（此前所有 job 均 `CRISP_UI_WAYLAND=OFF`，native 块从未编译，W-UI4 首次开启才暴露），已审计复核闭合。W-UI5 已由 `1ac25d4` 落地（`nativeDisplay` 全链注入 + `makeFrameForWindow` + `linux-gl-wayland-present` CI job），代码审计/审查 PASS、本地 Win32 ctest 21/21 全绿；`ca82c65` 上 Quality #94（ThreadSanitizer 含 `ui_tests`、ASan+UBSan、Repeat flaky 全绿）与 CI #94 全绿，`linux-wayland-ui` 绿。**豁免说明**：按用户决定跳过 `linux-gl-wayland-present` 的 Linux 平台验证（GitHub-hosted runner 无 GBM-capable KMS `renderD*` 节点，需 `crisp-wayland-gbm` self-hosted runner，见 `ci/wayland-egl-setup.md`），该 CI job 仍处于 queued、尚未转绿；`--no-tests=error`、零分配断言与 no-skip 门禁均未放宽，本次 `DEPLOYED_OK` 属带豁免的收尾。
 > 权威前置：`AGENTS.md` 六原则（rev.3 将原则 6 明确为"无构建期代码生成"）；`docs/style-guide.md`；`docs/ui/16-native-ui-platform-layer.md` rev.3 D1–D10（`DEPLOYED_OK`，其中 **D9 为 golden trace fallback 机制权威**）；`docs/ui/13-rhi5-window-presentation.md` rev.6 §16–17（Linux X11/EGL 窗口 present，`DEPLOYED_OK`）；`docs/ui/06-ui3-architecture.md` §4.1；`docs/ui/09-ui3-o4-dual-run.md` **§2 固定语义序列 + §4 日志格式/golden**。
 > 基线：Win32 原生 + Qt 宿主双模式、X11 原生 UI 平台层、Linux X11/EGL present 均已 `DEPLOYED_OK`。本提案**只新增** Wayland 平台实现，不改写上述历史决策。
-> **公共头增量完整计数为 6 处，全部源码兼容、既有调用点零改动**：① `CtKeySourceKind::kWaylandKeySym = 3`；② `CtGlContext::create(CtGlApi&, CtRhiError&, void* nativeDisplay = nullptr)`；③ `CtRenderDeviceGl::create(const CtRenderDeviceDesc&, CtRhiError&, void* nativeDisplay = nullptr)`；④ `CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`；⑤ `src/event/ct_input.h` 增 `CtMouseScrollUnit { kPixel, kStep120 }`；⑥ `src/event/ct_mouse_payload.h` 增 `scrollDeltaX/scrollDeltaY/scrollUnit`（带默认值，旧聚合初始化调用点零改动）。Win32/EGL 派生 override 属**实现签名**，`CtWaylandMsg::isSelfRepeat` 等平台内部 POD 字段不对外暴露，二者均不计入公共头增量，见 D10 与 §4 完整清单。**当前 W-UI3 已落地 ①⑤⑥；②③④（三处 `nativeDisplay` 默认参数）属 W-UI5 交付，届时计入完整 6 处。**
+> **公共头增量完整计数为 6 处，全部源码兼容、既有调用点零改动**：① `CtKeySourceKind::kWaylandKeySym = 3`；② `CtGlContext::create(CtGlApi&, CtRhiError&, void* nativeDisplay = nullptr)`；③ `CtRenderDeviceGl::create(const CtRenderDeviceDesc&, CtRhiError&, void* nativeDisplay = nullptr)`；④ `CtGlPlatform::createOffscreenContext(int, int, CtRhiError&, void* nativeDisplay = nullptr)`；⑤ `src/event/ct_input.h` 增 `CtMouseScrollUnit { kPixel, kStep120 }`；⑥ `src/event/ct_mouse_payload.h` 增 `scrollDeltaX/scrollDeltaY/scrollUnit`（带默认值，旧聚合初始化调用点零改动）。Win32/EGL 派生 override 属**实现签名**，`CtWaylandMsg::isSelfRepeat` 等平台内部 POD 字段不对外暴露，二者均不计入公共头增量，见 D10 与 §4 完整清单。**6 处全部落地：W-UI3 落地 ①⑤⑥，W-UI5 落地 ②③④（三处 `nativeDisplay` 默认参数）。**
 
 ### rev.2 → rev.3 闭合表（三项总体修正）
 
@@ -940,7 +940,7 @@ private:
 | W-UI2 | 窗口/surface/xdg/EGL handle；display 走构造参数、`CtWaylandBindings` 不含 display；`m_display` 字段 + `nativeDisplay()` getter；懒创建 `wl_egl_window`；降级码；xdg 三表完整槽（含 `get_xdg_popup` 真实 `n?ooouii`）+ destroy 语义 | 窗口契约 + POD 校验单测；伪句柄拒绝；xdg 表 opcode 锁定单测通过 |
 | W-UI3 | event source/输入/activation/drop trace/ring `kCapacity`/对称 axis 抑制/auto-repeat 与 compositor 重复语义 | `ui3_wayland_platform_tests` 全绿；限定范围零分配断言通过 |
 | W-UI4 | `dual_run_ui_wayland`（`docs/ui/09 §2` 完整固定序列含 Tab×2、UI7 控件、无 axis）+ `dual_ui_wayland_compare` + `linux-wayland-ui` job | 注册/非 skip/非 not-run 门禁全过；日志与 `docs/ui/09 §4` 15 行 golden 一致 |
-| W-UI5 | `linux-gl-wayland-present` job + EGL present（显式 `nativeDisplay` 全链注入 + `makeFrameForWindow`）+ 文档回写 | 两新 job 全绿；审计/审查 PASS；状态改 `DEPLOYED_OK` |
+| W-UI5 | `linux-gl-wayland-present` job + EGL present（显式 `nativeDisplay` 全链注入 + `makeFrameForWindow`）+ 文档回写 | 审计/审查 PASS；本地 21/21 + Quality/CI #94 全绿；`linux-wayland-ui` 绿；`linux-gl-wayland-present` 按用户决定跳过 Linux 平台验证（待 `crisp-wayland-gbm` self-hosted runner，见 `ci/wayland-egl-setup.md`）；带豁免改 `DEPLOYED_OK` |
 
 ---
 
@@ -989,7 +989,7 @@ private:
 - `docs/ui/13-rhi5-window-presentation.md` 追加「A 方向 Wayland present」交叉引用，不改写 §16–17；补记三处默认参数与 `makeFrameForWindow` 的 display 注入链。
 - `docs/ui/16-native-ui-platform-layer.md` 追加「A 方向承接 X11」交叉引用，保持 `DEPLOYED_OK` 与 rev.3 历史表述；时间锚点字段改名与 `m_lastPlatformMs` 写回/过滤语义说明指向本文 D5；fallback 权威仍为本文引用的 docs/ui/16 D9 + `tests/ui/compare_ui_x11.cmake`。
 - `docs/portability/01` D7 保持 P1 不变量并追加交叉引用；`docs/portability/02` 追加 Wayland EGL 分支与显式 `nativeDisplay` 构造参数注入链说明。
-- `docs/status.md` 与根目录 `README.md` 同步中性表述与状态；W-UI5 完成后回写 `DEPLOYED_OK`。
+- `docs/status.md` 与 `docs/ui/README.md` 同步 W-UI5 `DEPLOYED_OK`（含 Linux 平台验证豁免说明）；根目录 `README.md` 无 W-UI 状态行，无需改动。
 
 ---
 
