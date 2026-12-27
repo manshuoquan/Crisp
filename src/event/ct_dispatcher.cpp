@@ -10,6 +10,62 @@
 
 namespace crisp::event {
 
+void CtDispatcherBase::beginBatch() {
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    assert(!m_batchActive &&
+           "CtDispatcherBase: nested beginBatch() is not supported");
+    if (m_batchActive)
+        return; // release: ignore nested beginBatch()
+    m_batchActive = true;
+}
+
+void CtDispatcherBase::endBatch() {
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    if (!m_batchActive)
+        return; // no-op: unmatched endBatch()
+    m_batchActive = false;
+    if (m_batchTables) {
+        ++m_batchTables->version;
+        publish(std::move(m_batchTables)); // single atomic_store for the batch
+    }
+}
+
+std::shared_ptr<detail::CtDispatchTables>
+CtDispatcherBase::writableTablesLocked() {
+    if (m_batchActive) {
+        if (!m_batchTables)
+            m_batchTables = std::make_shared<detail::CtDispatchTables>(*snapshot());
+        return m_batchTables;
+    }
+    return std::make_shared<detail::CtDispatchTables>(*snapshot());
+}
+
+void CtDispatcherBase::commitWriteLocked(
+    std::shared_ptr<detail::CtDispatchTables> tables) {
+    if (m_batchActive)
+        return; // staged in m_batchTables; endBatch() publishes once
+    ++tables->version;
+    publish(std::move(tables));
+}
+
+void CtDispatcherBase::rollbackWriteLocked(CtHandlerId id,
+                                           bool hadBatchTables) noexcept {
+    // If this write created the batch's staging snapshot, discard it so
+    // endBatch() cannot publish an unchanged clone (and bump version).
+    if (m_batchActive && !hadBatchTables)
+        m_batchTables.reset();
+
+    // Remove the orphan token state for `id` if makeTokenState() succeeded
+    // before a later step threw. Its weak_ptr expires with the local state.
+    m_tokenStates.erase(
+        std::remove_if(m_tokenStates.begin(), m_tokenStates.end(),
+                       [id](const std::weak_ptr<detail::CtTokenState>& s) {
+                           auto state = s.lock();
+                           return state && state->id == id;
+                       }),
+        m_tokenStates.end());
+}
+
 CtDispatcherBase::~CtDispatcherBase() {
 #if !defined(NDEBUG)
     assert(m_inDispatch == 0 &&
@@ -32,7 +88,8 @@ CtDispatcherBase::~CtDispatcherBase() {
 void CtDispatcherBase::unregisterHandler(CtHandlerId id) {
     std::lock_guard<std::mutex> lock(m_writeMutex);
 
-    auto tables = std::make_shared<detail::CtDispatchTables>(*snapshot());
+    const bool hadBatchTables = static_cast<bool>(m_batchTables);
+    auto tables = writableTablesLocked();
     bool removed = false;
     for (auto& kv : tables->handlers) {
         auto& vec = kv.second;
@@ -65,11 +122,15 @@ void CtDispatcherBase::unregisterHandler(CtHandlerId id) {
         removed = removed || (vec.size() != before);
     }
 
-    if (!removed)
+    if (!removed) {
+        // Avoid leaving a lazily created empty staging snapshot that would
+        // cause a spurious publish at endBatch().
+        if (m_batchActive && !hadBatchTables)
+            m_batchTables.reset();
         return; // id not found (already unregistered): no publish
+    }
 
-    ++tables->version;
-    publish(std::move(tables));
+    commitWriteLocked(std::move(tables));
 
     // Remove this token's weak state from the registry (it is dead now).
     m_tokenStates.erase(
@@ -84,7 +145,8 @@ void CtDispatcherBase::unregisterHandler(CtHandlerId id) {
 void CtDispatcherBase::unregisterReceiver(uint64_t receiverObjectId) {
     std::lock_guard<std::mutex> lock(m_writeMutex);
 
-    auto tables = std::make_shared<detail::CtDispatchTables>(*snapshot());
+    const bool hadBatchTables = static_cast<bool>(m_batchTables);
+    auto tables = writableTablesLocked();
     bool removed = false;
     for (auto& kv : tables->handlers) {
         auto& vec = kv.second;
@@ -99,11 +161,13 @@ void CtDispatcherBase::unregisterReceiver(uint64_t receiverObjectId) {
         removed = removed || (vec.size() != before);
     }
 
-    if (!removed)
+    if (!removed) {
+        if (m_batchActive && !hadBatchTables)
+            m_batchTables.reset();
         return;
+    }
 
-    ++tables->version;
-    publish(std::move(tables));
+    commitWriteLocked(std::move(tables));
 }
 
 std::shared_ptr<detail::CtTokenState> CtDispatcherBase::makeTokenState(CtHandlerId id) {

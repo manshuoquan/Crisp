@@ -27,6 +27,7 @@
 - **P1-1**锛歚CtQueue::pop` 鏀逛负杩斿洖 `std::optional<any_event>`锛堣瀹氭柟妗?(a)锛夛紱`CtEvent() = delete` 淇濇寔锛涘悓姝?搂7.10/搂7.11/搂13.3 鐨勭鍚嶄笌鐢ㄤ緥銆?- **P1-2**锛歚CtDispatchContext` 鏀逛负**绉佹湁榛樿鏋勯€?+ friend**锛坄CtTrace` / `CtDispatcherBase` / `CtDispatcher<EventSet>`锛夛紱"搴旂敤涓嶅彲浼€?涓嶅彉锛浡?.9 鐨?`CtTraceRecord` aggregate 鏁扮粍鐢辨鍙銆?- **P1-3**锛歚CtDispatcherBase::m_tables` 鏀逛负**鏅€?* `std::shared_ptr<const CtDispatchTables>` + `std::atomic_load/std::atomic_store`锛浡?.5/搂7.8/搂11.1 缁熶竴锛?M4 鎹?C++20 `std::atomic<shared_ptr>`"鐨勮娉曚繚鐣欍€?- **P1-4**锛歚CtTrace` 濂戠害鏀剁揣涓?**褰掑睘鍐欒€呯嚎绋嬬嫭鍗犺鍐?*"锛坮ecord/dump/clear 鍧囧綊灞炵嚎绋嬶級+ 鏄庣‘ release/acquire 鍐呭瓨搴忥紙P2-11 涓€骞惰惤鍦帮級锛涘垹闄ゆ棤閿佽浇浣撶殑 "dump: locks" 琛ㄨ堪銆?- **P1-5**锛歚CtReceiver::bindHandler` 澧炲姞 dispatcher 鍙傛暟骞?*濮旀墭** `CtDispatcher::addHandler`锛堝苟瀛樸€佺鍚嶅悓姝ャ€佽亴璐ｅ垝鍒嗘槑纭級銆?- **P1-6**锛歚CtReceiver` 涓?`CtDispatcherBase` 鏂板 `isOnThread()` / `assertSameThread()`锛堝唴宓?`CtThreadAffinity`锛夛紱搂8.1/搂8.2 瀵归綈銆?- **P2-7**锛氬瀹炲０鏄?C++17 `std::atomic_load(shared_ptr)` 鍦?libstdc++/MSVC 鍐呴儴鍚勬湁閿佲€斺€擟OW 璇诲叆鍙ｉ潪缁濆闆堕攣锛堜綆绔炰簤銆侀潪鍐欒矾寰勪簰鏂ワ級锛汳4 鎹?C++20 鎴栬嚜鐮斿師瀛愭寚閽堝疄鐜扮湡闆堕攣锛埪?.5/搂7.8/搂11.1/搂11.2锛夈€?- **P2-8**锛毬?.3 鏄惧紡澹版槑淇濈暀 `accepted`锛堝叕鏈夋垚鍛橈級涓?`accept()/ignore()`锛涙緞娓?涓嶅彲鍙?濂戠害杈圭晫 = **杞借嵎涓嶅彲鍙樸€佸垎鍙戞湡 accepted 鍙彉**銆?- **P2-9**锛毬?.2 琛ュ叏 `CtHandler<T>` / `CtFilter<T>` / `CtObserver<T>` 瀹屾暣瀹氫箟锛浡?.8 `addObserver` 绛惧悕鏀瑰洖 `CtObserver<T>`銆?- **P2-10**锛歚CtTokenState::owner` 鐢?`void*` 鏀逛负 `std::weak_ptr<CtDispatcherBase>`锛沝ispatcher 鏋愭瀯缈昏浆 `alive` 涓?token 娉ㄩ攢渚嬬▼**鎸佸悓涓€ `m_writeMutex`**锛堥攣鍐呭弻妫€锛夛紝鍏抽棴"token 璇诲埌 alive=true 鈫?dispatcher 鏋愭瀯涓?鈫?owner 鎮瀭"绔炴€佺獥鍙ｏ紱`CtDispatcherBase` 缁ф壙 `enable_shared_from_this`銆?- **P2-11**锛歚CtTrace::m_head`锛堝啓 release / 璇?acquire锛夈€乣m_count`锛坰eq_cst锛夊唴瀛樺簭鏄庣‘澹版槑銆?- **P2-12**锛毬?0.4 鍋忓樊娓呭崟琛?4 椤癸細`defer_delete`锛堟帹杩?M3/M4锛夈€乣EventTraits<T>::compressible`锛堝惁鍐筹級銆佸ぇ璐熻浇 `unique_ptr`锛堢粏鍖栵級銆乣post(..., Priority)`锛堥噰绾充絾鎹綅缃负浜嬩欢灞炴€э級銆?- **搂14**锛?1 鍏抽棴锛堝亸宸竻鍗曞凡琛ュ叏锛夛紱#3 瑁佸畾 **M1 钀藉疄 `m_inDispatch` debug 娣卞害鎶ゆ爮**锛?7 瑁佸畾 **骞冲彴 API**锛圵indows `GetCurrentThreadId`锛夛紱#2/#4/#5/#6/#8 鏍囨敞 M2/M4 鍓嶈瀹氥€佹湭瀹氬墠鎸夊師鍊惧悜鎵ц銆?
 | **Rev 14（审计修复）** | 2026-10-11 | **cpp-review-rules 代码审计（REJECT）后修复**：MUST-1 CtQueueBase::popFront() 改**按身份删除** popFront(CtPendingEventBase* which)（front/dispatch/pop 之间跨线程 push 前插不再误删新事件、避免二次分发——§7.10 契约 #3 措辞同步）；MUST-2 CtEventLoop::exec() 补 !m_queue 空指针保护（未 setDispatcher 时断言 + 返回 0，不再 UB）；WARN 修复：unObservers 的 m_handlerCount 改为该事件类型实际 handler 数、unFilters 去 const_cast（非 const 参数）、ddHandler/Filter/Observer token state 先于 publish（防 bad_alloc 孤儿注册）、分发各步骤补 m_elapsed 打点、溢出丢弃注释与文档措辞统一（同级丢弃 seq 最大/最新）、CtTrace::sequence() 返回 m_writeSequence、8 个源码文件去 BOM 转 LF、(void) cast 改 [[maybe_unused]]、reentry release-only 测试 Debug 下跳过；SUGGEST 采纳：CtEvent move 条件 noexcept、qt_sink.cpp 裸 new 改 make_unique。逐条见正文。 |
 | **Rev 15（v0.2.0 API break）** | 2026-12-27 | **正式取代 Rev 2 P2-8**：§7.3 `CtEvent::accepted` 由公有成员 `bool accepted` 改为私有 `bool m_accepted = false` + 只读 `bool accepted() const noexcept`，`accept()`/`ignore()` 保留（均 `noexcept`），分发入口改用 `ignore()` 复位；§6.5 `CtDispatchTables` 三个 Entry 的 `name` 由 `std::string_view` 改为自有 `std::string`（`add*` 参数仍为 `string_view`，注册冷路径持副本，消除悬垂视图）；§8.1/§8.2 正文措辞同步；CI TSan 正则纳入 `ui_tests`。 |
+| **Rev 16（P2 #8 批量发布）** | 2026-12-27 | 新增 `CtDispatcherBase::beginBatch()/endBatch()/isBatching()`：批内 `add*`/`unregister*` 在 `m_writeMutex` 下改写单一暂存快照（`writableTablesLocked()`/`commitWriteLocked()`），`endBatch()` 一次 `atomic_store` + 一次 `version` 递增，将启动期 O(N^2) COW 降为 O(N) + 1 次发布；批内注册对分发不可见直至 `endBatch()`；token state 仍在暂存改写前创建以保异常安全；makeTokenState 先于暂存改写并配 RAII `CtWriteRollback`/`rollbackWriteLocked` 保证异常回滚，`m_batchActive` 为 `std::atomic<bool>`（写端持 `m_writeMutex`、`isBatching()` relaxed 读）；新增 7 条回归单测。 |
 **Rev 3 淇瑕佺偣锛堝搴斿鏌ユ姤鍛?N1鈥揘4锛?*锛?
 - **N1锛圥1锛岀嚎绋嬭繚渚嬶級**锛歚CtTrace` 涓ユ牸鍗曠嚎绋嬶紙搂7.9 濂戠害 #1锛変笌寮傛鐩镐綅璁板綍鐐癸紙push/post 渚ц `kQueued`銆乸op 渚ц `kDropped`/`kDispatched`锛夌煕鐩锯€斺€攑ush/post 鍙繍琛屼簬浠绘剰绾跨▼锛岃Е纰板綊灞炵嚎绋嬬嫭鍗犵殑 trace 鍗?data race銆?*瑁佸畾鏂规 (a)**锛氬紓姝ョ浉浣嶅叏閮ㄦ敼鐢?*褰掑睘绾跨▼**鍦ㄦ帓绌?婧㈠嚭澶勭悊鏃惰褰曘€傚叿浣擄細`CtQueue::push` **涓嶈 trace**锛堣繑鍥?bool 琛ㄧず鍙楃悊锛夛紱`CtQueue::pop` 涓嶈 trace锛沗CtEventLoop` 鍦ㄦ帓绌哄惊鐜唴璁?`kQueued/kDropped`锛坄kDropped` 缁?`popDropped()` 鎶ュ憡銆乣kQueued` 缁?`CtQueue::trace()` 鑾峰彇鍚堟硶鏋勯€?ctx 鐨?friend 閫氶亾璁板綍锛夛紱`post/postTo` 渚у彧璁伴敊璇笉璁扮浉浣嶃€偮?.8 濂戠害 #8銆伮?.9 鐩镐綅娉ㄩ噴銆伮?.10 濂戠害 #6銆伮?.11 濂戠害 #2銆伮?0.1 濂戠害 #3/#4銆伮?3.3 鐢ㄤ緥 #3 鍏ㄩ儴鍚屾銆?- **N2锛圥1锛岀紪璇戠骇锛?*锛毬?.8 `addObserver` 绛惧悕涓殑 `CtObserver<T, CtDispatchContext>` 浼犱袱涓ā鏉垮疄鍙備笉鍙紪璇戯紝涓斾笌 搂5.2銆伮?.8 濂戠害 #7 鐭涚浘銆?*淇**锛氭敼鍥?`CtObserver<T>`锛? `std::function<void(const CtEvent<T>&, const CtDispatchContext&)>`锛夛紱grep 鏍稿疄鍏ㄦ枃鏃犱袱鍙傛畫鐣欍€?- **N3锛圥1锛岀紪璇戠骇锛?*锛歚CtHandlerToken::~CtHandlerToken` 璋?`owner->unregisterHandler(id)`锛屼絾 `unregisterHandler` 鍦?`CtDispatcherBase` 鏄?protected銆?*淇**锛歚CtDispatcherBase` 澹版槑 `friend class CtHandlerToken;`锛堝畬鏁?friend 娓呭崟瑙?搂7.8锛夈€?- **N4锛圥2锛孧2 瀹屾暣鎬х己鍙ｏ級**锛歚CtPendingEvent<EventSet>` 鍙０鏄庢湭瀹氫箟銆侀槦鍒楀瓨鍌ㄤ笉鎼哄甫鐩爣 receiver銆乣dispatchAny` 鏈０鏄庛€乣CtQueueBase` 鎺ュ彛鏈畾涔夈€?*瑁佸畾鏂规 (A)锛岄儴鍒嗛檷绾?*锛氱珛鍗冲畾姝?`CtPendingEvent<EventSet>`锛堟惡甯?`weak_ptr<CtReceiver>` 鐩爣 + `CtAnyEvent` 杞借嵎 + priority/sequence锛変笌 `CtDispatcherBase::dispatchAny`锛堝唴閮ㄦ寜鍙樹綋鍒嗘淳銆侀敭鍖归厤鏂█鍚庤皟鐢ㄦ摝闄?lambda锛夛紱`CtQueueBase` 绫诲瀷鎿﹂櫎鎺ュ彛**瀹氫箟瀹屾暣**锛坄push/pop/popDropped/size/trace/pendingEvent` 绛夛級锛宍CtEventLoop` 鏀规寔 `std::unique_ptr<CtQueueBase>`锛堥伩鍏嶆寜鍊煎熀绫诲垏鐗囦笌妯℃澘渚濊禆锛夛紝`CtEventSource::poll` 淇濈暀 `CtQueueBase&`銆偮?.3銆伮?.8銆伮?.10銆伮?.11銆伮?.12銆伮?0.1銆伮?2.2銆伮?3.3 鍚屾銆?- **缂栬緫灞傚洖鍐?*锛氣憼 搂8.1 Step 3 琛?灏?`event.accepted` 澶嶄綅涓?`false`"锛涒憽 搂7.8 `CtDispatcherBase` 鎴愬憳娓呭崟琛?`m_inDispatch`锛堜笌 搂9.2 濂戠害 #3 瀵归綈锛夛紱鈶?搂7.14 濂戠害 #1 鏄庣‘ `currentThreadId()` 鐢ㄥ钩鍙?API锛圵indows `GetCurrentThreadId`锛孧inGW 涓嬬ǔ瀹氾紱璺ㄥ钩鍙扮暀鎺ュ彛鎶借薄锛夛紝搂14 #1 鏍囪宸插叧闂€?3/#7 鍥炲啓姝ｆ枃銆?- **搂14**锛?1 **鍏抽棴**锛堢紪杈戝眰鍥炲啓 搂10.4/搂7.14锛夛紱#3 **宸茶瀹氬苟鍥炲啓**锛埪?.8 `m_inDispatch`銆伮?.2 濂戠害 #3锛夛紱#7 **宸茶瀹氬苟鍥炲啓**锛埪?.14 骞冲彴 API锛夛紱#2/#4/#5/#6/#8 鐘舵€佷笉鍙樸€?
 **Rev 4 淇瑕佺偣锛堝搴斿鏌ヨ鍐?P1-1鈥1-7 / P2-8鈥2-12 / P3锛?*锛?
@@ -469,6 +470,7 @@ struct CtDispatchTables {
 **鍙戝竷鏈哄埗锛堝啓鍏ヨ矾寰勶級**锛氭垚鍛樺０鏄庝负**鏅€?* `std::shared_ptr<const CtDispatchTables>`锛岄厤鍚?C++17 鏍囧噯鑷敱鍑芥暟 `std::atomic_load(&m_tables)` / `std::atomic_store(&m_tables, ptr)`锛坄<memory>`锛屽 `shared_ptr` 鎻愪緵鍘熷瓙璁块棶锛汣++20 寮冪敤浣嗗彲鐢紝**M4 鍗囩骇宸ュ叿閾惧悗鎹?`std::atomic<std::shared_ptr<...>>`锛圥0718锛夋垚鍛?*鈥斺€旇繖鏄垚鍛樹负浠€涔堜繚鎸佹櫘閫?`shared_ptr` 鐨勫師鍥狅紝Rev 2, P1-3锛夈€傛敞鍐?娉ㄩ攢涓寸晫鍖虹敱 `std::mutex` 淇濇姢锛?*娉ㄥ唽涓嶆槸鐑矾寰?*锛屽厑璁搁攣锛夛細
 
 1. 鎸侀攣 鈫?鎷疯礉 `*m_tables`锛堟祬鎷疯礉锛歚unordered_map` 涓?`vector` 鎷疯礉锛?*鍞竴鍏佽鍦ㄥ啓璺緞鍙戠敓鍫嗗垎閰?*锛夆啋 澧炲垹鏉＄洰 鈫?`version+1` 鈫?`std::atomic_store`銆?2. 鎵€鏈夎鏂?`std::atomic_load` 鎷垮埌蹇収锛涙棫蹇収鐢辨渶鍚庝竴涓寔鏈夎€呴噴鏀俱€?
+> (Rev 16, P2 #8) Batch exception: inside `beginBatch()..endBatch()`, all writes mutate one staging snapshot under `m_writeMutex` and defer the single `version+1` + `std::atomic_store` to `endBatch()`. `version` remains the publish counter, not the registration counter.
 **璇昏矾寰勶紙鍒嗗彂锛?*锛氳繘鍏?`send/broadcast` 鏃跺彇涓€娆″揩鐓?`auto tables = std::atomic_load(&m_tables);`锛屽悗缁墍鏈夋煡鎵鹃兘閽堝 `*tables`銆?
 > **鎬ц兘濡傚疄澹版槑锛圧ev 2, P2-7锛?*锛欳++17 鐨?`std::atomic_load(shared_ptr)` 鍦?libstdc++ 涓?MSVC 涓?*鍐呴儴鍚勬湁閿?*锛堝疄鐜扮粏鑺傦紝闈炴爣鍑嗚姹傦級锛屽洜姝?COW 璇诲叆鍙ｅ苟闈炲瓧闈㈡剰涔夌殑"闆堕攣"鈥斺€斿畠鏄?*涓€娆℃爣鍑嗗簱鍐呴儴閿侊紙浣庣珵浜夛細浠呬笌鍐欒矾寰勭殑鐭殏 `atomic_store` 绔炰簤锛? 鏃犲啓璺緞浜掓枼**锛涚儹璺緞鍏朵綑閮ㄥ垎锛堣〃鏌ユ壘銆乼race銆佺绾匡級闆堕攣闆跺垎閰嶃€?*M4 鎹?C++20 `std::atomic<shared_ptr>`锛堟棤閿佸疄鐜帮級鎴栬嚜鐮斿師瀛愭寚閽堬紙鏃犻攣鏍?acquire-release CAS锛夊悗锛岃鍏ュ彛鎵嶈揪鍒扮湡闆堕攣**銆傚啓璺緞锛堟敞鍐?娉ㄩ攢锛変緷鐒舵槸**鍞竴**鎸?`m_writeMutex` 鐨勮矾寰勶紱`atomic_load/atomic_store` 鐨勯攣涓?`m_writeMutex` 姝ｄ氦銆傛祴璇曟柇瑷€"鍒嗗彂闆跺垎閰?涓嶅彈姝ゅ奖鍝嶏紙搂13.1 鐢ㄤ緥 #12锛夛紝浣?搂11.1/搂11.2 鐨?闆堕攣"琛ㄨ堪宸叉寜姝ゅ０鏄庝慨姝ｃ€?
 **鎿﹂櫎璋冪敤瀹夊叏鎬?*锛歚ErasedHandler/Filter/Observer` 浠嶆槸 `std::function` 鍖呰锛堟敞鍐屾椂鏋勯€狅紝闈炵儹璺緞锛夈€傝皟鐢ㄦ椂浠?`CtAnyEvent`/`CtEvent<T>&` 鍙栧湴鍧€鈥斺€斾笌 v0 涓嶅悓锛?*绫诲瀷閿浂纰版挒**锛埪?.1锛夛紝涓旀敞鍐屾帴鍙?`static_assert` 浜?`T` 灞炰簬闆嗗悎锛宍getIf<T>` 鍙彲鑳藉懡涓紝鍥犳鍦ㄥ垎鍙戝叆鍙ｅ涓€娆?`std::get_if<CtEvent<T>>` 澶辫触鍗虫柇瑷€锛埪?.2锛夛紝鏉滅粷闈欓粯绫诲瀷娣锋穯銆傛枃妗ｆ槑纭細**鎿﹂櫎 lambda 浠呭湪閿尮閰嶆柇瑷€閫氳繃鍚庤皟鐢?*銆?
@@ -1214,7 +1216,22 @@ public:
     bool isOnThread() const noexcept;
     bool assertSameThread() const noexcept;
 
+    /// (Rev 16, P2 #8) Batch registration: all add*/unregister during the
+    /// batch mutate ONE staging snapshot; endBatch() publishes once with a
+    /// single version bump (startup O(N^2) COW -> O(N) + 1 publish).
+    /// Guarded by m_writeMutex like all add*/unregister paths (any thread safe, typically the owning thread at startup); pair with endBatch(); no nesting.
+    void beginBatch();
+    void endBatch();
+    bool isBatching() const noexcept;
+
 protected:
+    /// (Rev 16, P2 #8) Write helpers under m_writeMutex: batch mode stages
+    /// into m_batchTables and defers publish; otherwise COW-clones and
+    /// publishes with ++version immediately.
+    std::shared_ptr<detail::CtDispatchTables> writableTablesLocked();
+    void commitWriteLocked(std::shared_ptr<detail::CtDispatchTables> tables);
+    void rollbackWriteLocked(CtHandlerId id, bool hadBatchTables) noexcept;
+    class CtWriteRollback; // RAII guard invoking rollbackWriteLocked on throw
     /// Internal unregister path invoked by CtHandlerToken's destructor.
     /// Holds m_writeMutex; called with the owner weak_ptr already locked
     /// (reference count holds the dispatcher alive, 搂9.2 濂戠害 #1).
@@ -1258,6 +1275,10 @@ protected:
 
     std::mutex m_writeMutex;                          ///< guards registration/unregistration
     std::shared_ptr<const detail::CtDispatchTables> m_tables;  ///< plain shared_ptr + atomic_load/store (Rev 2, P1-3)
+    // (Rev 16, P2 #8) batch staging state; m_batchActive is std::atomic<bool>
+    // (written under m_writeMutex, read relaxed by isBatching())
+    std::atomic<bool> m_batchActive{false};
+    std::shared_ptr<detail::CtDispatchTables> m_batchTables;
     CtThreadAffinity m_affinity;                      ///< dispatcher thread affinity (Rev 2, P1-6)
     CtTrace m_trace;
     // (Rev 11, P1-2) SYNC sequence counter (single source for the sync path,

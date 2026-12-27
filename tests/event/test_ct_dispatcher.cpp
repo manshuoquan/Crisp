@@ -398,6 +398,9 @@ public:
     std::shared_ptr<const detail::CtDispatchTables> tables() const {
         return snapshot();
     }
+    void unregisterReceiverForTest(uint64_t receiverObjectId) {
+        unregisterReceiver(receiverObjectId);
+    }
 };
 
 TEST_CASE(m1_registration_name_owned_after_temporary_destroyed)
@@ -440,6 +443,148 @@ TEST_CASE(m1_registration_name_owned_after_temporary_destroyed)
     (void)h;
     (void)f;
     (void)o;
+}
+
+// --- batch publish (P2 #8): O(N) COW + 1 publish ---------------------------
+
+TEST_CASE(p2_batch_single_version_bump_for_many_registrations)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    auto receiver = makeReceiver();
+    const uint64_t initialVersion = dispatcher->tables()->version;
+
+    // Without batching, each add* publishes once (N version bumps).
+    std::vector<CtHandlerToken> single;
+    for (int i = 0; i < 4; ++i)
+        single.push_back(dispatcher->addHandler<MousePayload>(
+            receiver, [](CtEvent<MousePayload>&) {}));
+    const uint64_t afterSingle = dispatcher->tables()->version;
+    EXPECT_EQ(afterSingle - initialVersion, 4u);
+    single.clear();
+
+    // With batching, N add* publish once at endBatch() (1 version bump).
+    const uint64_t beforeBatch = dispatcher->tables()->version;
+    std::vector<CtHandlerToken> batched;
+    dispatcher->beginBatch();
+    EXPECT_TRUE(dispatcher->isBatching());
+    for (int i = 0; i < 16; ++i)
+        batched.push_back(dispatcher->addHandler<MousePayload>(
+            receiver, [](CtEvent<MousePayload>&) {}));
+    EXPECT_EQ(dispatcher->tables()->version, beforeBatch); // not published yet
+    dispatcher->endBatch();
+    EXPECT_FALSE(dispatcher->isBatching());
+    EXPECT_EQ(dispatcher->tables()->version - beforeBatch, 1u);
+
+    const auto* handlers =
+        dispatcher->tables()->handlers.find(CtTypeKey<MousePayload>::value());
+    EXPECT_TRUE(handlers != nullptr);
+    if (handlers)
+        EXPECT_EQ(handlers->size(), 16u);
+}
+
+TEST_CASE(p2_batch_changes_invisible_until_end_batch)
+{
+    auto dispatcher = std::make_shared<TestDispatcher>();
+    auto receiver = makeReceiver();
+    int calls = 0;
+
+    dispatcher->beginBatch();
+    auto token = dispatcher->addHandler<MousePayload>(
+        receiver, [&](CtEvent<MousePayload>&) { ++calls; });
+
+    CtEvent<MousePayload> before(MousePayload{1, 0});
+    dispatcher->send(receiver, before);
+    EXPECT_EQ(calls, 0); // staged: invisible to dispatch until endBatch()
+
+    dispatcher->endBatch();
+    dispatcher->send(receiver, before);
+    EXPECT_EQ(calls, 1); // now visible
+
+    (void)token;
+}
+
+TEST_CASE(p2_batch_unregister_during_batch_is_staged)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    auto receiver = makeReceiver();
+    int calls = 0;
+
+    dispatcher->beginBatch();
+    auto t1 = dispatcher->addHandler<MousePayload>(
+        receiver, [&](CtEvent<MousePayload>&) { ++calls; });
+    auto t2 = dispatcher->addHandler<MousePayload>(
+        receiver, [&](CtEvent<MousePayload>&) { ++calls; });
+    t1 = CtHandlerToken{}; // unregister inside batch: staged, not published
+    dispatcher->endBatch();
+
+    const auto* handlers =
+        dispatcher->tables()->handlers.find(CtTypeKey<MousePayload>::value());
+    EXPECT_TRUE(handlers != nullptr);
+    if (handlers)
+        EXPECT_EQ(handlers->size(), 1u);
+
+    CtEvent<MousePayload> ev(MousePayload{2, 0});
+    dispatcher->send(receiver, ev);
+    EXPECT_EQ(calls, 1); // only t2 fires
+
+    (void)t2;
+}
+
+TEST_CASE(p2_batch_unmatched_end_batch_is_noop)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    const uint64_t before = dispatcher->tables()->version;
+    dispatcher->endBatch(); // no active batch
+    EXPECT_EQ(dispatcher->tables()->version, before);
+    EXPECT_FALSE(dispatcher->isBatching());
+}
+
+TEST_CASE(p2_batch_empty_batch_does_not_publish)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    const uint64_t before = dispatcher->tables()->version;
+    dispatcher->beginBatch();
+    EXPECT_TRUE(dispatcher->isBatching());
+    dispatcher->endBatch(); // no writes: m_batchTables stays null
+    EXPECT_FALSE(dispatcher->isBatching());
+    EXPECT_EQ(dispatcher->tables()->version, before);
+}
+
+TEST_CASE(p2_batch_unmatched_unregister_does_not_publish)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    auto receiver = makeReceiver();
+    auto token = dispatcher->addHandler<MousePayload>(
+        receiver, [](CtEvent<MousePayload>&) {});
+    const uint64_t before = dispatcher->tables()->version;
+
+    dispatcher->beginBatch();
+    // No entry matches this receiver id: staging snapshot created by
+    // writableTablesLocked() must be discarded, not published at endBatch().
+    dispatcher->unregisterReceiverForTest(receiver->objectId() + 1000u);
+    dispatcher->endBatch();
+    EXPECT_EQ(dispatcher->tables()->version, before);
+
+    const auto* handlers =
+        dispatcher->tables()->handlers.find(CtTypeKey<MousePayload>::value());
+    EXPECT_TRUE(handlers != nullptr);
+    if (handlers)
+        EXPECT_EQ(handlers->size(), 1u);
+    (void)token;
+}
+
+TEST_CASE(p2_batch_dispatcher_destroyed_while_batch_active)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    auto receiver = makeReceiver();
+    dispatcher->beginBatch();
+    EXPECT_TRUE(dispatcher->isBatching());
+    auto token = dispatcher->addHandler<MousePayload>(
+        receiver, [](CtEvent<MousePayload>&) {});
+    // Dispatcher destructor flips token alive=false under m_writeMutex;
+    // no endBatch() called. Verifies no assert / no crash / no orphan publish.
+    dispatcher.reset();
+    token = CtHandlerToken{};
 }
 
 } // namespace

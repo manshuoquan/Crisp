@@ -59,7 +59,14 @@ CtHandlerToken CtDispatcher<EventSet>::addHandler(
     const CtHandlerId id = nextHandlerId();
     const uint64_t key = CtTypeKey<T>::value();
 
-    auto tables = std::make_shared<detail::CtDispatchTables>(*snapshot());
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    const bool hadBatchTables = static_cast<bool>(m_batchTables);
+    CtWriteRollback rollback(*this, id, hadBatchTables);
+    // Create the token state BEFORE mutating staging tables (audit WARN fix):
+    // if it throws (bad_alloc), no orphaned registration is left in an active
+    // batch's m_batchTables. Holding m_writeMutex also protects m_tokenStates.
+    const std::shared_ptr<detail::CtTokenState> state = makeTokenState(id);
+    auto tables = writableTablesLocked();
     detail::CtDispatchTables::HandlerEntry entry;
     entry.receiver = receiver ? std::weak_ptr<CtReceiver>(receiver) : std::weak_ptr<CtReceiver>{};
     entry.fn = detail::makeErasedHandler<T>(std::move(handler));
@@ -69,15 +76,8 @@ CtHandlerToken CtDispatcher<EventSet>::addHandler(
     // caller's temporary std::string would dangle after add* returns.
     entry.name = std::string(name);
     tables->handlers[key].push_back(std::move(entry));
-    ++tables->version;
-
-    // Create the token state BEFORE publish (audit WARN fix): if makeTokenState
-    // throws (vector growth bad_alloc), the registration is NOT yet visible —
-    // no orphaned registration without an owning token.
-    const std::shared_ptr<detail::CtTokenState> state = makeTokenState(id);
-
-    std::lock_guard<std::mutex> lock(m_writeMutex);
-    publish(std::move(tables));
+    commitWriteLocked(std::move(tables));
+    rollback.commit();
 
     return CtHandlerToken(state);
 }
@@ -97,7 +97,13 @@ CtHandlerToken CtDispatcher<EventSet>::addFilter(CtFilter<T> filter,
     const CtHandlerId id = nextHandlerId();
     const uint64_t key = CtTypeKey<T>::value();
 
-    auto tables = std::make_shared<detail::CtDispatchTables>(*snapshot());
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    const bool hadBatchTables = static_cast<bool>(m_batchTables);
+    CtWriteRollback rollback(*this, id, hadBatchTables);
+    // Token state BEFORE mutating staging tables (audit WARN fix): no orphaned
+    // registration in an active batch; m_writeMutex protects m_tokenStates.
+    const std::shared_ptr<detail::CtTokenState> state = makeTokenState(id);
+    auto tables = writableTablesLocked();
     detail::CtDispatchTables::FilterEntry entry;
     entry.fn = detail::makeErasedFilter<T>(std::move(filter));
     entry.filterSeq = 0; // M1: user order not exposed; registration order
@@ -106,13 +112,8 @@ CtHandlerToken CtDispatcher<EventSet>::addFilter(CtFilter<T> filter,
     // caller's temporary std::string would dangle after add* returns.
     entry.name = std::string(name);
     tables->filters[key].push_back(std::move(entry));
-    ++tables->version;
-
-    // Token state BEFORE publish (audit WARN fix): no orphaned registration.
-    const std::shared_ptr<detail::CtTokenState> state = makeTokenState(id);
-
-    std::lock_guard<std::mutex> lock(m_writeMutex);
-    publish(std::move(tables));
+    commitWriteLocked(std::move(tables));
+    rollback.commit();
 
     return CtHandlerToken(state);
 }
@@ -132,7 +133,13 @@ CtHandlerToken CtDispatcher<EventSet>::addObserver(CtObserver<T> observer,
     const CtHandlerId id = nextHandlerId();
     const uint64_t key = CtTypeKey<T>::value();
 
-    auto tables = std::make_shared<detail::CtDispatchTables>(*snapshot());
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    const bool hadBatchTables = static_cast<bool>(m_batchTables);
+    CtWriteRollback rollback(*this, id, hadBatchTables);
+    // Token state BEFORE mutating staging tables (audit WARN fix): no orphaned
+    // registration in an active batch; m_writeMutex protects m_tokenStates.
+    const std::shared_ptr<detail::CtTokenState> state = makeTokenState(id);
+    auto tables = writableTablesLocked();
     detail::CtDispatchTables::ObserverEntry entry;
     entry.fn = detail::makeErasedObserver<T>(std::move(observer));
     entry.id = id;
@@ -140,13 +147,8 @@ CtHandlerToken CtDispatcher<EventSet>::addObserver(CtObserver<T> observer,
     // caller's temporary std::string would dangle after add* returns.
     entry.name = std::string(name);
     tables->observers[key].push_back(std::move(entry));
-    ++tables->version;
-
-    // Token state BEFORE publish (audit WARN fix): no orphaned registration.
-    const std::shared_ptr<detail::CtTokenState> state = makeTokenState(id);
-
-    std::lock_guard<std::mutex> lock(m_writeMutex);
-    publish(std::move(tables));
+    commitWriteLocked(std::move(tables));
+    rollback.commit();
 
     return CtHandlerToken(state);
 }

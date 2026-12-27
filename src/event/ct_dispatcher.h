@@ -109,7 +109,67 @@ public:
     /// Release: returns false so callers degrade (send/broadcast Step 1).
     bool assertSameThread() const noexcept { return m_affinity.assertSameThread(); }
 
+    /// (P2 #8) Begin a registration batch: all add*/unregister during the
+    /// batch mutate ONE staging snapshot; endBatch() publishes it with a
+    /// single atomic_store and a single version bump, turning startup O(N^2)
+    /// COW into O(N) + 1 publish. Must be paired with endBatch(); like all
+    /// add*/unregister paths it is guarded by m_writeMutex (any thread safe,
+    /// typically the owning thread at startup). Nested beginBatch() is
+    /// rejected (debug assert; release no-op).
+    void beginBatch();
+
+    /// (P2 #8) Publish all staged changes since beginBatch() with one
+    /// atomic_store and one version increment. No-op if no batch is active.
+    /// Staged registrations are invisible to dispatch until endBatch().
+    void endBatch();
+
+    /// (P2 #8) Whether a registration batch is currently active (relaxed read;
+    /// safe to query from any thread, no lock required).
+    bool isBatching() const noexcept {
+        return m_batchActive.load(std::memory_order_relaxed);
+    }
+
 protected:
+    /// (P2 #8) Obtain the mutable tables for one write under m_writeMutex.
+    /// In batch mode returns the single staging snapshot (lazily cloned from
+    /// the published tables on first write); otherwise returns a fresh COW
+    /// clone of the published snapshot.
+    std::shared_ptr<detail::CtDispatchTables> writableTablesLocked();
+
+    /// (P2 #8) Finish one write under m_writeMutex. In batch mode defers the
+    /// publish and version bump to endBatch(); otherwise bumps version and
+    /// publishes immediately. Moves `tables` to avoid an extra refcount op.
+    void commitWriteLocked(std::shared_ptr<detail::CtDispatchTables> tables);
+
+    /// (P2 #8) Undo a write that threw after writableTablesLocked(): remove
+    /// any staged entry and token state for `id`, and discard a staging
+    /// snapshot created by this write (hadBatchTables == false) so endBatch()
+    /// cannot publish an unchanged clone. Caller holds m_writeMutex.
+    void rollbackWriteLocked(CtHandlerId id, bool hadBatchTables) noexcept;
+
+    /// (P2 #8) RAII guard for one add* write: constructed after locking
+    /// m_writeMutex with hadBatchTables captured. If the write throws before
+    /// commit(), rollbackWriteLocked() clears any orphan token state or
+    /// staging snapshot. Caller must hold m_writeMutex for the guard's lifetime.
+    class CtWriteRollback {
+    public:
+        CtWriteRollback(CtDispatcherBase& base, CtHandlerId id,
+                        bool hadBatchTables) noexcept
+            : m_base(base), m_id(id), m_hadBatchTables(hadBatchTables) {}
+        ~CtWriteRollback() noexcept {
+            if (!m_committed)
+                m_base.rollbackWriteLocked(m_id, m_hadBatchTables);
+        }
+        CtWriteRollback(const CtWriteRollback&) = delete;
+        CtWriteRollback& operator=(const CtWriteRollback&) = delete;
+        void commit() noexcept { m_committed = true; }
+
+    private:
+        CtDispatcherBase& m_base;
+        CtHandlerId m_id;
+        bool m_hadBatchTables;
+        bool m_committed = false;
+    };
     /// Internal unregister path invoked by CtHandlerToken's destructor.
     /// Holds m_writeMutex; the caller already locked the owner weak_ptr
     /// (reference count holds the dispatcher alive, §9.2 契约 #1).
@@ -177,6 +237,15 @@ protected:
     /// owner for ALL tokens while holding m_writeMutex (§9.2 契约 #1).
     /// unregisterHandler removes its own entry.
     std::vector<std::weak_ptr<detail::CtTokenState>> m_tokenStates;
+
+    /// (P2 #8) Active batch staging state. m_batchTables is non-null once a
+    /// batch has staged at least one write and is guarded by m_writeMutex.
+    /// m_batchActive is written under m_writeMutex (beginBatch/endBatch) and
+    /// read relaxed by isBatching() so status queries from any thread are
+    /// data-race-free; it marks the beginBatch()..endBatch() window even
+    /// before the first write. endBatch() publishes m_batchTables once.
+    std::atomic<bool> m_batchActive{false};
+    std::shared_ptr<detail::CtDispatchTables> m_batchTables;
 
     /// (Rev 3, N3) CtHandlerToken's destructor calls unregisterHandler(id)
     /// on the owning dispatcher base. The method is protected; the token is
