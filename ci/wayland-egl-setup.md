@@ -83,6 +83,25 @@ runners. The `--no-tests=error` and no-`***Skipped` gates are unchanged.
 - The runner should be dedicated to CI: the snippet `chmod 666`s `/dev/dri/*`
   and starts a root-owned Weston on `$XDG_RUNTIME_DIR`.
 
+### Registering the runner
+
+In GitHub repo Settings → Actions → Runners → New self-hosted runner (Linux,
+x64), run the downloaded `actions/runner` configurator with the required labels
+(the registration token comes from that page):
+
+```bash
+./config.sh --url https://github.com/manshuoquan/Crisp \
+  --token <RUNNER_TOKEN> --name crisp-gbm-1 \
+  --labels crisp-wayland-gbm --unattended
+sudo ./svc.sh install && sudo ./svc.sh start
+```
+
+The `--labels` value **adds** `crisp-wayland-gbm` to the default
+`self-hosted,Linux,X64` labels, satisfying
+`runs-on: [self-hosted, linux, x64, crisp-wayland-gbm]`. Do not edit
+`portable.yml` to point at GitHub-hosted runners again; running the job without
+a GBM-capable render node reproduces the `0x3001` failure documented above.
+
 ## Ruled out (do not retry these)
 
 | Attempt | Commits | Result |
