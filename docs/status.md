@@ -235,10 +235,10 @@
 
 | 项 | 状态与归属 |
 |----|-----------|
-| 单线程分发优化 | ⬜ 未动；P2 #7/#8 已完成主要 COW 读/写热路径优化，仍属可选后续 |
+| 单线程分发优化 | ✅ 已落地：P2 #9（`67ab9d4`）新增 `detail::CtDispatchView`，每事件从单一 COW 快照一次解析 handlers/filters/observers 条目向量，`CtFlatTable::find()` 由最多 6 次降为 3 次；新增 3 条回归单测 |
 | 主工具链切 C++20 / MSVC | 🟡 **MSVC 2022 C++20 全量编译通过（11/14 ctest），主工具链仍为 MinGW 8.1 / C++17**：已修复 CMake 守卫（`/utf-8`、`NOMINMAX`、`-Wall -Wextra`）、`CtTraceRecord` friend、`->template` 与 Windows `small` 局部名冲突；剩余 3 个 MSVC Debug x86 运行时差异（Wayland 句柄栈地址对齐、调试 CRT 分配计数、Win32 GL 伪句柄校验）未闭合，故不切换主工具链，详见 `docs/releases/v1.0.md` Known limitations |
 | `ui` / `rhi` 导出为 installable CMake package | ✅ 已落地：四个子系统全部导出为 `CRISP` 组件包（`crisp::ui` / `crisp::rhi`）及独立 `crisp-ui` / `crisp-rhi` 包；`CRISPBuildOptions.cmake` 记录平台选项、`CRISPConfig.cmake` 通过 `find_dependency` 解析 X11/Wayland/Qt 依赖；下游安装消费 4 组件与独立包均编译运行通过（见 README §3.6） |
-| vs Qt microbench + 基准回归门禁 | ⬜ 未动；`docs/quality/03` 明确不引入依赖机器速度的 benchmark 二进制与耗时阈值，改以零分配断言与长稳门禁把关 |
+| vs Qt microbench + 基准回归门禁 | ✅ 已落地（`docs/quality/04`）：确定性计数门禁 `tests/event/test_perf_gate.cpp`（零分配 / 零 payload 拷贝移动 / 精确回调与 trace 计数 / 不重发布 COW 快照）+ 可选本地 `bench_event_vs_qt`（`-DCRISP_BUILD_BENCHMARKS=ON`，默认 OFF，不注册 CTest、不做耗时断言，仅以调用次数判定）；`event_tests` 72/72、本地 ctest 21/21 全绿 |
 
 ---
 

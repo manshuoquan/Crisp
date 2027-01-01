@@ -9,6 +9,7 @@ add_executable(event_tests
     test_ct_input.cpp
     test_ct_queue.cpp
     test_flat_table.cpp
+    test_perf_gate.cpp
     tu_a.cpp
     tu_b.cpp)
 

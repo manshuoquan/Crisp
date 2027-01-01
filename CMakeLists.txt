@@ -80,6 +80,15 @@ endif()
 # only compiles the checked-in golden header; no build-time code generation.
 add_subdirectory(tools/ui6_builder)
 
+# Opt-in local microbenchmarks (never a CI gate; not registered with CTest).
+# The vs-Qt event-dispatch comparison needs Qt6 (probed at the top of this
+# file). See docs/quality/04 vs-Qt microbenchmark + deterministic gate.
+option(CRISP_BUILD_BENCHMARKS
+       "Build opt-in local microbenchmarks (not CI-gated)" OFF)
+if(CRISP_BUILD_BENCHMARKS)
+    add_subdirectory(bench)
+endif()
+
 # ---------------------------------------------------------------------------
 # Package export (v0.1.0)
 #

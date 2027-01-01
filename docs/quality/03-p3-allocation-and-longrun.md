@@ -4,6 +4,8 @@
 > 基线：P3 GPU CI `docs/quality/02` 已推送；RHI7 `docs/ui/15` `DEPLOYED_OK`。
 > 目标：把“热路径零堆分配”和“格式切换长稳”固化为可重复的测试门禁，
 > 不引入 benchmark 二进制、不设置依赖机器速度的耗时阈值。
+> 该约束限定 **CI 门禁**；按需构建的本地 vs Qt 微基准与确定性计数门禁见
+> `docs/quality/04-vs-qt-microbench-and-regression-gate.md`（默认构建不启用）。
 
 ---
 

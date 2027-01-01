@@ -15,7 +15,7 @@ CRISP 用**纯标准 C++17** 实现事件、线程、UI、RHI 等子系统，参
 3. **UI 控件子系统**（`crisp::ui`）——对标 `QWidget`/`QPainter`/`QStyle`/`QLayout`/QPA（UI1 对象树 + 脏区 + 轨迹 ✅、UI2 绘制基元 + PixelBuffer 后端 ✅、UI3 平台窗口双模式 + 输入全链路 + GDI 后端 ✅、UI4 基础控件集 + 布局 + 焦点链 ✅、UI5 样式系统 ✅、UI6 扩展控件 + 离线声明式 UI 工具 ✅、O4 控件树级完整双跑 Win32 vs Qt 宿主字节一致 ✅）。
 4. **RHI 渲染层**（`crisp::rhi`）——GPU 后端抽象 + 实心/文本合批 + 字形 atlas + trace（RHI1a/1b 设备接口/Null 捕获/Ref 参考光栅/atlas ✅、RHI2 D3D11 离屏像素一致 ✅、RHI3 D3D11 窗口交换链 present ✅、RHI4 OpenGL 3.3 core 离屏后端含纹理路径 ✅、RHI5 GL 窗口 present ✅、RHI6 一设备多窗口 + 共享顶点缓冲 ✅、RHI7 sRGB framebuffer ✅）。
 
-设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present（rev.6，含 Linux X11/EGL）→ 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范 → 02 Linux EGL headless GL 架构，rev.4 含 A 阶段 X11 present）、`docs/quality/`（01 P2 质量硬化规范 → 02 P3 GPU CI 实机覆盖 → 03 分配与长稳门禁）。
+设计文档：`docs/event-system/`（01 调研 → 02 痛点 → 03 重写方案 → 04/06 重设计规范 → 08 E1 加固）、`docs/threading/`（01 架构调研 → 02 痛点 → 03 重写方案 → 04 MT4）、`docs/ui/`（01 调研 → 02 痛点 → 03 重写方案 → 04/05/06 UI1-UI3 → 07/08 UI4/UI5 → 09 O4 双跑 → 10 UI6 → 11 RHI 架构 → 12 RHI4 OpenGL → 13 RHI5 窗口 present（rev.6，含 Linux X11/EGL）→ 14 RHI6 多窗口架构 → 15 RHI7 sRGB framebuffer）、`docs/portability/`（01 非 Win32 宿主 P1 规范 → 02 Linux EGL headless GL 架构，rev.4 含 A 阶段 X11 present）、`docs/quality/`（01 P2 质量硬化规范 → 02 P3 GPU CI 实机覆盖 → 03 分配与长稳门禁 → 04 vs Qt 微基准与确定性回归门禁）。
 
 ## 2. 环境要求
 
@@ -86,6 +86,13 @@ GPU CI：`.github/workflows/ci.yml` 在 core-only `build` job 之外新增 `gpu-
 分配与长稳门禁：`rhi_tests` 对 Null/Ref 稳态路径（含 RHI7 sRGB 编码）做零堆分配
 断言，并以 256 次格式切换验证状态不漂移；由既有 `--repeat until-fail:5` 放大。
 规范见 `docs/quality/03-p3-allocation-and-longrun.md`。
+
+确定性回归门禁与 vs Qt 微基准：`event_tests` 的 `perf_gate_*` 用例对 `send` /
+`broadcast` 热路径断言机器无关计数（零分配、零 payload 拷贝/移动、回调与 trace
+精确计数、不触发 COW 重发布），CI 不做任何耗时断言。可选的本地 vs Qt 微基准
+`bench_event_vs_qt` 由 `-DCRISP_BUILD_BENCHMARKS=ON` 按需构建（默认 OFF，不注册
+CTest，需 Qt6），仅打印配对中位数并以调用次数做确定性校验。规范见
+`docs/quality/04-vs-qt-microbench-and-regression-gate.md`。
 
 构建产物：
 - `build/src/event/libcrisp_event.a` — 事件库（静态）
