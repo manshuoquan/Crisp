@@ -105,4 +105,6 @@ endif()
 set_source_files_properties(ct_render_device_factory.cpp
     PROPERTIES COMPILE_DEFINITIONS "${CRISP_FACTORY_DEFS}")
 
+# Alias so consumers can link crisp::rhi; EXPORT_NAME matches build-tree alias.
 add_library(crisp::rhi ALIAS crisp_rhi)
+set_target_properties(crisp_rhi PROPERTIES EXPORT_NAME rhi)

@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+
+# Standalone package for the ui subsystem (docs/ui/):
+#
+#   find_package(crisp-ui REQUIRED)
+#   target_link_libraries(app PRIVATE crisp::ui)
+#
+# Delegates to the umbrella CRISP package so transitive link dependencies
+# (event / ui) and platform libraries are resolved through the same config.
+
+include(CMakeFindDependencyMacro)
+find_dependency(CRISP COMPONENTS event ui)

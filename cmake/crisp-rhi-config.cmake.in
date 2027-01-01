@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+
+# Standalone package for the rhi subsystem (docs/ui/):
+#
+#   find_package(crisp-rhi REQUIRED)
+#   target_link_libraries(app PRIVATE crisp::rhi)
+#
+# Delegates to the umbrella CRISP package so transitive link dependencies
+# (event / ui / rhi) and platform libraries are resolved through the same config.
+
+include(CMakeFindDependencyMacro)
+find_dependency(CRISP COMPONENTS event ui rhi)

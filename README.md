@@ -146,7 +146,7 @@ cmake --build build --parallel 2 --clean-first
 
 ### 3.6 安装与下游集成（find_package）
 
-`event` 与 `thread` 两个子系统以 CMake package 形式导出（组件名 `event` / `thread`，导入目标 `crisp::event` / `crisp::thread`）。`ui` / `rhi` 暂仅支持 build-tree 使用，尚未导出安装目标。
+`event` / `thread` / `ui` / `rhi` 四个子系统均以 CMake package 形式导出（组件名与导入目标 `crisp::event` / `crisp::thread` / `crisp::ui` / `crisp::rhi`）。`ui` / `rhi` 的平台链接依赖在 `CRISPBuildOptions.cmake` 中记录并由 `CRISPConfig.cmake` 通过 `find_dependency` 解析；例如 `find_package(CRISP REQUIRED COMPONENTS event thread ui rhi)`，或独立包 `find_package(crisp-ui)` / `find_package(crisp-rhi)`。
 
 安装到自定义前缀（推荐放在工程外，例如 `D:\crisp-install`）：
 
@@ -378,10 +378,10 @@ crisp/
 | 标签 | 日期 | 语义 |
 |------|------|------|
 | `v0.1.0` | 2026-12-19 | 预 1.0：`event` / `thread` 两个子系统可作为 installable CMake package 被下游 `find_package` 消费 |
-| `v1.0` | 2026-12-26 | 四个子系统全部落地的**里程碑快照**（源码可用、本地与 CI 全绿，含文档化的平台验证豁免），但仅 `event` / `thread` 已导出 installable package；`ui` / `rhi` 仍仅 build-tree 可用，待其平台链接依赖导出后才 build-free（见 §3.6 与 `docs/releases/v1.0.md`） |
+| `v1.0` | 2026-12-26 | 四个子系统全部落地的**里程碑快照**（源码可用、本地与 CI 全绿，含文档化的平台验证豁免），该**标签**发布时仅 `event` / `thread` 导出 installable package；后续 `main` 已补齐 `ui` / `rhi` 的 installable package 导出（见 §3.6） |
 
 **已发布标签之后的版本约束**：
 
 - `v1.0` 之后**不再回到 `v0.x`**。任何破坏性 API 变更（如 `CtEvent::accepted` 私有化）若需要发布，只能进入下一个 MAJOR（`v2.0`），且以**非破坏性增量**优先——把破坏性改动延后到能一次交付「四个子系统全部 build-free」的 `v2.0`。
 - 历史设计文档与提交消息中出现的「v0.2.0 API break」是 `v1.0` 打标签前的旧计划编号，**不表示 `v1.0` 之后会发布 `v0.2.0`**；以本表与 `v1.0` 实际标签内容为准（`v1.0` 中 `CtEvent::accepted` 仍为公有成员）。
-- `v1.x` 补丁/次版本（若有）只做非破坏性加固；`v2.0` 的触发条件是 `ui` / `rhi` 也导出为 installable CMake package（全子系统 build-free），届时一并收纳累积的 API 变更。
+- `v1.x` 补丁/次版本（若有）只做非破坏性加固；`ui` / `rhi` 的 installable CMake package 已在 `main` 落地（全子系统 build-free 消费）；`v2.0` 将收纳累积的破坏性 API 变更与工具链升级。

@@ -83,10 +83,10 @@ add_subdirectory(tools/ui6_builder)
 # ---------------------------------------------------------------------------
 # Package export (v0.1.0)
 #
-# The event and threading subsystems are exported as two independent CMake
-# packages: a component-aware CRISP package plus standalone crisp-event and
-# crisp-thread packages. Only these two subsystems are packaged today; ui/rhi
-# stay build-tree only until their platform link dependencies are exported.
+# All four subsystems are exported as independent CMake packages: a
+# component-aware CRISP package (event/thread/ui/rhi) plus standalone
+# crisp-{event,thread,ui,rhi} packages. Platform link dependencies for ui/rhi
+# are recorded in CRISPBuildOptions.cmake and resolved via find_dependency.
 # ---------------------------------------------------------------------------
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -97,6 +97,10 @@ set(CRISP_INSTALL_EVENT_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/crisp-event"
     CACHE STRING "Install directory for the crisp-event CMake package")
 set(CRISP_INSTALL_THREAD_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/crisp-thread"
     CACHE STRING "Install directory for the crisp-thread CMake package")
+set(CRISP_INSTALL_UI_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/crisp-ui"
+    CACHE STRING "Install directory for the crisp-ui CMake package")
+set(CRISP_INSTALL_RHI_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/crisp-rhi"
+    CACHE STRING "Install directory for the crisp-rhi CMake package")
 
 # The exported names must match the build-tree aliases (crisp::event / thread).
 set_target_properties(crisp_event PROPERTIES EXPORT_NAME event)
@@ -108,6 +112,13 @@ install(DIRECTORY src/event/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/event"
         FILES_MATCHING PATTERN "*.h" PATTERN "*.inl")
 install(DIRECTORY src/thread/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/thread"
         FILES_MATCHING PATTERN "*.h" PATTERN "*.inl")
+install(DIRECTORY src/ui/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/ui"
+        FILES_MATCHING PATTERN "*.h" PATTERN "*.inl" PATTERN "*.hpp")
+install(DIRECTORY src/rhi/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/rhi"
+        FILES_MATCHING PATTERN "*.h" PATTERN "*.inl" PATTERN "*.hpp")
+# Shared platform-neutral handle headers (referenced as "platform/...").
+install(DIRECTORY src/platform/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/platform"
+        FILES_MATCHING PATTERN "*.h")
 
 install(TARGETS crisp_event EXPORT CRISPEventTargets
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
@@ -115,6 +126,16 @@ install(TARGETS crisp_event EXPORT CRISPEventTargets
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
         INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(TARGETS crisp_thread EXPORT CRISPThreadTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(TARGETS crisp_ui EXPORT CRISPUiTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(TARGETS crisp_rhi EXPORT CRISPRhiTargets
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
@@ -127,6 +148,23 @@ install(EXPORT CRISPEventTargets
 install(EXPORT CRISPThreadTargets
         FILE CRISPThreadTargets.cmake
         NAMESPACE crisp::
+        DESTINATION "${CRISP_INSTALL_CMAKEDIR}")
+install(EXPORT CRISPUiTargets
+        FILE CRISPUiTargets.cmake
+        NAMESPACE crisp::
+        DESTINATION "${CRISP_INSTALL_CMAKEDIR}")
+install(EXPORT CRISPRhiTargets
+        FILE CRISPRhiTargets.cmake
+        NAMESPACE crisp::
+        DESTINATION "${CRISP_INSTALL_CMAKEDIR}")
+
+# Record the active platform options so CRISPConfig.cmake can resolve the
+# matching find_dependency calls for exported ui/rhi static libraries.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/CRISPBuildOptions.cmake"
+    "set(CRISP_UI_X11 ${CRISP_UI_X11})\n"
+    "set(CRISP_UI_WAYLAND ${CRISP_UI_WAYLAND})\n"
+    "set(CRISP_UI_QT_HOST_ENABLED ${CRISP_UI_QT_HOST_ENABLED})\n")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CRISPBuildOptions.cmake"
         DESTINATION "${CRISP_INSTALL_CMAKEDIR}")
 
 configure_package_config_file(
@@ -141,11 +179,21 @@ configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/crisp-thread-config.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/crisp-thread-config.cmake"
     INSTALL_DESTINATION "${CRISP_INSTALL_THREAD_CMAKEDIR}")
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/crisp-ui-config.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/crisp-ui-config.cmake"
+    INSTALL_DESTINATION "${CRISP_INSTALL_UI_CMAKEDIR}")
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/crisp-rhi-config.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/crisp-rhi-config.cmake"
+    INSTALL_DESTINATION "${CRISP_INSTALL_RHI_CMAKEDIR}")
 
 foreach(_crisp_version_file IN ITEMS
         CRISPConfigVersion.cmake
         crisp-event-config-version.cmake
-        crisp-thread-config-version.cmake)
+        crisp-thread-config-version.cmake
+        crisp-ui-config-version.cmake
+        crisp-rhi-config-version.cmake)
     write_basic_package_version_file(
         "${CMAKE_CURRENT_BINARY_DIR}/${_crisp_version_file}"
         VERSION ${PROJECT_VERSION}
@@ -164,3 +212,11 @@ install(FILES
         "${CMAKE_CURRENT_BINARY_DIR}/crisp-thread-config.cmake"
         "${CMAKE_CURRENT_BINARY_DIR}/crisp-thread-config-version.cmake"
         DESTINATION "${CRISP_INSTALL_THREAD_CMAKEDIR}")
+install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/crisp-ui-config.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/crisp-ui-config-version.cmake"
+        DESTINATION "${CRISP_INSTALL_UI_CMAKEDIR}")
+install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/crisp-rhi-config.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/crisp-rhi-config-version.cmake"
+        DESTINATION "${CRISP_INSTALL_RHI_CMAKEDIR}")

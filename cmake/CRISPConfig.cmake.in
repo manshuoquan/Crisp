@@ -10,7 +10,24 @@
 
 include(CMakeFindDependencyMacro)
 
-set(CRISP_KNOWN_COMPONENTS event thread)
+# Platform link dependencies recorded at install time (ui/rhi are static libs,
+# so their PRIVATE link libraries also transit into consumers via $<LINK_ONLY:>).
+include("${CMAKE_CURRENT_LIST_DIR}/CRISPBuildOptions.cmake" OPTIONAL)
+
+if(CRISP_UI_X11 AND UNIX AND NOT APPLE)
+    find_dependency(X11)
+endif()
+if(CRISP_UI_WAYLAND AND UNIX AND NOT APPLE)
+    find_dependency(PkgConfig)
+    pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+    pkg_check_modules(WAYLAND_EGL REQUIRED IMPORTED_TARGET wayland-egl)
+    pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
+endif()
+if(CRISP_UI_QT_HOST_ENABLED)
+    find_dependency(Qt6 COMPONENTS Core Gui)
+endif()
+
+set(CRISP_KNOWN_COMPONENTS event thread ui rhi)
 
 if(NOT CRISP_FIND_COMPONENTS)
     set(_crisp_components ${CRISP_KNOWN_COMPONENTS})

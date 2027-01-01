@@ -130,5 +130,6 @@ if(CRISP_UI_QT_HOST_ENABLED)
         Qt6::Core Qt6::Gui)                       # QEvent/QKeyEvent (QtGui)
 endif()
 
-# Alias so consumers can link crisp::ui
+# Alias so consumers can link crisp::ui; EXPORT_NAME matches build-tree alias.
 add_library(crisp::ui ALIAS crisp_ui)
+set_target_properties(crisp_ui PROPERTIES EXPORT_NAME ui)
