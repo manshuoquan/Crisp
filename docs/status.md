@@ -208,6 +208,8 @@
 
 ## 8. 待办路线
 
+> **状态术语**：`DEPLOYED_OK` 表示**实现完成 + 审计/审查 PASS + 全部适用 CI check 全绿、无豁免**。`DEPLOYED_OK_WITH_WAIVER`（含平台验证豁免）含义不同：代码与可运行的 CI 已绿，但**有明确的平台验证豁免项尚未在 CI 转绿**——不得解读为该平台能力已被 CI 覆盖，也不参与「CI 全绿」统计。具体见下表 W-UI 行与 `ci/wayland-egl-setup.md`。
+
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
 | UI6 | 扩展控件（组合框/复选框/滚动条）+ 声明式 UI 工具 | ✅ 已落地（审计+审查修复完成） |
@@ -215,11 +217,12 @@
 | **RHI 渲染层** | GPU 后端抽象（`CtRenderDevice` + Null/Ref/D3D11/OpenGL）+ 合批 + 与 `CtPaintBackend` 的桥接 | ✅ **RHI1a/1b + RHI2/3/4/5/6/7 全部落地**（RHI4 OpenGL 3.3 core 离屏像素一致；RHI5 GL 窗口 present + 1-v 镜像；RHI6 多窗口 + 共享 VB；RHI7 sRGB 编码 framebuffer；ctest 18/18，`docs/ui/12/13/14/15` `DEPLOYED_OK`） |
 | MT4 | work-stealing / `CtPromise<T>` | ✅ 已落地（rev.6 `DEPLOYED_OK`；generation + 有界轮询规避 winpthread CV 死锁；20 次 thread_tests + 5 次全量 ctest 稳定） |
 | 事件系统加固 | flat-map 分发表（E1）| ✅ 已落地（`docs/event-system/08` rev.1 `DEPLOYED_OK`，55 用例）；对象池 / `CtOpaqueEvent` 无真实需求降级 |
+| 事件系统热路径加固 | 批量注册发布（P2 #8，Rev 16）+ 按线程版本校验快照缓存（P2 #7，Rev 17） | ✅ 已落地（`9beeb34` / `dec091d`）：启动期 O(N^2) COW 降为 O(N)+1 次发布；读入口在两次发布之间为无锁 `m_publishVersion` acquire 读 + 引用计数增减（~135 ns/call → ~13 ns/call），发布变更时回退 `std::atomic_load`；新增 11 条回归单测，本地 ctest 21/21 全绿。真无锁仍待 C++20 `std::atomic<shared_ptr>` |
 | 跨平台 | 非 Win32 headless 构建 + Qt 侧 dual-run（P1，`docs/portability/01`） | ✅ 已落地（Linux CI：ubuntu-22.04 + Qt6 offscreen；core-only job 不构建 GPU 目标，GPU 目标改由 P3 独立 job 覆盖；Windows 本地 18/18） |
 | B 跨平台 GL | Linux EGL headless GL 后端（B0，`docs/portability/02`） | 🟢 **DEPLOYED_OK**：B1 Win32 平台抽象 + B2 Linux EGL surfaceless + B3 Linux CI no-skip 门禁 + B4 文档回写全部闭合；CI/Portable/Quality #28（run `47477886430` / `47477886373` / `47477886325`）全绿，`rhi_gl_tests` Linux 非 skip；headless 配置仍不注册 present，X11 窗口 present 见 A 阶段 |
 | B-UI 原生平台层 | 非 Win32 UI 平台层（X11 窗口/输入/事件源，B-UI0–3，`docs/ui/16` rev.3） | 🟢 **DEPLOYED_OK**：X11 窗口/事件源/映射器 + X11/Qt 控件树双跑已实现；审计 REJECT 修复至 PASS、审查 PASS；`7f1e745` 上 CI/Portable/Quality #40（`47519948334` / `47519948213` / `47519948355`）全绿，`linux-ui-native` xvfb job 无 skip；本地 Win32 18/18 |
 | A Linux GL present | Linux X11/EGL 窗口 present（A-D1–D6，`docs/ui/13` rev.6 §16–17、`docs/portability/02` rev.4 §8） | 🟢 **DEPLOYED_OK**：共享 X11 句柄 POD + EGL 窗口 surface + xvfb present job；审计/审查 PASS；`6625979` 上 CI/Portable/Quality #43（`47605569722` / `47605569701` / `47605569681`）全绿，`linux-gl-present` 两个 GL 目标注册且非 skip；本地 Win32 18/18 |
-| W-UI Wayland 平台层 | Wayland 原生 UI 平台层（`docs/ui/17` rev.3.2） | 🟢 **DEPLOYED_OK（含 Linux 平台验证豁免）**：W-UI1–W-UI5 全部完成：W-UI1 共享时间锚点 + X11 等价迁移 + registry/connection/mapper 骨架；W-UI2 窗口/surface/xdg/EGL handle、手写完整 v6 表、POD 校验与窗口契约；W-UI3 `CtWaylandEventSource` 事件源/输入语义（D5 时间过滤与回绕、D6 键盘与重复、D7 对称 axis 抑制、D8 轮询顺序、D9 生命周期、drop trace 与限定范围零分配），本地 `ui3_wayland_platform_tests` 21 用例全绿；W-UI4 控件树级 Wayland 双跑 `dual_run_ui_wayland` + `dual_ui_wayland_compare` + `linux-wayland-ui` job，日志与 `docs/ui/09 §4` 15 行 golden 一致，本地 ctest 21/21 全绿；代码审计/审查 PASS；`c9c01f4` / `b7b4e20` 上 CI/Portable/Quality #53（run `49071867247` / `49071867296` / `49071867237`、`49073577780` / `49073577783` / `49073577779`）13 个 check 全绿；`a7af215` → `6e2642a`（修 `wl_interface` 编译错误）→ `aa0cbec`（修 `xkbcommon` 链接）后 CI/Portable/Quality 共 14 个 check 全绿（run `49101457223` 等），`linux-wayland-ui` 由失败转成功；W-UI5 由 `1ac25d4` 落地（`nativeDisplay` 全链注入 + `makeFrameForWindow` + `linux-gl-wayland-present` CI job），审计/审查 PASS、本地 ctest 21/21 全绿，`ca82c65` 上 Quality #94（TSan 含 `ui_tests`）与 CI #94 全绿；**豁免**：按用户决定跳过 `linux-gl-wayland-present` 的 Linux 平台验证（GitHub-hosted runner 无 GBM-capable KMS `renderD*` 节点，需 `crisp-wayland-gbm` self-hosted runner，见 `ci/wayland-egl-setup.md`），该 job 仍 queued 未转绿，`--no-tests=error`/零分配断言/no-skip 门禁均未放宽 |
+| W-UI Wayland 平台层 | Wayland 原生 UI 平台层（`docs/ui/17` rev.3.2） | 🟡 **DEPLOYED_OK_WITH_WAIVER（含 Linux 平台验证豁免，非 CI 全绿）**：W-UI1–W-UI5 全部完成：W-UI1 共享时间锚点 + X11 等价迁移 + registry/connection/mapper 骨架；W-UI2 窗口/surface/xdg/EGL handle、手写完整 v6 表、POD 校验与窗口契约；W-UI3 `CtWaylandEventSource` 事件源/输入语义（D5 时间过滤与回绕、D6 键盘与重复、D7 对称 axis 抑制、D8 轮询顺序、D9 生命周期、drop trace 与限定范围零分配），本地 `ui3_wayland_platform_tests` 21 用例全绿；W-UI4 控件树级 Wayland 双跑 `dual_run_ui_wayland` + `dual_ui_wayland_compare` + `linux-wayland-ui` job，日志与 `docs/ui/09 §4` 15 行 golden 一致，本地 ctest 21/21 全绿；代码审计/审查 PASS；`c9c01f4` / `b7b4e20` 上 CI/Portable/Quality #53（run `49071867247` / `49071867296` / `49071867237`、`49073577780` / `49073577783` / `49073577779`）13 个 check 全绿；`a7af215` → `6e2642a`（修 `wl_interface` 编译错误）→ `aa0cbec`（修 `xkbcommon` 链接）后 CI/Portable/Quality 共 14 个 check 全绿（run `49101457223` 等），`linux-wayland-ui` 由失败转成功；W-UI5 由 `1ac25d4` 落地（`nativeDisplay` 全链注入 + `makeFrameForWindow` + `linux-gl-wayland-present` CI job），审计/审查 PASS、本地 ctest 21/21 全绿，`ca82c65` 上 Quality #94（TSan 含 `ui_tests`）与 CI #94 全绿；**豁免**：按用户决定跳过 `linux-gl-wayland-present` 的 Linux 平台验证（GitHub-hosted runner 无 GBM-capable KMS `renderD*` 节点，需 `crisp-wayland-gbm` self-hosted runner，见 `ci/wayland-egl-setup.md`），该 job 仍 queued 未转绿，`--no-tests=error`/零分配断言/no-skip 门禁均未放宽 |
 | 质量硬化 | ASan/UBSan + GCC/Clang × Debug/Release + 重复测试（P2，`docs/quality/01`） | ✅ 已落地（`8c7724c` 上 CI#11 / Portable#11 / Quality#11 全绿；本地 Release/Debug 18/18，`DEPLOYED_OK`） |
 | GPU CI 覆盖 | Windows `gpu-d3d11` / `gpu-opengl` 独立 job + 跳过目标注解（P3，`docs/quality/02`） | ✅ 已落地（`be66fd9`：CI #19 / Portable #19 / Quality #19 全绿；`DEPLOYED_OK`） |
 | 分配与长稳门禁 | Null/Ref 稳态零分配 + RHI7 sRGB 编码路径 + 256 次格式切换长稳（C1，`docs/quality/03`） | ✅ 已落地（`rhi_tests` 74/74、repeat until-fail:5 全绿；`5c47074` 上 CI/Portable/Quality #22 全绿，`DEPLOYED_OK`） |
@@ -227,6 +230,15 @@
 | RHI7 | sRGB framebuffer（`docs/ui/15` rev.2：`kRgba8UnormSrgb=2` + 确定性 CPU 编码 + 四端 format 钩子 + G1-sRGB） | ✅ 已落地（审计/审查全闭合；`rhi_tests` 74 / `rhi_d3d11_tests` 11 / `rhi_gl_tests` 27 / `rhi_gl_present_tests` 11；ctest 18/18，`DEPLOYED_OK`） |
 | RHI 后续 | MSAA / D3D12 / Vulkan 仍延后 | ⬜ 可选 |
 | RHI6 | 一设备多窗口 present + 共享顶点缓冲（`docs/ui/14` rev.1） | ✅ 已落地（多目标 API + 共享 VB + 诊断钩子；审计/审查 PASS；3 次全量 ctest 18/18，`DEPLOYED_OK`） |
+
+### 8.1 已知未动项（不阻塞，按版本政策归后续）
+
+| 项 | 状态与归属 |
+|----|-----------|
+| 单线程分发优化 | ⬜ 未动；P2 #7/#8 已完成主要 COW 读/写热路径优化，仍属可选后续 |
+| 主工具链切 C++20 / MSVC | ⬜ 未动；`docs/releases/v1.0.md` Known limitations 明确列为已知限制（MinGW 8.1 / C++17 约束），v2.0 再评估 |
+| `ui` / `rhi` 导出为 installable CMake package | ⬜ 未动；`docs/releases/v1.0.md` 与 README §3.6/§7 已明示，是 `v2.0` 的触发条件（平台链接依赖导出后全子系统 build-free） |
+| vs Qt microbench + 基准回归门禁 | ⬜ 未动；`docs/quality/03` 明确不引入依赖机器速度的 benchmark 二进制与耗时阈值，改以零分配断言与长稳门禁把关 |
 
 ---
 

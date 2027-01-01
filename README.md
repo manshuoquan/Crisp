@@ -2,7 +2,7 @@
 
 > 用现代 C++（C++17）构建的自研 GUI/应用框架；参考 Qt 的成熟设计思想，不依赖 moc/qmake。
 > 当前阶段：**事件系统**（M1-M4 + E1 ✅）+ **多线程子系统**（MT1-MT4 ✅）+ **UI 控件子系统**（UI1-UI6 + O4 双跑 ✅）+ **RHI 渲染层**（RHI1a/1b/2/3/4/5/6/7 ✅）。
-> 现状总览：[docs/status.md](docs/status.md)
+> 版本政策见 §7；现状总览：[docs/status.md](docs/status.md)
 
 ---
 
@@ -370,3 +370,18 @@ crisp/
 - 禁用 `std::filesystem`（MinGW 8.1 的 libstdc++ bug）。
 - 禁止 mock 框架；测试用手写 test double。
 - 提交消息：`feat:/fix:/refactor:/docs:/test:/build:/chore:/perf:/revert:` 前缀，纯 ASCII。
+
+## 7. 版本政策
+
+版本号遵循语义化版本（MAJOR.MINOR.PATCH），并按**里程碑快照**而非日历发布；标签只代表已发布的 API 与可消费边界。
+
+| 标签 | 日期 | 语义 |
+|------|------|------|
+| `v0.1.0` | 2026-12-19 | 预 1.0：`event` / `thread` 两个子系统可作为 installable CMake package 被下游 `find_package` 消费 |
+| `v1.0` | 2026-12-26 | 四个子系统全部落地的**里程碑快照**（源码可用、本地与 CI 全绿，含文档化的平台验证豁免），但仅 `event` / `thread` 已导出 installable package；`ui` / `rhi` 仍仅 build-tree 可用，待其平台链接依赖导出后才 build-free（见 §3.6 与 `docs/releases/v1.0.md`） |
+
+**已发布标签之后的版本约束**：
+
+- `v1.0` 之后**不再回到 `v0.x`**。任何破坏性 API 变更（如 `CtEvent::accepted` 私有化）若需要发布，只能进入下一个 MAJOR（`v2.0`），且以**非破坏性增量**优先——把破坏性改动延后到能一次交付「四个子系统全部 build-free」的 `v2.0`。
+- 历史设计文档与提交消息中出现的「v0.2.0 API break」是 `v1.0` 打标签前的旧计划编号，**不表示 `v1.0` 之后会发布 `v0.2.0`**；以本表与 `v1.0` 实际标签内容为准（`v1.0` 中 `CtEvent::accepted` 仍为公有成员）。
+- `v1.x` 补丁/次版本（若有）只做非破坏性加固；`v2.0` 的触发条件是 `ui` / `rhi` 也导出为 installable CMake package（全子系统 build-free），届时一并收纳累积的 API 变更。

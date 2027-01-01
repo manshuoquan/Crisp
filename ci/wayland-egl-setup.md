@@ -117,6 +117,25 @@ a GBM-capable render node reproduces the `0x3001` failure documented above.
 | `vgem` removed so only `vkms` remains | `ec7b8d4` | `render=[none]`: vkms creates no render node |
 | Symlink `/dev/dri/renderD128 -> card0` | `88f6318` | Ignored by libdrm's sysfs device enumeration |
 
+## CI experiment workflow (branch/PR only)
+
+The trial-and-error commits below (`f9e5003` ... `6263cba`) landed directly on
+`main` over two days (12/20 and 12/26), polluting release history with attempts
+that were later reverted or superseded. Going forward:
+
+1. Do all CI infrastructure experiments on a dedicated branch / pull request,
+   never on `main`. Iterate freely there and record each attempt in the
+   "Ruled out" table above as diagnosis progresses.
+2. Before merging, squash the PR into 1-2 conclusive commits with durable value:
+   a working setup change (e.g. `build: run GL Wayland present on GBM-capable
+   self-hosted runner`) plus, when a host capability wall remains, an explicit
+   waiver / root-cause record commit. Use `git merge --squash` or GitHub's
+   "Squash and merge" so the trial commits do not enter `main` history.
+3. Keep the experiment log in the PR discussion and this decision record, not
+   in `git log main`. `main` should read as a linear sequence of conclusions.
+4. The existing 12/20 and 12/26 trial commits are already pushed and tagged
+   under `v1.0`; they are left intact to avoid rewriting published history.
+
 ## Local verification note
 
 All local build trees (`build`, `build-b1`, `build-asan`, `build-debug`) use
