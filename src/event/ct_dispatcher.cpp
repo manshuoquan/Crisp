@@ -66,6 +66,14 @@ void CtDispatcherBase::rollbackWriteLocked(CtHandlerId id,
         m_tokenStates.end());
 }
 
+uint64_t CtDispatcherBase::nextDispatcherId() noexcept {
+    static std::atomic<uint64_t> s_nextId{1};
+    return s_nextId.fetch_add(1, std::memory_order_relaxed);
+}
+
+CtDispatcherBase::CtDispatcherBase()
+    : m_dispatcherId(nextDispatcherId()) {}
+
 CtDispatcherBase::~CtDispatcherBase() {
 #if !defined(NDEBUG)
     assert(m_inDispatch == 0 &&

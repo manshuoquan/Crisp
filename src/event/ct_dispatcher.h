@@ -93,7 +93,7 @@ namespace crisp::event {
 /// addHandler. Stack/new construction is a contract violation.
 class CtDispatcherBase : public std::enable_shared_from_this<CtDispatcherBase> {
 public:
-    CtDispatcherBase() = default;
+    CtDispatcherBase();
     virtual ~CtDispatcherBase();
 
     CtDispatcherBase(const CtDispatcherBase&) = delete;
@@ -194,14 +194,49 @@ protected:
     /// definition (§12.1 step 9) — this pure virtual is the erased entry.
     virtual void dispatchAny(CtPendingEventBase& pending) = 0;
 
-    /// COW snapshot access (see §6.5): std::atomic_load(&m_tables).
+    /// (Rev 17, P2 #7) Per-thread snapshot cache entry. Version-validated by
+    /// m_publishVersion so repeated reads between publishes avoid the C++17
+    /// std::atomic_load(shared_ptr) internal lock on the dispatch hot path.
+    /// owner is a process-unique dispatcher id (never a raw `this` pointer),
+    /// closing the address-reuse ABA across dispatcher destruction/recreation.
+    /// Holds only an immutable tables object (weak receiver refs, no back
+    /// reference to the dispatcher); user callbacks captured in that tables
+    /// object may keep their own captures alive until overwritten/thread exit.
+    /// Callback contract: registered callback captures must not assume prompt
+    /// release when the dispatcher is destroyed; the last snapshot read on a
+    /// long-lived thread can pin them until the next publish or thread exit.
+    struct CtSnapshotCache {
+        uint64_t owner = 0;
+        uint64_t version = 0;
+        std::shared_ptr<const detail::CtDispatchTables> tables;
+    };
+
+    /// COW snapshot access (§6.5). Fast path: if the calling thread's cached
+    /// tables still belong to this dispatcher and match the monotonic
+    /// m_publishVersion (acquire load), return a refcounted copy without
+    /// std::atomic_load's internal lock. Slow path: std::atomic_load(&m_tables)
+    /// and refresh the cache from tables->version. Coherent at the acquire load
+    /// (read-read monotonicity + every result is a published snapshot); no data
+    /// race under TSan.
     std::shared_ptr<const detail::CtDispatchTables> snapshot() const {
-        return std::atomic_load(&m_tables);
+        static thread_local CtSnapshotCache cache;
+        const uint64_t version = m_publishVersion.load(std::memory_order_acquire);
+        if (cache.owner == m_dispatcherId && cache.version == version)
+            return cache.tables;
+        auto tables = std::atomic_load(&m_tables);
+        cache.owner = m_dispatcherId;
+        cache.version = tables->version;
+        cache.tables = tables;
+        return tables;
     }
 
-    /// COW publish under m_writeMutex (write path only, §6.5).
-    void publish(std::shared_ptr<const detail::CtDispatchTables> tables) {
+    /// COW publish under m_writeMutex (write path only, §6.5). Stores the
+    /// tables first, then publishes its version with release so snapshot()'s
+    /// acquire load validates the new snapshot. Non-throwing.
+    void publish(std::shared_ptr<const detail::CtDispatchTables> tables) noexcept {
+        const uint64_t version = tables->version;
         std::atomic_store(&m_tables, std::move(tables));
+        m_publishVersion.store(version, std::memory_order_release);
     }
 
     /// Allocate the next global registration id (monotonic, §6.1).
@@ -213,6 +248,14 @@ protected:
     std::mutex m_writeMutex;                          ///< guards registration/unregistration
     std::shared_ptr<const detail::CtDispatchTables> m_tables =
         std::make_shared<const detail::CtDispatchTables>(); ///< COW snapshot; atomic_load/store
+    /// (Rev 17, P2 #7) Monotonic published version (release after atomic_store
+    /// of m_tables, acquire in snapshot()). Enables the per-thread tables cache
+    /// to skip std::atomic_load(shared_ptr)'s internal lock on the hot path.
+    std::atomic<uint64_t> m_publishVersion{0};
+    /// (Rev 17, P2 #7) Process-unique id assigned at construction; used as
+    /// the ABA-safe owner key of the per-thread CtSnapshotCache.
+    const uint64_t m_dispatcherId;
+    static uint64_t nextDispatcherId() noexcept;
     CtThreadAffinity m_affinity;                      ///< dispatcher thread affinity (§7.8)
     CtTrace m_trace;
     /// (Rev 11, P1-2) SYNC sequence counter (§8.1/§8.2 Step 3). send/broadcast

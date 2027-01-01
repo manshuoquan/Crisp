@@ -11,9 +11,11 @@
 
 #include "event/ct_dispatcher.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "test_harness.h"
@@ -585,6 +587,140 @@ TEST_CASE(p2_batch_dispatcher_destroyed_while_batch_active)
     // no endBatch() called. Verifies no assert / no crash / no orphan publish.
     dispatcher.reset();
     token = CtHandlerToken{};
+}
+
+// --- version-validated snapshot cache (P2 #7) -------------------------------
+
+TEST_CASE(p2_snapshot_cache_tracks_published_version)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    auto receiver = makeReceiver();
+    auto first = dispatcher->tables();
+    EXPECT_EQ(dispatcher->tables().get(), first.get()); // cache hit: same tables
+    const uint64_t v0 = first->version;
+
+    auto token = dispatcher->addHandler<MousePayload>(
+        receiver, [](CtEvent<MousePayload>&) {});
+    auto after = dispatcher->tables();
+    EXPECT_TRUE(after.get() != first.get()); // new COW snapshot published
+    EXPECT_EQ(after->version, v0 + 1u);
+    EXPECT_EQ(dispatcher->tables().get(), after.get()); // cache refreshed
+    (void)token;
+}
+
+TEST_CASE(p2_snapshot_cache_isolated_per_dispatcher)
+{
+    auto d1 = std::make_shared<NameInspectorDispatcher>();
+    auto d2 = std::make_shared<NameInspectorDispatcher>();
+    auto receiver = makeReceiver();
+    auto t1 = d1->addHandler<MousePayload>(
+        receiver, [](CtEvent<MousePayload>&) {});
+    auto t2 = d2->addHandler<MousePayload>(
+        receiver, [](CtEvent<MousePayload>&) {});
+    auto t3 = d2->addHandler<MousePayload>(
+        receiver, [](CtEvent<MousePayload>&) {});
+    // Different versions (d1=1, d2=2) plus pointer identity so a cache keyed
+    // only on version (ignoring owner) cannot pass by aliasing the two tables.
+    EXPECT_EQ(d1->tables()->version, 1u);
+    EXPECT_EQ(d2->tables()->version, 2u);
+    const auto* p1 = d1->tables().get();
+    const auto* p2 = d2->tables().get();
+    EXPECT_TRUE(p1 != p2);
+
+    // Interleaved reads on one thread must not confuse owner/version.
+    EXPECT_EQ(d1->tables().get(), p1);
+    EXPECT_EQ(d2->tables().get(), p2);
+    EXPECT_EQ(d1->tables().get(), p1);
+    (void)t1;
+    (void)t2;
+    (void)t3;
+}
+
+TEST_CASE(p2_snapshot_cache_concurrent_publish_and_read)
+{
+    auto dispatcher = std::make_shared<NameInspectorDispatcher>();
+    auto receiver = makeReceiver();
+    std::atomic<int> violations{0};
+    std::atomic<int> ready{0};
+    std::atomic<int> observedChanges{0};
+    std::atomic<bool> start{false};
+    std::atomic<bool> done{false};
+    constexpr int kPublishes = 300;
+    constexpr int kMaxReaderIterations = 200000;
+    const uint64_t key = CtTypeKey<MousePayload>::value();
+
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 2; ++i) {
+        readers.emplace_back([&] {
+            uint64_t last = 0;
+            int changes = 0;
+            ready.fetch_add(1, std::memory_order_release);
+            while (!start.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            for (int n = 0; n < kMaxReaderIterations; ++n) {
+                auto snap = dispatcher->tables();
+                // Monotonic version and coherent handler count (each
+                // publish adds exactly one MousePayload handler).
+                const auto* vec = snap->handlers.find(key);
+                const std::size_t count = vec ? vec->size() : 0u;
+                if (snap->version < last || count != snap->version)
+                    violations.fetch_add(1, std::memory_order_relaxed);
+                if (snap->version > last) {
+                    last = snap->version;
+                    ++changes;
+                }
+                if (done.load(std::memory_order_acquire) && changes > 0)
+                    break;
+            }
+            observedChanges.fetch_add(changes, std::memory_order_relaxed);
+        });
+    }
+
+    while (ready.load(std::memory_order_acquire) < 2)
+        std::this_thread::yield();
+    start.store(true, std::memory_order_release);
+    std::vector<CtHandlerToken> tokens;
+    for (int i = 0; i < kPublishes; ++i)
+        tokens.push_back(dispatcher->addHandler<MousePayload>(
+            receiver, [](CtEvent<MousePayload>&) {}));
+    done.store(true, std::memory_order_release);
+    for (auto& th : readers)
+        th.join();
+
+    EXPECT_EQ(violations.load(), 0);
+    EXPECT_TRUE(observedChanges.load() > 0); // real publish/read overlap
+    EXPECT_EQ(dispatcher->tables()->version, static_cast<uint64_t>(kPublishes));
+}
+
+// --- ABA safety of the TLS cache owner key (P2 #7 audit MUST) --------------
+
+TEST_CASE(p2_snapshot_cache_aba_safe_across_dispatcher_recreation)
+{
+    auto receiver = makeReceiver();
+    std::vector<std::shared_ptr<const detail::CtDispatchTables>> seen;
+    std::vector<const NameInspectorDispatcher*> addresses;
+    // Destroy and recreate dispatchers on one thread; even if the allocator
+    // reuses the same address and the new dispatcher reaches the same version,
+    // the process-unique m_dispatcherId must force a cache miss.
+    for (int i = 0; i < 32; ++i) {
+        auto d = std::make_shared<NameInspectorDispatcher>();
+        addresses.push_back(d.get());
+        auto token = d->addHandler<MousePayload>(
+            receiver, [](CtEvent<MousePayload>&) {});
+        auto snap = d->tables();
+        EXPECT_EQ(snap->version, 1u);
+        seen.push_back(snap);
+        d.reset();
+        token = CtHandlerToken{};
+    }
+    bool addressReused = false;
+    for (std::size_t i = 0; i < addresses.size() && !addressReused; ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            if (addresses[i] == addresses[j])
+                addressReused = true;
+    EXPECT_TRUE(addressReused); // ensures the ABA scenario actually occurred
+    for (std::size_t i = 1; i < seen.size(); ++i)
+        EXPECT_TRUE(seen[i].get() != seen[i - 1].get());
 }
 
 } // namespace

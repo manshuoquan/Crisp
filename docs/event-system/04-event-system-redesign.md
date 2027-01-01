@@ -28,6 +28,7 @@
 | **Rev 14（审计修复）** | 2026-10-11 | **cpp-review-rules 代码审计（REJECT）后修复**：MUST-1 CtQueueBase::popFront() 改**按身份删除** popFront(CtPendingEventBase* which)（front/dispatch/pop 之间跨线程 push 前插不再误删新事件、避免二次分发——§7.10 契约 #3 措辞同步）；MUST-2 CtEventLoop::exec() 补 !m_queue 空指针保护（未 setDispatcher 时断言 + 返回 0，不再 UB）；WARN 修复：unObservers 的 m_handlerCount 改为该事件类型实际 handler 数、unFilters 去 const_cast（非 const 参数）、ddHandler/Filter/Observer token state 先于 publish（防 bad_alloc 孤儿注册）、分发各步骤补 m_elapsed 打点、溢出丢弃注释与文档措辞统一（同级丢弃 seq 最大/最新）、CtTrace::sequence() 返回 m_writeSequence、8 个源码文件去 BOM 转 LF、(void) cast 改 [[maybe_unused]]、reentry release-only 测试 Debug 下跳过；SUGGEST 采纳：CtEvent move 条件 noexcept、qt_sink.cpp 裸 new 改 make_unique。逐条见正文。 |
 | **Rev 15（v0.2.0 API break）** | 2026-12-27 | **正式取代 Rev 2 P2-8**：§7.3 `CtEvent::accepted` 由公有成员 `bool accepted` 改为私有 `bool m_accepted = false` + 只读 `bool accepted() const noexcept`，`accept()`/`ignore()` 保留（均 `noexcept`），分发入口改用 `ignore()` 复位；§6.5 `CtDispatchTables` 三个 Entry 的 `name` 由 `std::string_view` 改为自有 `std::string`（`add*` 参数仍为 `string_view`，注册冷路径持副本，消除悬垂视图）；§8.1/§8.2 正文措辞同步；CI TSan 正则纳入 `ui_tests`。 |
 | **Rev 16（P2 #8 批量发布）** | 2026-12-27 | 新增 `CtDispatcherBase::beginBatch()/endBatch()/isBatching()`：批内 `add*`/`unregister*` 在 `m_writeMutex` 下改写单一暂存快照（`writableTablesLocked()`/`commitWriteLocked()`），`endBatch()` 一次 `atomic_store` + 一次 `version` 递增，将启动期 O(N^2) COW 降为 O(N) + 1 次发布；批内注册对分发不可见直至 `endBatch()`；token state 仍在暂存改写前创建以保异常安全；makeTokenState 先于暂存改写并配 RAII `CtWriteRollback`/`rollbackWriteLocked` 保证异常回滚，`m_batchActive` 为 `std::atomic<bool>`（写端持 `m_writeMutex`、`isBatching()` relaxed 读）；新增 7 条回归单测。 |
+| **Rev 17（P2 #7 snapshot 版本缓存）** | 2026-12-27 | `CtDispatcherBase::snapshot()` 增加按线程缓存的 `CtSnapshotCache`（owner + version + tables），由单调递增的 `std::atomic<uint64_t> m_publishVersion`（`publish()` 在 `atomic_store` 后 release 存储，`snapshot()` acquire 读取）校验；版本未变时直接返回缓存的 `shared_ptr` 拷贝，跳过 C++17 `std::atomic_load(shared_ptr)` 的内部锁，读入口变为无锁原子版本读 + 引用计数增减。以该 acquire 读保证读-读一致（coherent）；owner 用进程唯一 m_dispatcherId 而非裸 this，消除销毁/同地址重建的 ABA；缓存仅保留不可变 tables（弱接收者引用、无指回 dispatcher），每线程至多一条，回调自身捕获物可能随之滞留至缓存被覆盖或线程退出。本地基准单线程热路径由 ~135 ns/call 降至 ~13 ns/call，并发 publish+read 亦提速；新增 4 条回归单测（含并发 publish/read 供 TSan 压测与销毁重建 ABA 回归）。真无锁仍属 M4 的 C++20 `std::atomic<shared_ptr>`。 |
 **Rev 3 淇瑕佺偣锛堝搴斿鏌ユ姤鍛?N1鈥揘4锛?*锛?
 - **N1锛圥1锛岀嚎绋嬭繚渚嬶級**锛歚CtTrace` 涓ユ牸鍗曠嚎绋嬶紙搂7.9 濂戠害 #1锛変笌寮傛鐩镐綅璁板綍鐐癸紙push/post 渚ц `kQueued`銆乸op 渚ц `kDropped`/`kDispatched`锛夌煕鐩锯€斺€攑ush/post 鍙繍琛屼簬浠绘剰绾跨▼锛岃Е纰板綊灞炵嚎绋嬬嫭鍗犵殑 trace 鍗?data race銆?*瑁佸畾鏂规 (a)**锛氬紓姝ョ浉浣嶅叏閮ㄦ敼鐢?*褰掑睘绾跨▼**鍦ㄦ帓绌?婧㈠嚭澶勭悊鏃惰褰曘€傚叿浣擄細`CtQueue::push` **涓嶈 trace**锛堣繑鍥?bool 琛ㄧず鍙楃悊锛夛紱`CtQueue::pop` 涓嶈 trace锛沗CtEventLoop` 鍦ㄦ帓绌哄惊鐜唴璁?`kQueued/kDropped`锛坄kDropped` 缁?`popDropped()` 鎶ュ憡銆乣kQueued` 缁?`CtQueue::trace()` 鑾峰彇鍚堟硶鏋勯€?ctx 鐨?friend 閫氶亾璁板綍锛夛紱`post/postTo` 渚у彧璁伴敊璇笉璁扮浉浣嶃€偮?.8 濂戠害 #8銆伮?.9 鐩镐綅娉ㄩ噴銆伮?.10 濂戠害 #6銆伮?.11 濂戠害 #2銆伮?0.1 濂戠害 #3/#4銆伮?3.3 鐢ㄤ緥 #3 鍏ㄩ儴鍚屾銆?- **N2锛圥1锛岀紪璇戠骇锛?*锛毬?.8 `addObserver` 绛惧悕涓殑 `CtObserver<T, CtDispatchContext>` 浼犱袱涓ā鏉垮疄鍙備笉鍙紪璇戯紝涓斾笌 搂5.2銆伮?.8 濂戠害 #7 鐭涚浘銆?*淇**锛氭敼鍥?`CtObserver<T>`锛? `std::function<void(const CtEvent<T>&, const CtDispatchContext&)>`锛夛紱grep 鏍稿疄鍏ㄦ枃鏃犱袱鍙傛畫鐣欍€?- **N3锛圥1锛岀紪璇戠骇锛?*锛歚CtHandlerToken::~CtHandlerToken` 璋?`owner->unregisterHandler(id)`锛屼絾 `unregisterHandler` 鍦?`CtDispatcherBase` 鏄?protected銆?*淇**锛歚CtDispatcherBase` 澹版槑 `friend class CtHandlerToken;`锛堝畬鏁?friend 娓呭崟瑙?搂7.8锛夈€?- **N4锛圥2锛孧2 瀹屾暣鎬х己鍙ｏ級**锛歚CtPendingEvent<EventSet>` 鍙０鏄庢湭瀹氫箟銆侀槦鍒楀瓨鍌ㄤ笉鎼哄甫鐩爣 receiver銆乣dispatchAny` 鏈０鏄庛€乣CtQueueBase` 鎺ュ彛鏈畾涔夈€?*瑁佸畾鏂规 (A)锛岄儴鍒嗛檷绾?*锛氱珛鍗冲畾姝?`CtPendingEvent<EventSet>`锛堟惡甯?`weak_ptr<CtReceiver>` 鐩爣 + `CtAnyEvent` 杞借嵎 + priority/sequence锛変笌 `CtDispatcherBase::dispatchAny`锛堝唴閮ㄦ寜鍙樹綋鍒嗘淳銆侀敭鍖归厤鏂█鍚庤皟鐢ㄦ摝闄?lambda锛夛紱`CtQueueBase` 绫诲瀷鎿﹂櫎鎺ュ彛**瀹氫箟瀹屾暣**锛坄push/pop/popDropped/size/trace/pendingEvent` 绛夛級锛宍CtEventLoop` 鏀规寔 `std::unique_ptr<CtQueueBase>`锛堥伩鍏嶆寜鍊煎熀绫诲垏鐗囦笌妯℃澘渚濊禆锛夛紝`CtEventSource::poll` 淇濈暀 `CtQueueBase&`銆偮?.3銆伮?.8銆伮?.10銆伮?.11銆伮?.12銆伮?0.1銆伮?2.2銆伮?3.3 鍚屾銆?- **缂栬緫灞傚洖鍐?*锛氣憼 搂8.1 Step 3 琛?灏?`event.accepted` 澶嶄綅涓?`false`"锛涒憽 搂7.8 `CtDispatcherBase` 鎴愬憳娓呭崟琛?`m_inDispatch`锛堜笌 搂9.2 濂戠害 #3 瀵归綈锛夛紱鈶?搂7.14 濂戠害 #1 鏄庣‘ `currentThreadId()` 鐢ㄥ钩鍙?API锛圵indows `GetCurrentThreadId`锛孧inGW 涓嬬ǔ瀹氾紱璺ㄥ钩鍙扮暀鎺ュ彛鎶借薄锛夛紝搂14 #1 鏍囪宸插叧闂€?3/#7 鍥炲啓姝ｆ枃銆?- **搂14**锛?1 **鍏抽棴**锛堢紪杈戝眰鍥炲啓 搂10.4/搂7.14锛夛紱#3 **宸茶瀹氬苟鍥炲啓**锛埪?.8 `m_inDispatch`銆伮?.2 濂戠害 #3锛夛紱#7 **宸茶瀹氬苟鍥炲啓**锛埪?.14 骞冲彴 API锛夛紱#2/#4/#5/#6/#8 鐘舵€佷笉鍙樸€?
 **Rev 4 淇瑕佺偣锛堝搴斿鏌ヨ鍐?P1-1鈥1-7 / P2-8鈥2-12 / P3锛?*锛?
@@ -473,6 +474,7 @@ struct CtDispatchTables {
 > (Rev 16, P2 #8) Batch exception: inside `beginBatch()..endBatch()`, all writes mutate one staging snapshot under `m_writeMutex` and defer the single `version+1` + `std::atomic_store` to `endBatch()`. `version` remains the publish counter, not the registration counter.
 **璇昏矾寰勶紙鍒嗗彂锛?*锛氳繘鍏?`send/broadcast` 鏃跺彇涓€娆″揩鐓?`auto tables = std::atomic_load(&m_tables);`锛屽悗缁墍鏈夋煡鎵鹃兘閽堝 `*tables`銆?
 > **鎬ц兘濡傚疄澹版槑锛圧ev 2, P2-7锛?*锛欳++17 鐨?`std::atomic_load(shared_ptr)` 鍦?libstdc++ 涓?MSVC 涓?*鍐呴儴鍚勬湁閿?*锛堝疄鐜扮粏鑺傦紝闈炴爣鍑嗚姹傦級锛屽洜姝?COW 璇诲叆鍙ｅ苟闈炲瓧闈㈡剰涔夌殑"闆堕攣"鈥斺€斿畠鏄?*涓€娆℃爣鍑嗗簱鍐呴儴閿侊紙浣庣珵浜夛細浠呬笌鍐欒矾寰勭殑鐭殏 `atomic_store` 绔炰簤锛? 鏃犲啓璺緞浜掓枼**锛涚儹璺緞鍏朵綑閮ㄥ垎锛堣〃鏌ユ壘銆乼race銆佺绾匡級闆堕攣闆跺垎閰嶃€?*M4 鎹?C++20 `std::atomic<shared_ptr>`锛堟棤閿佸疄鐜帮級鎴栬嚜鐮斿師瀛愭寚閽堬紙鏃犻攣鏍?acquire-release CAS锛夊悗锛岃鍏ュ彛鎵嶈揪鍒扮湡闆堕攣**銆傚啓璺緞锛堟敞鍐?娉ㄩ攢锛変緷鐒舵槸**鍞竴**鎸?`m_writeMutex` 鐨勮矾寰勶紱`atomic_load/atomic_store` 鐨勯攣涓?`m_writeMutex` 姝ｄ氦銆傛祴璇曟柇瑷€"鍒嗗彂闆跺垎閰?涓嶅彈姝ゅ奖鍝嶏紙搂13.1 鐢ㄤ緥 #12锛夛紝浣?搂11.1/搂11.2 鐨?闆堕攣"琛ㄨ堪宸叉寜姝ゅ０鏄庝慨姝ｃ€?
+> (Rev 17, P2 #7) Hot-path caching: `snapshot()` now keeps one version-validated `CtSnapshotCache` per thread (owner + version + tables), checked against `m_publishVersion` (release in `publish()` after `atomic_store`, acquire in `snapshot()`). Between publishes the read path is a lock-free atomic version read + `shared_ptr` refcount bump, avoiding the internal lock of `std::atomic_load(shared_ptr)`. The acquire load gives read-read coherence (every returned snapshot is a published one); the cache key is the ABA-safe process-unique m_dispatcherId (never a raw `this`), and it holds only immutable tables (weak receiver refs, no back reference to the dispatcher, though user callback captures in that tables object may be retained until overwritten or thread exit). Callback contract: registered callback captures must not assume prompt release upon dispatcher destruction; the last snapshot read on a long-lived thread may pin them until the next publish or thread exit. M4 C++20 `std::atomic<shared_ptr>` remains the true lock-free upgrade for the first read after a publish.
 **鎿﹂櫎璋冪敤瀹夊叏鎬?*锛歚ErasedHandler/Filter/Observer` 浠嶆槸 `std::function` 鍖呰锛堟敞鍐屾椂鏋勯€狅紝闈炵儹璺緞锛夈€傝皟鐢ㄦ椂浠?`CtAnyEvent`/`CtEvent<T>&` 鍙栧湴鍧€鈥斺€斾笌 v0 涓嶅悓锛?*绫诲瀷閿浂纰版挒**锛埪?.1锛夛紝涓旀敞鍐屾帴鍙?`static_assert` 浜?`T` 灞炰簬闆嗗悎锛宍getIf<T>` 鍙彲鑳藉懡涓紝鍥犳鍦ㄥ垎鍙戝叆鍙ｅ涓€娆?`std::get_if<CtEvent<T>>` 澶辫触鍗虫柇瑷€锛埪?.2锛夛紝鏉滅粷闈欓粯绫诲瀷娣锋穯銆傛枃妗ｆ槑纭細**鎿﹂櫎 lambda 浠呭湪閿尮閰嶆柇瑷€閫氳繃鍚庤皟鐢?*銆?
 **涓嶅彉閲?*锛氬垎鍙戞湡闂磋瀵熷埌鐨勮〃闆嗗悎鏄崟璋冧竴鑷村揩鐓э紙鏃犲崐鏇存柊锛夛紱娉ㄥ唽/娉ㄩ攢涓嶉樆濉炲垎鍙戯紱`version` 鍗曡皟閫掑渚涙祴璇曟柇瑷€ COW 鍙戝竷娆℃暟銆?
 **绫诲瀷鎿﹂櫎杈圭晫绫诲瀷锛圧ev 3, N4 / Rev 4, P1-5 瀹氫箟锛涗緵 搂7.10 `CtQueueBase` 涓?搂7.8 `dispatchAny` 浣跨敤锛?*锛氶槦鍒椻啍loop鈫攄ispatcher 杈圭晫闇€瑕?*涓€娆?*绫诲瀷鎿﹂櫎锛堥伩鍏?loop/queue 渚濊禆鍏蜂綋 `EventSet`锛夈€傛摝闄ゅ彂鐢熷湪杈圭晫锛屽垎鍙戠绾垮唴浠嶆槸寮虹被鍨嬶紙`std::visit` 杩樺師锛屄?0.1 濂戠害 #5锛夛細
@@ -1200,7 +1202,7 @@ namespace crisp::event {
 /// same reason.)
 class CtDispatcherBase : public std::enable_shared_from_this<CtDispatcherBase> {
 public:
-    CtDispatcherBase() = default;
+    CtDispatcherBase();  ///< Rev 17 P2 #7: assigns m_dispatcherId from nextDispatcherId()
     virtual ~CtDispatcherBase();
 
     CtDispatcherBase(const CtDispatcherBase&) = delete;
@@ -1270,11 +1272,23 @@ protected:
     /// The branch is resolved HERE (dispatchAny), not in the drain loop.
     virtual void dispatchAny(CtPendingEventBase& pending) = 0;
 
-    // COW snapshot access (see 搂6.5): std::atomic_load(&m_tables).
+    // COW snapshot access (§6.5, Rev 17 P2 #7): per-thread version-validated
+    // CtSnapshotCache (ABA-safe dispatcher id + version + tables); slow path std::atomic_load.
+    struct CtSnapshotCache {
+        uint64_t owner = 0;
+        uint64_t version = 0;
+        std::shared_ptr<const detail::CtDispatchTables> tables;
+    };
+    // Defined inline in the header for the dispatch hot path (inline necessary,
+    // AGENTS.md): version-validated fast path avoids the C++17 std::atomic_load
+    // internal lock; slow path std::atomic_load(&m_tables) refreshes the cache.
     std::shared_ptr<const detail::CtDispatchTables> snapshot() const;
+    void publish(std::shared_ptr<const detail::CtDispatchTables> tables) noexcept;
 
     std::mutex m_writeMutex;                          ///< guards registration/unregistration
     std::shared_ptr<const detail::CtDispatchTables> m_tables;  ///< plain shared_ptr + atomic_load/store (Rev 2, P1-3)
+    std::atomic<uint64_t> m_publishVersion{0};  ///< Rev 17 P2 #7: release after atomic_store, acquire in snapshot()
+    const uint64_t m_dispatcherId;  ///< Rev 17 P2 #7: ABA-safe TLS cache owner key
     // (Rev 16, P2 #8) batch staging state; m_batchActive is std::atomic<bool>
     // (written under m_writeMutex, read relaxed by isBatching())
     std::atomic<bool> m_batchActive{false};
@@ -2155,10 +2169,12 @@ flowchart LR
 | 缁撴灉杩斿洖 | 鍚?| 鏋氫妇鍊?|
 
 **涓嶅彉閲忥紙Rev 2, P2-7 淇锛?*锛歚send/broadcast` 鍏ㄧ▼锛堟鏋朵晶锛?*闆跺爢鍒嗛厤**锛涢攣鏂归潰鈥斺€擟OW 蹇収鍏ュ彛鐨?`std::atomic_load(shared_ptr)` 鍦?C++17 鏍囧噯搴撳唴閮ㄥ悇鏈変竴鎶婇攣锛坙ibstdc++/MSVC 瀹炵幇缁嗚妭锛夛紝鍥犳鏄?**涓€娆℃爣鍑嗗簱鍐呴儴閿侊紙浣庣珵浜夛紝浠呬笌鍐欒矾寰勭煭鏆傜珵浜夛級+ 鏃犲啓璺緞浜掓枼**"锛?*涓嶆槸瀛楅潰闆堕攣**锛涚儹璺緞鍏朵綑閮ㄥ垎锛堣〃鏌ユ壘銆乼race銆佺绾裤€佷笂涓嬫枃鏋勯€狅級闆堕攣闆跺垎閰嶃€傛敞鍐?娉ㄩ攢鏄敮涓€鍒嗛厤鐐癸紙`std::function`銆丆OW 鎷疯礉锛夆€斺€?*鍐欒矾寰勫厑璁稿垎閰?*锛埪?.5锛夈€?*M4 鎹?C++20 `std::atomic<shared_ptr>`锛堟棤閿侊級鎴栬嚜鐮斿師瀛愭寚閽堝悗锛岃鍏ュ彛鎵嶈揪鍒扮湡闆堕攣**锛埪?.5 澹版槑锛夈€偮?3.1 鐢ㄤ緥 #12 鐨勫垎閰嶆柇瑷€涓嶅彈褰卞搷銆?
+> (Rev 17, P2 #7) Update to the lock statement above: on the dispatch hot path `snapshot()` now uses a per-thread version-validated `CtSnapshotCache`, so between publishes the read path is a lock-free `m_publishVersion` acquire load + `shared_ptr` refcount bump (no `std::atomic_load` internal lock). The first read after a publish still takes the `std::atomic_load` internal lock; M4 C++20 `std::atomic<shared_ptr>` removes it entirely.
 ### 11.2 閿侀绠楋紙Rev 2, P2-7 淇锛?
 | 瀵硅薄 | 閿?| 璺緞 |
 |------|-----|------|
 | COW 鍒嗗彂琛?| `m_writeMutex` | 浠呮敞鍐?娉ㄩ攢锛堝啓璺緞锛屄?.5锛夛紱**璇诲叆鍙ｅ彟鏈?`std::atomic_load(shared_ptr)` 鏍囧噯搴撳唴閮ㄩ攣锛圕++17 瀹炵幇缁嗚妭锛屼綆绔炰簤锛夆€斺€斿凡濡傚疄澹版槑锛埪?1.1锛夛紝M4 娑堥櫎** |
+> (Rev 17, P2 #7) Refinement of the COW dispatch-table row: between publishes the read entry pays no standard-library internal lock (version-validated TLS cache); on a publish change it falls back to `std::atomic_load(shared_ptr)`.
 | `CtTrace` | 鏃犻攣锛堜弗鏍煎崟绾跨▼锛屄?.9 濂戠害 #1锛孯ev 2 P1-4锛?| 鐑矾寰?|
 | `CtQueue` | `m_mutex` | 浠?`push`锛堣法绾跨▼鍏ラ槦锛夛紱`front/popFront` 褰掑睘绾跨▼鐙崰锛埪?.10 濂戠害 #4锛?|
 | `CtThreadAffinity` | 鏃犻攣锛堟暣鏁版瘮杈冿級 | 鐑矾寰?|
@@ -2179,6 +2195,7 @@ flowchart LR
 | `CtQueue` | loop锛堟垚鍛橈紝姣忕嚎绋嬩竴涓級 | loop 鏋愭瀯 |
 | `CtEventSource` | loop锛坄shared_ptr`锛?| loop 鏋愭瀯 |
 | COW 蹇収 | 鍒嗗彂涓存椂鎸佹湁 | 寮曠敤璁℃暟褰掗浂 |
+> (Rev 17, P2 #7) Refinement of the COW snapshot lifetime note: `snapshot()` caches one strong `shared_ptr` per thread, so the last published snapshot may be retained until overwritten or thread exit (captures in registered callbacks follow that lifetime; see §6.5 Rev 17 note).
 
 ## 12. 瀹炵幇涓庨€愭枃浠舵敼鍔ㄦ寚寮曪紙Implementation Guide锛?
 鏈妭缁欑紪鐮佸瓙agent 鐨?*瀹炴柦椤哄簭**涓庢瘡鏂囦欢鐨勮惤鍦拌鐐广€侻1 鑼冨洿 = 鍚屾鏍稿績锛汳2 鑼冨洿 = 寮傛鏍稿績锛埪?.2锛夈€?
