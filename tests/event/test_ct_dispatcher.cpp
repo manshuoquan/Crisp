@@ -1,19 +1,22 @@
 // Unit tests for CtDispatcher (M1 sync core).
 //
-// Part of the CRISP event subsystem (crisp::event). Covers §13.1 contracts:
+// Part of the CRISP event subsystem (crisp::event). Covers sec. 13.1 contracts:
 // COW snapshot consistency, weak_ptr skipping, token lifecycle, send
 // thread-affinity assertion, filter ordering, first-accept stopping,
 // broadcast OR semantics, observer pre/post phases, and trace phase
 // sequences. Hand-written test doubles only (NO mock framework).
 //
-// The dispatcher MUST be heap-allocated via std::make_shared (§7.8) —
-// CtDispatcherBase::makeTokenState() calls shared_from_this().
+// The dispatcher MUST be heap-allocated via std::make_shared (sec. 7.8) --
+// CtDispatcherBase::makeTokenState() calls shared_from_this(). Controlled test
+// exception: placement-new into shared storage with a custom deleter still
+// enables enable_shared_from_this while forcing deterministic address reuse.
 
 #include "event/ct_dispatcher.h"
 
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <new>
 #include <string>
 #include <thread>
 #include <vector>
@@ -64,7 +67,7 @@ std::shared_ptr<TestReceiver> makeReceiver() {
     return createReceiver<TestReceiver>();
 }
 
-// --- COW snapshot consistency (§13.1 #3) -----------------------------------
+// --- COW snapshot consistency (sec. 13.1 #3) -----------------------------------
 
 TEST_CASE(m1_cow_snapshot_unregister_between_dispatches_takes_effect)
 {
@@ -86,7 +89,7 @@ TEST_CASE(m1_cow_snapshot_unregister_between_dispatches_takes_effect)
     EXPECT_EQ(calls, 1); // still 1: second dispatch found no handler
 }
 
-// --- weak_ptr skip (§13.1 #4) ----------------------------------------------
+// --- weak_ptr skip (sec. 13.1 #4) ----------------------------------------------
 
 TEST_CASE(m1_expired_receiver_is_skipped_not_called)
 {
@@ -109,7 +112,7 @@ TEST_CASE(m1_expired_receiver_is_skipped_not_called)
     EXPECT_EQ(calls, 1); // no call through the expired receiver
 }
 
-// --- token lifecycle (§13.1 #5) --------------------------------------------
+// --- token lifecycle (sec. 13.1 #5) --------------------------------------------
 
 TEST_CASE(m1_token_move_only_and_destroy_unregisters)
 {
@@ -142,10 +145,10 @@ TEST_CASE(m1_token_outliving_dispatcher_is_safe)
         token = dispatcher->addHandler<MousePayload>(
             receiver, [&](CtEvent<MousePayload>&) { ++calls; });
     } // dispatcher destroyed; token must not dangle
-    // Token destructor runs here — must be a no-op (alive flipped false).
+    // Token destructor runs here -- must be a no-op (alive flipped false).
 }
 
-// --- send thread-affinity (§13.1 #6) ---------------------------------------
+// --- send thread-affinity (sec. 13.1 #6) ---------------------------------------
 
 TEST_CASE(m1_send_on_thread_returns_result)
 {
@@ -165,7 +168,7 @@ TEST_CASE(m1_send_on_thread_returns_result)
     EXPECT_EQ(calls, 1);
 }
 
-// --- filter ordering (§13.1 #7) --------------------------------------------
+// --- filter ordering (sec. 13.1 #7) --------------------------------------------
 
 TEST_CASE(m1_filters_run_in_registration_order)
 {
@@ -197,7 +200,7 @@ TEST_CASE(m1_filters_run_in_registration_order)
     }
 }
 
-// --- first accept stops (§13.1 #8) -----------------------------------------
+// --- first accept stops (sec. 13.1 #8) -----------------------------------------
 
 TEST_CASE(m1_first_accept_stops_later_handlers)
 {
@@ -222,7 +225,7 @@ TEST_CASE(m1_first_accept_stops_later_handlers)
     EXPECT_EQ(static_cast<int>(result), static_cast<int>(CtDispatchResult::kHandled));
 }
 
-// --- broadcast OR semantics (§13.1 #9) -------------------------------------
+// --- broadcast OR semantics (sec. 13.1 #9) -------------------------------------
 
 TEST_CASE(m1_broadcast_all_receivers_called_accept_or)
 {
@@ -267,7 +270,7 @@ TEST_CASE(m1_broadcast_no_receiver_returns_kNoReceiver)
     EXPECT_EQ(static_cast<int>(result), static_cast<int>(CtDispatchResult::kNoReceiver));
 }
 
-// --- observer pre/post (§13.1 #10) -----------------------------------------
+// --- observer pre/post (sec. 13.1 #10) -----------------------------------------
 
 TEST_CASE(m1_observer_pre_post_phases)
 {
@@ -294,7 +297,7 @@ TEST_CASE(m1_observer_pre_post_phases)
     }
 }
 
-// --- trace phases (§13.1 #11) ---------------------------------------------
+// --- trace phases (sec. 13.1 #11) ---------------------------------------------
 
 TEST_CASE(m1_trace_phase_sequence_full_send)
 {
@@ -303,8 +306,8 @@ TEST_CASE(m1_trace_phase_sequence_full_send)
 
     auto t = dispatcher->addHandler<MousePayload>(
         receiver, [&](CtEvent<MousePayload>& ev) { ev.accept(); });
-    // §13.1 #11 expects the full kDispatched/kObserved/kDelivered/kObserved
-    // sequence — the two kObserved records come from a registered observer.
+    // sec. 13.1 #11 expects the full kDispatched/kObserved/kDelivered/kObserved
+    // sequence -- the two kObserved records come from a registered observer.
     auto o = dispatcher->addObserver<MousePayload>(
         [&](const CtEvent<MousePayload>&, const CtDispatchContext&) {});
 
@@ -344,10 +347,10 @@ TEST_CASE(m1_trace_phase_sequence_filtered)
         EXPECT_EQ(static_cast<int>(trace.at(n - 2).phase), static_cast<int>(CtTracePhase::kDispatched));
         EXPECT_EQ(static_cast<int>(trace.at(n - 1).phase), static_cast<int>(CtTracePhase::kFiltered));
     }
-    // No post-observer, no kDelivered (interception short-circuits, §8.3 #3).
+    // No post-observer, no kDelivered (interception short-circuits, sec. 8.3 #3).
 }
 
-// --- cross-TU key stability (§13.2) ----------------------------------------
+// --- cross-TU key stability (sec. 13.2) ----------------------------------------
 
 TEST_CASE(m1_cross_tu_type_key_stable)
 {
@@ -357,7 +360,7 @@ TEST_CASE(m1_cross_tu_type_key_stable)
     EXPECT_NE(tu_a::uniqueKey(), tu_b::uniqueKey());
 }
 
-// --- COW mid-dispatch mutation (04 §13.1 #3 / docs 08 §1.1 G3) --------------
+// --- COW mid-dispatch mutation (04 sec. 13.1 #3 / docs 08 sec. 1.1 G3) --------------
 // Registering/unregistering DURING dispatch must not change the snapshot the
 // current dispatch is walking (docs 08: flat tables are per-snapshot values).
 
@@ -698,18 +701,32 @@ TEST_CASE(p2_snapshot_cache_aba_safe_across_dispatcher_recreation)
 {
     auto receiver = makeReceiver();
     std::vector<std::shared_ptr<const detail::CtDispatchTables>> seen;
-    std::vector<const NameInspectorDispatcher*> addresses;
-    // Destroy and recreate dispatchers on one thread; even if the allocator
-    // reuses the same address and the new dispatcher reaches the same version,
-    // the process-unique m_dispatcherId must force a cache miss.
+    std::vector<std::uintptr_t> addresses;
+    // Destroy and recreate dispatchers on one thread at the SAME address so
+    // the ABA window (recreated dispatcher at the same address and version 1)
+    // is deterministic under every allocator, including ASan quarantine.
+    // Even then the process-unique m_dispatcherId must force a cache miss.
+    alignas(NameInspectorDispatcher)
+        unsigned char storage[sizeof(NameInspectorDispatcher)];
     for (int i = 0; i < 32; ++i) {
-        auto d = std::make_shared<NameInspectorDispatcher>();
-        addresses.push_back(d.get());
+        // shared_ptr(raw, deleter) initializes enable_shared_from_this just
+        // like make_shared does. The deleter only runs the destructor because
+        // the storage is this stack buffer, not an operator-new allocation.
+        NameInspectorDispatcher* raw =
+            ::new (static_cast<void*>(storage)) NameInspectorDispatcher();
+        std::shared_ptr<NameInspectorDispatcher> d(
+            raw, [](NameInspectorDispatcher* p) { p->~NameInspectorDispatcher(); });
+        // Address identity only (no dereference); record the integer value
+        // before d.reset() ends the object lifetime.
+        addresses.push_back(reinterpret_cast<std::uintptr_t>(raw));
         auto token = d->addHandler<MousePayload>(
             receiver, [](CtEvent<MousePayload>&) {});
         auto snap = d->tables();
         EXPECT_EQ(snap->version, 1u);
         seen.push_back(snap);
+        // The storage is reused next iteration: only the shared_ptr must own
+        // the object at this point (token states hold weak references).
+        EXPECT_EQ(d.use_count(), 1L);
         d.reset();
         token = CtHandlerToken{};
     }
@@ -719,8 +736,9 @@ TEST_CASE(p2_snapshot_cache_aba_safe_across_dispatcher_recreation)
             if (addresses[i] == addresses[j])
                 addressReused = true;
     EXPECT_TRUE(addressReused); // ensures the ABA scenario actually occurred
-    for (std::size_t i = 1; i < seen.size(); ++i)
-        EXPECT_TRUE(seen[i].get() != seen[i - 1].get());
+    for (std::size_t i = 0; i < seen.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            EXPECT_TRUE(seen[i].get() != seen[j].get());
 }
 
 // --- single-thread dispatch view: combined pipeline (P2 #9) ---------------
