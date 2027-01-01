@@ -535,4 +535,50 @@ TEST_CASE(m4_pop_front_identity_removes_dispatched_not_new_insert)
     EXPECT_EQ(queue.size(), 0u);
 }
 
+
+TEST_CASE(p2_async_view_combined_pipeline)
+{
+    using namespace crisp::event;
+    auto dispatcher = std::make_shared<TestDispatcher>();
+    auto receiver = std::make_shared<TestReceiver>();
+
+    int observed = 0, handlers = 0, filters = 0;
+    std::vector<std::size_t> observedHandlerCounts;
+    auto o = dispatcher->addObserver<MousePayload>(
+        [&](const CtEvent<MousePayload>&, const CtDispatchContext& ctx) {
+            ++observed;
+            observedHandlerCounts.push_back(ctx.handlerCount());
+        });
+    auto f = dispatcher->addFilter<MousePayload>(
+        [&](CtEvent<MousePayload>&) { ++filters; return false; });
+    auto h = dispatcher->addHandler<MousePayload>(
+        receiver, [&](CtEvent<MousePayload>& ev) {
+            ++handlers;
+            ev.accept();
+        });
+
+    CtEventLoop loop;
+    loop.attachToCurrentThread();
+    loop.setDispatcher(dispatcher);
+
+    CtEvent<MousePayload> ev(CtEventOrigin::kApplication, MousePayload{7, 9});
+    EXPECT_EQ(dispatcher->post(receiver, std::move(ev)), CtDispatchResult::kHandled);
+
+    std::thread quitThread([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        loop.quit();
+    });
+    loop.exec();
+    quitThread.join();
+
+    EXPECT_EQ(observed, 2); // pre + post via dispatchAny
+    EXPECT_EQ(filters, 1);
+    EXPECT_EQ(handlers, 1);
+    for (std::size_t count : observedHandlerCounts)
+        EXPECT_EQ(count, static_cast<std::size_t>(1));
+    (void)o;
+    (void)f;
+    (void)h;
+}
+
 } // namespace (anonymous)

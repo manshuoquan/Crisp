@@ -180,8 +180,11 @@ CtDispatchResult CtDispatcher<EventSet>::send(
     CtInDispatchGuard guard(m_inDispatch);
 #endif
 
-    // §8.1 Step 2 — one COW snapshot for the whole pipeline.
+    // 8.1 Step 2 -- one COW snapshot + one per-type view for the whole
+    // pipeline (single-thread dispatch optimization).
     const auto tables = snapshot();
+    const detail::CtDispatchView view =
+        detail::CtDispatchView::resolve(tables.get(), CtTypeKey<T>::value());
 
     // §8.1 Step 3 — sequence + accepted reset + kDispatched.
     event.setSequence(++m_nextSequence);
@@ -190,21 +193,21 @@ CtDispatchResult CtDispatcher<EventSet>::send(
                    CtDispatchContext{}, receiver->objectId());
 
     // §8.1 Step 4 — observers(pre).
-    runObservers<T>(tables.get(), event, receiver->objectId());
+    runObservers<T>(view, event, receiver->objectId());
 
     // §8.1 Step 5 — filters.
     const CtDispatchResult filterResult =
-        runFilters<T>(tables.get(), event, receiver->objectId());
+        runFilters<T>(view, event, receiver->objectId());
     if (filterResult != CtDispatchResult::kUnhandled)
         return filterResult;
 
     // §8.1 Step 6 — handlers (directed).
     const CtDispatchResult handlerResult =
-        runDirectedHandlers<T>(tables.get(), receiver, event);
+        runDirectedHandlers<T>(view, receiver, event);
 
     // §8.1 Step 7 — observers(post). Not executed when a filter short-circuited.
     if (handlerResult != CtDispatchResult::kNoReceiver)
-        runObservers<T>(tables.get(), event, receiver->objectId());
+        runObservers<T>(view, event, receiver->objectId());
 
     return handlerResult;
 }
@@ -232,8 +235,11 @@ CtDispatchResult CtDispatcher<EventSet>::broadcast(CtEvent<T>& event) {
     CtInDispatchGuard guard(m_inDispatch);
 #endif
 
-    // §8.2 Step 2 — one COW snapshot for the whole pipeline.
+    // 8.2 Step 2 -- one COW snapshot + one per-type view for the whole
+    // pipeline (single-thread dispatch optimization).
     const auto tables = snapshot();
+    const detail::CtDispatchView view =
+        detail::CtDispatchView::resolve(tables.get(), CtTypeKey<T>::value());
 
     // §8.2 Step 3 — sequence + accepted reset + kDispatched (receiverId=0).
     event.setSequence(++m_nextSequence);
@@ -242,22 +248,22 @@ CtDispatchResult CtDispatcher<EventSet>::broadcast(CtEvent<T>& event) {
                    CtDispatchContext{}, 0);
 
     // §8.2 Step 4 — observers(pre), receiverId=0.
-    runObservers<T>(tables.get(), event, 0);
+    runObservers<T>(view, event, 0);
 
     // §8.2 Step 5 — filters.
     const CtDispatchResult filterResult =
-        runFilters<T>(tables.get(), event, 0);
+        runFilters<T>(view, event, 0);
     if (filterResult != CtDispatchResult::kUnhandled)
         return filterResult;
 
     // §8.2 Step 6 — handlers (broadcast: all live receivers + broadcast
     // entries, accept OR).
     const CtDispatchResult handlerResult =
-        runBroadcastHandlers<T>(tables.get(), event);
+        runBroadcastHandlers<T>(view, event);
 
     // §8.2 Step 7 — observers(post), receiverId=0.
     if (handlerResult != CtDispatchResult::kNoReceiver)
-        runObservers<T>(tables.get(), event, 0);
+        runObservers<T>(view, event, 0);
 
     return handlerResult;
 }
@@ -303,6 +309,9 @@ void CtDispatcher<EventSet>::dispatchAny(CtPendingEventBase& pending) {
                           "dispatcher's event set");
 
             const auto tables = snapshot();
+            const detail::CtDispatchView view =
+                detail::CtDispatchView::resolve(tables.get(),
+                                                CtTypeKey<T>::value());
             const uint64_t receiverId =
                 pending.isBroadcast() ? 0 : target->objectId();
 
@@ -315,27 +324,27 @@ void CtDispatcher<EventSet>::dispatchAny(CtPendingEventBase& pending) {
                            CtDispatchContext{}, receiverId);
 
             // §8.1 Step 4 — observers(pre).
-            runObservers<T>(tables.get(), ev, receiverId);
+            runObservers<T>(view, ev, receiverId);
 
             // §8.1 Step 5 — filters.
             const CtDispatchResult filterResult =
-                runFilters<T>(tables.get(), ev, receiverId);
+                runFilters<T>(view, ev, receiverId);
             if (filterResult != CtDispatchResult::kUnhandled)
                 return;
 
             // §8.1 Step 6 — handlers (directed or broadcast).
             CtDispatchResult handlerResult = CtDispatchResult::kUnhandled;
             if (pending.isBroadcast()) {
-                handlerResult = runBroadcastHandlers<T>(tables.get(), ev);
+                handlerResult = runBroadcastHandlers<T>(view, ev);
             } else {
                 handlerResult =
-                    runDirectedHandlers<T>(tables.get(), target, ev);
+                    runDirectedHandlers<T>(view, target, ev);
             }
 
             // §8.1 Step 7 — observers(post), skipped when a filter
             // short-circuited (handled above by early return).
             if (handlerResult != CtDispatchResult::kNoReceiver)
-                runObservers<T>(tables.get(), ev, receiverId);
+                runObservers<T>(view, ev, receiverId);
         },
         *anyPtr);
 }
@@ -386,18 +395,16 @@ CtDispatchResult CtDispatcher<EventSet>::postTo(CtThreadId targetThread,
 template <typename EventSet>
 template <typename T>
 void CtDispatcher<EventSet>::runObservers(
-    const detail::CtDispatchTables* tables, const CtEvent<T>& event,
+    const detail::CtDispatchView& view, const CtEvent<T>& event,
     uint64_t receiverId) {
-    // E1: find() returns const vector<Entry>* (flat table), nullptr if absent.
-    const auto it = tables->observers.find(CtTypeKey<T>::value());
+    // E1: view.observers is const vector<Entry>* (flat table), nullptr if
+    // absent; view.handlerCount is the live handler count for THIS event type
+    // in the snapshot (live handler entries for THIS event type, not the
+    // number of registered types).
+    const auto* it = view.observers;
     if (it == nullptr)
         return;
-    // handlerCount = live handlers for THIS event type in the snapshot
-    // (audit WARN fix: tables->handlers.size() was the number of REGISTERED
-    // TYPES, not handlers — observable data was wrong).
-    const auto handlerIt = tables->handlers.find(CtTypeKey<T>::value());
-    const std::size_t handlerCount =
-        handlerIt == nullptr ? 0 : handlerIt->size();
+    const std::size_t handlerCount = view.handlerCount;
     for (const auto& observer : *it) {
         CtDispatchContext ctx; // private ctor; CtDispatcher is a friend
         ctx.m_phase = CtTracePhase::kObserved;
@@ -415,9 +422,9 @@ void CtDispatcher<EventSet>::runObservers(
 template <typename EventSet>
 template <typename T>
 CtDispatchResult CtDispatcher<EventSet>::runFilters(
-    const detail::CtDispatchTables* tables, CtEvent<T>& event,
+    const detail::CtDispatchView& view, CtEvent<T>& event,
     uint64_t receiverId) {
-    const auto it = tables->filters.find(CtTypeKey<T>::value());
+    const auto* it = view.filters;
     if (it == nullptr)
         return CtDispatchResult::kUnhandled; // no filters: pass through
 
@@ -443,11 +450,11 @@ CtDispatchResult CtDispatcher<EventSet>::runFilters(
 template <typename EventSet>
 template <typename T>
 CtDispatchResult CtDispatcher<EventSet>::runDirectedHandlers(
-    const detail::CtDispatchTables* tables,
+    const detail::CtDispatchView& view,
     const std::shared_ptr<CtReceiver>& receiver, CtEvent<T>& event) {
     // §8.1 Step 6 — M1 strategy: linear scan of the snapshot vector,
     // lock() each weak_ptr and compare objectId (Rev 4, P2-12).
-    const auto it = tables->handlers.find(CtTypeKey<T>::value());
+    const auto* it = view.handlers;
     if (it == nullptr)
         return CtDispatchResult::kUnhandled;
 
@@ -472,10 +479,10 @@ CtDispatchResult CtDispatcher<EventSet>::runDirectedHandlers(
 template <typename EventSet>
 template <typename T>
 CtDispatchResult CtDispatcher<EventSet>::runBroadcastHandlers(
-    const detail::CtDispatchTables* tables, CtEvent<T>& event) {
+    const detail::CtDispatchView& view, CtEvent<T>& event) {
     // §8.2 Step 6 — all entries: broadcast (empty receiver) always called;
     // expired receivers skipped; accept accumulated as OR.
-    const auto it = tables->handlers.find(CtTypeKey<T>::value());
+    const auto* it = view.handlers;
     if (it == nullptr)
         return CtDispatchResult::kNoReceiver;
 

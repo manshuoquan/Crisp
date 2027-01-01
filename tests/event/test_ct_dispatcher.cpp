@@ -723,4 +723,80 @@ TEST_CASE(p2_snapshot_cache_aba_safe_across_dispatcher_recreation)
         EXPECT_TRUE(seen[i].get() != seen[i - 1].get());
 }
 
+// --- single-thread dispatch view: combined pipeline (P2 #9) ---------------
+
+TEST_CASE(p2_single_thread_view_combined_pipeline)
+{
+    auto dispatcher = std::make_shared<TestDispatcher>();
+    auto receiver = makeReceiver();
+
+    int observed = 0, handlers = 0, filters = 0;
+    std::vector<std::size_t> observedHandlerCounts;
+    auto o = dispatcher->addObserver<MousePayload>(
+        [&](const CtEvent<MousePayload>&, const CtDispatchContext& ctx) {
+            if (ctx.phase() == CtTracePhase::kObserved) {
+                ++observed;
+                observedHandlerCounts.push_back(ctx.handlerCount());
+            }
+        });
+    auto f = dispatcher->addFilter<MousePayload>(
+        [&](CtEvent<MousePayload>&) { ++filters; return false; });
+    auto h = dispatcher->addHandler<MousePayload>(
+        receiver, [&](CtEvent<MousePayload>&) { ++handlers; });
+    // A second type with a handler only (null observer/filter view entries).
+    auto h2 = dispatcher->addHandler<KeyPayload>(
+        receiver, [](CtEvent<KeyPayload>&) {});
+
+    dispatcher->CtDispatcherBase::trace().clear();
+    CtEvent<MousePayload> ev(MousePayload{1, 2});
+    const CtDispatchResult r = dispatcher->send(receiver, ev);
+
+    // Pre + post observers (2), one filter, one directed handler.
+    EXPECT_EQ(observed, 2);
+    EXPECT_EQ(filters, 1);
+    EXPECT_EQ(handlers, 1);
+    EXPECT_EQ(observedHandlerCounts.size(), static_cast<std::size_t>(2));
+    for (std::size_t count : observedHandlerCounts)
+        EXPECT_EQ(count, static_cast<std::size_t>(1));
+    EXPECT_EQ(r, CtDispatchResult::kUnhandled); // handler did not accept
+    EXPECT_EQ(dispatcher->CtDispatcherBase::trace().count(), 4u);
+    (void)o;
+    (void)f;
+    (void)h;
+    (void)h2;
+}
+
+TEST_CASE(p2_single_thread_view_broadcast_pipeline)
+{
+    auto dispatcher = std::make_shared<TestDispatcher>();
+    auto receiver = makeReceiver();
+
+    int observed = 0, handlers = 0, filters = 0;
+    std::vector<std::size_t> observedHandlerCounts;
+    auto o = dispatcher->addObserver<MousePayload>(
+        [&](const CtEvent<MousePayload>&, const CtDispatchContext& ctx) {
+            ++observed;
+            observedHandlerCounts.push_back(ctx.handlerCount());
+        });
+    auto f = dispatcher->addFilter<MousePayload>(
+        [&](CtEvent<MousePayload>&) { ++filters; return false; });
+    auto h = dispatcher->addHandler<MousePayload>(
+        receiver, [&](CtEvent<MousePayload>& ev) { ++handlers; ev.accept(); });
+
+    dispatcher->CtDispatcherBase::trace().clear();
+    CtEvent<MousePayload> ev(MousePayload{3, 4});
+    const CtDispatchResult r = dispatcher->broadcast(ev);
+
+    EXPECT_EQ(observed, 2);
+    EXPECT_EQ(filters, 1);
+    EXPECT_EQ(handlers, 1);
+    for (std::size_t count : observedHandlerCounts)
+        EXPECT_EQ(count, static_cast<std::size_t>(1));
+    EXPECT_EQ(r, CtDispatchResult::kHandled);
+    EXPECT_EQ(dispatcher->CtDispatcherBase::trace().count(), 4u);
+    (void)o;
+    (void)f;
+    (void)h;
+}
+
 } // namespace

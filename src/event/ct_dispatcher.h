@@ -78,6 +78,33 @@ struct CtDispatchTables {
     uint64_t version = 0;               ///< bumped on every publish
 };
 
+/// Per-type dispatch view resolved ONCE from an immutable COW snapshot
+/// (single-thread dispatch optimization, section 8.1 Step 2). The whole
+/// pipeline observes the same snapshot, so re-running CtFlatTable::find() in
+/// every stage (up to 6 binary searches per send) is redundant; resolving the
+/// three entry vectors once per event cuts lookups to 3 with zero allocation
+/// and no change to COW/observability semantics.
+/// Lifetime: view pointers are valid only while the caller's
+/// shared_ptr<const CtDispatchTables> is alive (section 8.4).
+struct CtDispatchView {
+    const std::vector<CtDispatchTables::HandlerEntry>* handlers = nullptr;
+    const std::vector<CtDispatchTables::FilterEntry>* filters = nullptr;
+    const std::vector<CtDispatchTables::ObserverEntry>* observers = nullptr;
+    std::size_t handlerCount = 0;  ///< live handler count for this type (7.9 #5)
+
+    /// Resolve the three per-type entry vectors from an immutable snapshot.
+    static CtDispatchView resolve(const CtDispatchTables* tables,
+                                  uint64_t key) noexcept {
+        assert(tables != nullptr);
+        CtDispatchView view;
+        view.handlers = tables->handlers.find(key);
+        view.filters = tables->filters.find(key);
+        view.observers = tables->observers.find(key);
+        view.handlerCount = view.handlers ? view.handlers->size() : 0;
+        return view;
+    }
+};
+
 } // namespace crisp::event::detail
 
 namespace crisp::event {
@@ -410,7 +437,7 @@ private:
 
     /// Run the observers for one phase (pre or post, §8.1 Step 4/7).
     template <typename T>
-    void runObservers(const detail::CtDispatchTables* tables,
+    void runObservers(const detail::CtDispatchView& view,
                       const CtEvent<T>& event, uint64_t receiverId);
 
     /// Run the filters; returns kFiltered on interception (or kNone to
@@ -418,19 +445,19 @@ private:
     /// accept/ignore (audit WARN fix: a const param + const_cast was both
     /// redundant and a latent UB trap for a future const caller).
     template <typename T>
-    CtDispatchResult runFilters(const detail::CtDispatchTables* tables,
+    CtDispatchResult runFilters(const detail::CtDispatchView& view,
                                 CtEvent<T>& event, uint64_t receiverId);
 
     /// Deliver to one matching receiver's handler(s) (send, §8.1 Step 6).
     template <typename T>
-    CtDispatchResult runDirectedHandlers(const detail::CtDispatchTables* tables,
+    CtDispatchResult runDirectedHandlers(const detail::CtDispatchView& view,
                                          const std::shared_ptr<CtReceiver>& receiver,
                                          CtEvent<T>& event);
 
     /// Deliver to all live receivers + broadcast entries (broadcast, §8.2
     /// Step 6). Returns kHandled/kUnhandled/kNoReceiver.
     template <typename T>
-    CtDispatchResult runBroadcastHandlers(const detail::CtDispatchTables* tables,
+    CtDispatchResult runBroadcastHandlers(const detail::CtDispatchView& view,
                                           CtEvent<T>& event);
 };
 
