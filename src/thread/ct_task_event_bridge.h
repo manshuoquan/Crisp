@@ -141,7 +141,7 @@ CtFuture<T> CtTaskEventBridge<EventSet, T>::onThread(CtFuture<T> future,
         // ALSO recorded — not silently swallowed (audit recheck WARN-2).
         bool delivered = false;
         try {
-            delivered = dispatcher->template postTo(targetThread, std::move(ev)) ==
+            delivered = dispatcher->postTo(targetThread, std::move(ev)) ==
                         crisp::event::CtDispatchResult::kHandled;
         } catch (...) {
             delivered = false; // holder allocation failed

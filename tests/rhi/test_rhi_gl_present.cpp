@@ -491,10 +491,10 @@ TEST_CASE(rhi_present_size_mismatch)
     CtRhiError err = CtRhiError::kOk;
     CtRhiTextureDesc td;
     td.width = 16; td.height = 16; td.renderTarget = true;
-    auto small = kit.dev->createTexture(td, err);
-    EXPECT_TRUE(small != nullptr);
-    if (!small) { kit.dev.reset(); destroyWindow(hwnd); return; }
-    kit.dev->beginFrame(small.get());
+    auto smallTex = kit.dev->createTexture(td, err);
+    EXPECT_TRUE(smallTex != nullptr);
+    if (!smallTex) { kit.dev.reset(); destroyWindow(hwnd); return; }
+    kit.dev->beginFrame(smallTex.get());
     kit.dev->endFrame();
     EXPECT_EQ(static_cast<int>(kit.dev->blitColorTargetToBackbuffer(CtRhiRect{})),
               static_cast<int>(CtRhiError::kTargetSizeInvalid));

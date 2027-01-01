@@ -422,8 +422,8 @@ TEST_CASE(ui7_radio_hit_area_follows_style_size)
     auto root = CtWidgetBase::create();
     auto radio = CtRadioButton::create(root, u"Hi");
     radio->setGeometry(CtRect{0, 0, 80, 24});
-    CtSmallRadioStyle small;
-    radio->setStyle(&small);
+    CtSmallRadioStyle smallStyle;
+    radio->setStyle(&smallStyle);
 
     sendMouse(radio, clickAt(20, 12, CtMouseAction::kPress));
     EXPECT_FALSE(radio->isChecked());

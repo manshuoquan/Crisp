@@ -156,8 +156,8 @@ TEST_CASE(parallel_reduce_empty_and_small) {
                                  [](int a, int b) { return a + b; }),
               42);
 
-    std::vector<int> small{10, 20, 30};
-    EXPECT_EQ(CtParallel::reduce(pool, small.begin(), small.end(), 0,
+    std::vector<int> tiny{10, 20, 30};
+    EXPECT_EQ(CtParallel::reduce(pool, tiny.begin(), tiny.end(), 0,
                                  [](int a, int b) { return a + b; }),
               60);
 

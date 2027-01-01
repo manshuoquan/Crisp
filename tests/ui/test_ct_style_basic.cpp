@@ -283,8 +283,8 @@ TEST_CASE(style_extended_size_drives_checkbox_and_combo_paint)
     auto cb = CtCheckBox::create(root, u"Hi");
     cb->setGeometry(CtRect{0, 0, 80, 24});
 
-    CtSmallBoxStyle small;
-    cb->setStyle(&small);
+    CtSmallBoxStyle smallStyle;
+    cb->setStyle(&smallStyle);
 
     // sizeHint shrinks by exactly (16 - 8) = 8 px.
     CtPaintBackendPixelBuffer backend(CtSize{100, 50});
@@ -295,7 +295,7 @@ TEST_CASE(style_extended_size_drives_checkbox_and_combo_paint)
 
     // Paint: the box is 8x8 now, so the pixel just outside the smaller box
     // (x = 9 + 8 = 17) is the background, while at the default it is fill.
-    cb->setStyle(&small);
+    cb->setStyle(&smallStyle);
     CtPaintBackendPixelBuffer smallPixels(CtSize{100, 50});
     CtPainter painterSmall;
     EXPECT_TRUE(painterSmall.begin(smallPixels));
@@ -309,7 +309,7 @@ TEST_CASE(style_extended_size_drives_checkbox_and_combo_paint)
     combo->addItem(u"A");
     combo->setGeometry(CtRect{0, 0, 120, 24});
     const int comboSmall = combo->sizeHint(backend).width;
-    combo->setStyle(&small);
+    combo->setStyle(&smallStyle);
     const int comboSmallStyled = combo->sizeHint(backend).width;
     EXPECT_EQ(comboSmall - comboSmallStyled, 8);
 }

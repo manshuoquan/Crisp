@@ -17,7 +17,17 @@ endif()
 # We cap parallel jobs at 2 for safety (see AGENTS.md -> build & test).
 set(CMAKE_BUILD_PARALLEL_LEVEL 2 CACHE STRING "Max parallel build jobs" FORCE)
 
-add_compile_options(-Wall -Wextra)
+# GCC/Clang-only warning flags: MSVC rejects -Wall/-Wextra (use /W4 there).
+# /utf-8 makes MSVC treat UTF-8 source comments correctly on CP936 hosts.
+if(MSVC)
+    add_compile_options(/utf-8)
+else()
+    add_compile_options(-Wall -Wextra)
+endif()
+# <windows.h> defines min/max macros that break std::min/std::max on MSVC.
+if(WIN32)
+    add_compile_definitions(NOMINMAX)
+endif()
 
 # ---------------------------------------------------------------------------
 # Libraries

@@ -55,6 +55,7 @@ private:
     CtDispatchContext() noexcept = default;
 
     friend class CtTrace;
+    friend struct CtTraceRecord; ///< value-init of CtTraceRecord's context member (MSVC portability)
     friend class CtDispatcherBase;
     template <typename> friend class CtDispatcher;
     template <typename> friend class CtQueue; ///< records async phases during drain/overflow (§7.10 契约 #6)
