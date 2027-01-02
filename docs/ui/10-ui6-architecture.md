@@ -23,6 +23,7 @@
 | 可编辑组合框（输入式 combo） | 03 §4.4 未列；UI6 只读下拉 |
 | 运行时 XML 解析 / QML 式解释器 | 03 §5 / `qt6-xml-ui-and-event-system.md` §1：uic 思路 = 离线产出可审计 C++，非构建期生成、非运行时解释 |
 | 平台层改动 | UI6 纯核心层 `crisp::ui`（零 Qt/Win32 新增依赖） |
+> **后续裁决覆盖（docs/ui/19 rev.1）**：表中 QStackedWidget / QTabWidget / 滚动容器（QScrollArea）等高级容器按波次纳入实现（先 W1 原子控件，再 W0 布局/容器骨架）；UI6 的离线 host 工具与行式 DSL 规则不变，运行时 XML/QML 解释器仍不做。
 
 ---
 

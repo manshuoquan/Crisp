@@ -41,6 +41,7 @@
 | 字体/QFontMetrics 全量 | **不重写（首版最小集）** | 文本度量走后端能力接口（§4.2、§7 风险表） |
 | 高级容器控件（QStackedWidget/QTabWidget 等） | **暂不重写** | UI5+ 扩展；清单外不实现 |
 | 全部 QWidget 派生控件（QComboBox 等） | **暂不重写** | UI4 只做三基础件 + 布局 + 焦点链 |
+> **后续裁决覆盖（docs/ui/19 rev.1）**：「高级容器控件」与「全部 QWidget 派生控件」的暂不重写条款按波次解除，目标是 Qt Widgets 公开控件与 `crisp::ui::Ct*` 名称一一对应（兼容层形态 A：`CtFoo` + 可选 `crisp::ui::compat` 门面，不链接 QtWidgets）；富文本（QTextDocument）、QSS、最小字体度量与 std 容器/字符串条款继续为 Non-Goal。顺序：先 W1 原子控件，再 W0 兼容层与布局/容器骨架。
 
 ---
 

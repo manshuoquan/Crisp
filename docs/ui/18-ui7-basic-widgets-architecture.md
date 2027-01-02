@@ -50,6 +50,7 @@
 | 平台层改动（Win32/X11/Wayland/Qt host） | UI7 纯核心层增量；平台层零改动 |
 | 构建期代码生成 / moc / qmake / wayland-scanner | `AGENTS.md` 原则 6；DSL 产物仍为离线工具产出后审计提交的普通源码头 |
 | Qt 源码级 API 兼容（同名类/同名枚举/copy Qt 实现） | 项目目标是对标行为语义，不复制 Qt 内部实现 |
+> **后续裁决覆盖（docs/ui/19 rev.1）**：「Qt 源码级 API 兼容」修订为形态 A——`CtFoo` 类名 1:1 映射 + 可选 `crisp::ui::compat` Qt 风格门面（不链接 QtWidgets、无 moc/QObject）；高级容器、菜单/工具栏/状态栏、ItemViews 与对话框的 Non-Goal 按波次解除，顺序为先 W1 原子控件、后 W0 兼容层与布局/容器骨架；QSS、富文本、高 DPI/IME/无障碍/拖放/剪贴板/tooltip 仍维持不做。
 
 ---
 
