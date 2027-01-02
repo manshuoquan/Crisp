@@ -30,7 +30,8 @@ using crisp::ui6::CtUi6Window;
 
 namespace {
 
-/// The golden sample (identical to tools/ui6_builder/GoldenDialog.ui).
+/// Frozen UI7 emit-order sample (the real GoldenDialog.ui is compared
+/// byte-for-byte in checked_in_golden_header_matches_offline_tool_output).
 const char* kGolden = R"ui(
 # golden_dialog.ui - golden sample.
 window "GoldenDialog" {
@@ -540,6 +541,117 @@ TEST_CASE(generator_rejects_malformed_unicode_text)
         threw = true;
     }
     EXPECT_TRUE(threw);
+}
+
+TEST_CASE(parser_parses_ui8_w1b_attributes)
+{
+    const char* dsl = R"ui(
+window "W1b" {
+  vbox {
+    frame shape=hline lineWidth=2 id=divider
+    groupbox "Options" checkable checked id=options
+    slider min=-5 max=50 value=25 singleStep=2 pageStep=9 orientation=vertical id=volume
+    progressbar min=0 max=100 value=75 textVisible=false id=progress
+    scrollbar min=1 max=9 value=4 orientation=horizontal id=scroll
+  }
+}
+)ui";
+    const CtUi6Window win = parseUi(dsl, "w1b.ui");
+    EXPECT_EQ(win.root.entries.size(), 5u);
+    const auto& frame = win.root.entries[0].widget;
+    EXPECT_EQ(frame.kind, "frame");
+    EXPECT_EQ(frame.attrs.size(), 2u);
+    EXPECT_EQ(frame.attrs[0].first, "shape");
+    EXPECT_EQ(frame.attrs[0].second, "hline");
+    EXPECT_EQ(frame.attrs[1].second, "2");
+    const auto& group = win.root.entries[1].widget;
+    EXPECT_EQ(group.kind, "groupbox");
+    EXPECT_EQ(group.text, "Options");
+    EXPECT_TRUE(group.checkable);
+    EXPECT_TRUE(group.checked);
+    const auto& slider = win.root.entries[2].widget;
+    EXPECT_EQ(slider.attrs.size(), 6u);
+    EXPECT_EQ(slider.attrs[0].second, "-5");
+    EXPECT_EQ(slider.attrs[5].second, "vertical");
+    const auto& bar = win.root.entries[3].widget;
+    EXPECT_EQ(bar.attrs.size(), 4u);
+    EXPECT_EQ(bar.attrs[3].second, "false");
+    EXPECT_EQ(win.root.entries[4].widget.kind, "scrollbar");
+}
+
+TEST_CASE(parser_rejects_ui8_w1b_attribute_misuse)
+{
+    const auto rejects = [](const char* dsl) {
+        try {
+            const CtUi6Window win = parseUi(dsl, "bad.ui");
+            (void)generateHeader(win);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { frame title=abc } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { slider value=abc } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { frame shape=round } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { slider min=0 min=1 } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { slider \"text\" } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { spinbox value=1 } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { progressbar textVisible=maybe } }"));
+    // Attributes are whitelisted per kind, not just globally.
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { slider lineWidth=2 } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { progressbar singleStep=2 } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { scrollbar pageStep=9 } }"));
+    // Integer attributes must fit in int before the header is emitted.
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { slider value=99999999999999999999 } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { frame lineWidth=2147483648 } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { progressbar value=075 } }"));
+    EXPECT_TRUE(rejects(
+        "window \"X\" { vbox { progressbar value=08 } }"));
+    const CtUi6Window ok = parseUi(
+        "window \"X\" { vbox { slider value=2147483647 min=-2147483648 } }",
+        "x.ui");
+    EXPECT_EQ(ok.root.entries[0].widget.attrs.size(), 2u);
+}
+
+TEST_CASE(generator_emits_ui8_w1b_controls)
+{
+    const char* dsl = R"ui(
+window "W1b" {
+  vbox {
+    frame shape=vline lineWidth=3
+    groupbox title="Opts" checkable
+    slider min=0 max=50 value=25 singleStep=2 pageStep=9
+    progressbar value=75 textVisible=false
+  }
+}
+)ui";
+    const std::string h = generateHeader(parseUi(dsl, "w1b.ui"));
+    EXPECT_NE(h.find("CtFrame::create(ui.root, CtFrame::Shape::kVLine, 3)"),
+              std::string::npos);
+    EXPECT_NE(h.find("CtGroupBox::create(ui.root, u\"Opts\", true)"),
+              std::string::npos);
+    EXPECT_NE(h.find("CtSlider::create(ui.root, "
+                     "CtAbstractSlider::Orientation::kHorizontal)"),
+              std::string::npos);
+    EXPECT_NE(h.find("w2->setSingleStep(2);"), std::string::npos);
+    EXPECT_NE(h.find("w2->setPageStep(9);"), std::string::npos);
+    EXPECT_NE(h.find("w3->setValue(75);"), std::string::npos);
+    EXPECT_NE(h.find("w3->setTextVisible(false);"), std::string::npos);
+    EXPECT_NE(h.find("#include \"ui/ct_progress_bar.h\""),
+              std::string::npos);
 }
 
 } // namespace (anonymous)

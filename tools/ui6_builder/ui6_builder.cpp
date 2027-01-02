@@ -21,6 +21,7 @@
 #include "ui6_builder.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -39,6 +40,7 @@ struct CtUi6Token {
     enum class Kind : std::uint8_t {
         kWord,   ///< identifier-like run ([a-zA-Z_][a-zA-Z0-9_]*)
         kString, ///< quoted text literal ("..."; escapes resolved)
+        kNumber, ///< UI8 W1-b: signed decimal integer attribute value
         kSymbol, ///< single punctuation char ({ } =)
         kEnd,    ///< end of the token stream
     };
@@ -135,6 +137,10 @@ public:
         }
         if (c == '"')
             return lexString();
+        if ((c >= '0' && c <= '9') ||
+            (c == '-' && m_pos + 1 < m_src.size() &&
+             m_src[m_pos + 1] >= '0' && m_src[m_pos + 1] <= '9'))
+            return lexNumber();
         if (isIdentStart(c))
             return lexWord();
         throw std::runtime_error(
@@ -224,6 +230,21 @@ private:
         }
     }
 
+    /// Lex a signed decimal integer (UI8 W1-b attribute values).
+    CtUi6Token lexNumber() {
+        const std::size_t start = m_pos;
+        if (m_src[m_pos] == '-')
+            ++m_pos;
+        while (m_pos < m_src.size() && m_src[m_pos] >= '0' &&
+               m_src[m_pos] <= '9')
+            ++m_pos;
+        if (m_pos < m_src.size() && isIdentStart(m_src[m_pos]))
+            throw std::runtime_error(
+                "ui6_builder: integer attribute value has a trailing word");
+        return CtUi6Token{CtUi6Token::Kind::kNumber,
+                          std::string(m_src.substr(start, m_pos - start))};
+    }
+
     /// Lex a word token ([a-zA-Z_][a-zA-Z0-9_]*).
     CtUi6Token lexWord() {
         const std::size_t start = m_pos;
@@ -307,12 +328,119 @@ void parseItemBlock(CtUi6Lexer& lex, CtUi6Widget& w) {
 /// True when `checked` is a legal initial attribute for the kind (UI7 D7).
 bool allowsChecked(const std::string& kind) {
     return kind == "checkbox" || kind == "button" || kind == "toolbutton" ||
-           kind == "radio";
+           kind == "radio" || kind == "groupbox";
 }
 
 /// True when `checkable` is a legal attribute for the kind (UI7 D7).
 bool allowsCheckable(const std::string& kind) {
-    return kind == "button" || kind == "toolbutton";
+    return kind == "button" || kind == "toolbutton" || kind == "groupbox";
+}
+
+/// True for a DSL kind whose C++ class exists (UI8 W1-b extends the UI7
+/// list). `kindType()` also maps later-wave kinds, but the parser must not
+/// emit a header referring to classes that are not implemented yet.
+bool isKnownKind(const std::string& kind) {
+    return kind == "label" || kind == "lineedit" || kind == "checkbox" ||
+           kind == "button" || kind == "combobox" || kind == "toolbutton" ||
+           kind == "radio" || kind == "scrollbar" || kind == "frame" ||
+           kind == "groupbox" || kind == "slider" || kind == "progressbar";
+}
+
+/// True when a plain `"text"` literal is a valid control argument.
+bool allowsText(const std::string& kind) {
+    return kind == "label" || kind == "lineedit" || kind == "checkbox" ||
+           kind == "button" || kind == "combobox" || kind == "toolbutton" ||
+           kind == "radio" || kind == "groupbox";
+}
+
+/// The expected value type of a UI8 W1-b `key=value` attribute.
+enum class CtAttrKind : std::uint8_t { kNone, kInt, kText, kWord };
+
+/// Whitelist `key=value` attributes per kind (docs/ui/20 rev.3 sec. 5.1).
+CtAttrKind attrKind(const std::string& kind, const std::string& key) {
+    if (key == "lineWidth")
+        return kind == "frame" ? CtAttrKind::kInt : CtAttrKind::kNone;
+    if (key == "singleStep" || key == "pageStep")
+        return kind == "slider" ? CtAttrKind::kInt : CtAttrKind::kNone;
+    if (key == "value" || key == "min" || key == "max") {
+        if (kind == "slider" || kind == "progressbar" ||
+            kind == "scrollbar")
+            return CtAttrKind::kInt;
+        return CtAttrKind::kNone;
+    }
+    if (key == "title")
+        return kind == "groupbox" ? CtAttrKind::kText : CtAttrKind::kNone;
+    if (key == "shape")
+        return kind == "frame" ? CtAttrKind::kWord : CtAttrKind::kNone;
+    if (key == "orientation")
+        return kind == "slider" || kind == "scrollbar"
+                   ? CtAttrKind::kWord
+                   : CtAttrKind::kNone;
+    if (key == "textVisible")
+        return kind == "progressbar" ? CtAttrKind::kWord
+                                     : CtAttrKind::kNone;
+    return CtAttrKind::kNone;
+}
+
+/// Validate a word-valued attribute against its closed enum (fail-closed).
+bool isAttrWordValid(const std::string& key, const std::string& value) {
+    if (key == "shape")
+        return value == "noframe" || value == "box" || value == "panel" ||
+               value == "hline" || value == "vline";
+    if (key == "orientation")
+        return value == "horizontal" || value == "vertical";
+    if (key == "textVisible")
+        return value == "true" || value == "false";
+    return false;
+}
+
+/// True when `text` is a decimal integer that fits in `int` (32-bit).
+bool isInt32Literal(const std::string& text) {
+    if (text.empty())
+        return false;
+    const bool negative = text.front() == '-';
+    const std::string digits = negative ? text.substr(1) : text;
+    const std::string limit = negative ? "2147483648" : "2147483647";
+    if (digits.empty() || digits.size() > limit.size())
+        return false;
+    // Leading zeros would become an octal C++ literal (e.g. 075 -> 61).
+    if (digits.size() > 1 && digits.front() == '0')
+        return false;
+    if (digits.size() == limit.size() && digits > limit)
+        return false;
+    for (const char c : digits) {
+        if (c < '0' || c > '9')
+            return false;
+    }
+    return true;
+}
+
+/// Parse one whitelisted `key=value` attribute into `w.attrs`.
+bool parseW1bAttr(CtUi6Lexer& lex, CtUi6Widget& w, const std::string& key) {
+    const CtAttrKind expected = attrKind(w.kind, key);
+    if (expected == CtAttrKind::kNone)
+        return false;
+    const CtUi6Token eq = lex.next();
+    if (eq.kind != CtUi6Token::Kind::kSymbol || eq.text != "=")
+        throw std::runtime_error("ui6_builder: expected '=' after '" + key + "'");
+    const CtUi6Token value = lex.next();
+    if (expected == CtAttrKind::kInt &&
+        (value.kind != CtUi6Token::Kind::kNumber ||
+         !isInt32Literal(value.text)))
+        throw std::runtime_error(
+            "ui6_builder: '" + key + "' requires an int-ranged integer");
+    if (expected == CtAttrKind::kText && value.kind != CtUi6Token::Kind::kString)
+        throw std::runtime_error("ui6_builder: '" + key + "' requires a string");
+    if (expected == CtAttrKind::kWord &&
+        (value.kind != CtUi6Token::Kind::kWord ||
+         !isAttrWordValid(key, value.text)))
+        throw std::runtime_error("ui6_builder: invalid '" + key + "' value");
+    for (const auto& a : w.attrs) {
+        if (a.first == key)
+            throw std::runtime_error("ui6_builder: duplicate attribute '" + key + "'");
+    }
+    w.attrs.emplace_back(key, value.text);
+    return true;
 }
 
 /// Parse `group=<ident>` for a radio (UI7 D7). The identifier follows the
@@ -366,6 +494,8 @@ bool parseControlAttr(CtUi6Lexer& lex, CtUi6Widget& w,
         parseGroupAttr(lex, w);
         return true;
     }
+    if (parseW1bAttr(lex, w, t.text))
+        return true;
     if (t.text == "id") {
         parseIdAttr(lex, w);
         return true;
@@ -387,6 +517,9 @@ CtUi6Layout::Entry parseControlLine(CtUi6Lexer& lex, const std::string& kind) {
         if (parseControlAttr(lex, w, t))
             continue;
         if (t.kind == CtUi6Token::Kind::kString) {
+            if (!allowsText(kind))
+                throw std::runtime_error(
+                    "ui6_builder: a text literal is not valid on this control");
             if (seenText)
                 throw std::runtime_error(
                     "ui6_builder: a control accepts one text literal only");
@@ -464,9 +597,7 @@ std::unique_ptr<CtUi6Layout> parseLayoutBody(CtUi6Lexer& lex, bool horizontal,
                                  /*isLayout*/ true});
             continue;
         }
-        if (t.text == "label" || t.text == "lineedit" || t.text == "checkbox" ||
-            t.text == "button" || t.text == "combobox" ||
-            t.text == "toolbutton" || t.text == "radio") {
+        if (isKnownKind(t.text)) {
             CtUi6Layout::Entry e = parseControlLine(lex, t.text);
             if (!e.widget.id.empty()) {
                 // Naming rule (section 3.5): an id is a lowerCamelCase identifier
@@ -591,6 +722,47 @@ std::string kindType(const std::string& kind) {
         return "ToolButton";
     if (kind == "radio")
         return "RadioButton";
+    // UI8 W1-b implemented kinds.
+    if (kind == "scrollbar")
+        return "ScrollBar";
+    if (kind == "frame")
+        return "Frame";
+    if (kind == "groupbox")
+        return "GroupBox";
+    if (kind == "slider")
+        return "Slider";
+    if (kind == "progressbar")
+        return "ProgressBar";
+    // UI8 W1-c..W1-e mappings (declared by docs/ui/20 rev.3 sec. 5.1;
+    // isKnownKind() keeps them out of the parser until their class lands).
+    if (kind == "abstractslider")
+        return "AbstractSlider";
+    if (kind == "abstractspinbox")
+        return "AbstractSpinBox";
+    if (kind == "spinbox")
+        return "SpinBox";
+    if (kind == "doublespinbox")
+        return "DoubleSpinBox";
+    if (kind == "dial")
+        return "Dial";
+    if (kind == "lcdnumber")
+        return "LcdNumber";
+    if (kind == "rubberband")
+        return "RubberBand";
+    if (kind == "sizegrip")
+        return "SizeGrip";
+    if (kind == "focusframe")
+        return "FocusFrame";
+    if (kind == "datetimeedit")
+        return "DateTimeEdit";
+    if (kind == "dateedit")
+        return "DateEdit";
+    if (kind == "timeedit")
+        return "TimeEdit";
+    if (kind == "keysequenceedit")
+        return "KeySequenceEdit";
+    if (kind == "commandlinkbutton")
+        return "CommandLinkButton";
     return "WidgetBase"; // unreachable (the parser validates kinds)
 }
 
@@ -677,6 +849,79 @@ std::string u16Literal(const std::string& text) {
     }
     out += "\"";
     return out;
+}
+
+/// Map a validated `shape` word to its C++ enum suffix.
+std::string shapeSuffix(const std::string& shape) {
+    if (shape == "noframe") return "NoFrame";
+    if (shape == "panel") return "Panel";
+    if (shape == "hline") return "HLine";
+    if (shape == "vline") return "VLine";
+    return "Box";
+}
+
+/// First `key=value` attribute value (empty when the key is absent).
+std::string attrValue(const CtUi6Widget& w, const std::string& key) {
+    for (const auto& a : w.attrs) {
+        if (a.first == key)
+            return a.second;
+    }
+    return {};
+}
+
+/// UI8 W1-b: extra `create()` arguments for the geometry-less controls.
+std::string w1bCreateArgs(const CtUi6Widget& w) {
+    if (w.kind == "groupbox") {
+        const std::string title = w.text.empty() ? attrValue(w, "title") : w.text;
+        return ", " + (title.empty() ? "u\"\"" : u16Literal(title)) +
+               (w.checkable ? ", true" : ", false");
+    }
+    if (w.kind == "frame") {
+        const std::string shape = attrValue(w, "shape");
+        const std::string width = attrValue(w, "lineWidth");
+        return ", CtFrame::Shape::k" +
+               (shape.empty() ? std::string("Box") : shapeSuffix(shape)) +
+               ", " + (width.empty() ? std::string("1") : width);
+    }
+    if (w.kind == "slider") {
+        const bool horizontal = attrValue(w, "orientation") != "vertical";
+        return ", CtAbstractSlider::Orientation::k" +
+               std::string(horizontal ? "Horizontal" : "Vertical");
+    }
+    if (w.kind == "scrollbar") {
+        const bool horizontal = attrValue(w, "orientation") == "horizontal";
+        return ", CtScrollBar::Direction::k" +
+               std::string(horizontal ? "Horizontal" : "Vertical");
+    }
+    return {};
+}
+
+/// Emit the W1-b attribute setters (after create, before setChecked).
+void emitW1bSetters(std::ostringstream& out, const CtUi6Widget& w,
+                    const std::string& ind, const std::string& var) {
+    const bool hasRange = w.kind == "slider" || w.kind == "progressbar" ||
+                          w.kind == "scrollbar";
+    if (hasRange) {
+        const std::string lo = attrValue(w, "min");
+        const std::string hi = attrValue(w, "max");
+        if (!lo.empty() || !hi.empty())
+            out << ind << var << "->setRange(" << (lo.empty() ? "0" : lo)
+                << ", " << (hi.empty() ? "100" : hi) << ");\n";
+    }
+    const std::string value = attrValue(w, "value");
+    if (!value.empty())
+        out << ind << var << "->setValue(" << value << ");\n";
+    if (w.kind == "slider") {
+        const std::string single = attrValue(w, "singleStep");
+        const std::string page = attrValue(w, "pageStep");
+        if (!single.empty())
+            out << ind << var << "->setSingleStep(" << single << ");\n";
+        if (!page.empty())
+            out << ind << var << "->setPageStep(" << page << ");\n";
+    }
+    const std::string visible = attrValue(w, "textVisible");
+    if (!visible.empty())
+        out << ind << var << "->setTextVisible(" << visible << ");\n";
 }
 
 /// The field NAME of an id'd widget (member of the Ct<Name>Ui struct).
@@ -766,13 +1011,17 @@ struct CtUi6Emitter {
                     const std::string& layoutVar) {
         const std::string var = "w" + std::to_string(widgetCounter++);
         const std::string text =
-            w.text.empty() ? "" : ", " + u16Literal(w.text);
+            (w.text.empty() || w.kind == "groupbox")
+                ? ""
+                : ", " + u16Literal(w.text);
         const std::string groupArg =
             w.group.empty() ? "" : ", ui." + groupFieldName(w.group);
         out << ind << "auto " << var << " = Ct" << kindType(w.kind)
-            << "::create(ui.root" << text << groupArg << ");\n";
+            << "::create(ui.root" << w1bCreateArgs(w) << text << groupArg
+            << ");\n";
         if (!w.id.empty())
             out << ind << "ui." << fieldName(w) << " = " << var << ";\n";
+        emitW1bSetters(out, w, ind, var);
         if (w.checkable)
             out << ind << var << "->setCheckable(true);\n";
         if (w.checked)
@@ -822,6 +1071,12 @@ void emitPrologue(std::ostringstream& out, const CtUi6Window& win) {
     out << "#include \"ui/ct_button_group.h\"\n";
     out << "#include \"ui/ct_radio_button.h\"\n";
     out << "#include \"ui/ct_tool_button.h\"\n";
+    out << "#include \"ui/ct_scroll_bar.h\"\n";
+    out << "#include \"ui/ct_frame.h\"\n";
+    out << "#include \"ui/ct_group_box.h\"\n";
+    out << "#include \"ui/ct_abstract_slider.h\"\n";
+    out << "#include \"ui/ct_slider.h\"\n";
+    out << "#include \"ui/ct_progress_bar.h\"\n";
     out << "\n";
 }
 

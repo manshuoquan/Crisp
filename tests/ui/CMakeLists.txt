@@ -53,6 +53,7 @@ add_executable(ui_tests
     test_ct_scroll_bar.cpp       # UI6: scroll value/drag/step + paint
     test_ct_combo_box.cpp        # UI6: combo open/close + selection + paint
     test_ct_ui7_widgets.cpp      # UI7: tri-state, checkable and radio group
+    test_ct_ui8_w1b.cpp          # UI8 W1-b: frame/groupbox/slider/progressbar
 )
 
 # Reuse the event test harness header (project rule: hand-written, no mock).
@@ -193,7 +194,7 @@ if(MINGW)
 endif()
 add_test(NAME dual_run_ui_wayland COMMAND dual_run_ui_wayland --log=ui_wayland.log)
 
-# Always registered: the comparator falls back to the 15-line golden trace
+# Always registered: the comparator falls back to the 19-line golden trace
 # when Qt6 is not configured, so the native path is never silently unchecked.
 add_test(NAME dual_ui_wayland_compare
     COMMAND ${CMAKE_COMMAND}

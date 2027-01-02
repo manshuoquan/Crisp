@@ -132,6 +132,11 @@ std::vector<CtDualInput> waylandSequence() {
     appendClick(out, size, dbl, anchor, held, 20, 155, 3000);
     appendClick(out, size, dbl, anchor, held, 20, 90, 4000);
     appendClick(out, size, dbl, anchor, held, 110, 90, 5000);
+    // UI8 W1-b fixed steps 9-12 (docs/ui/20 rev.3 sec. 5.2).
+    appendClick(out, size, dbl, anchor, held, 50, 205, 6000);
+    appendClick(out, size, dbl, anchor, held, 20, 205, 7000);
+    out.emplace_back(crisp::ui::dual::CtDualStep{75});
+    appendClick(out, size, dbl, anchor, held, 110, 180, 9000);
     return out;
 }
 

@@ -45,6 +45,11 @@ add_library(crisp_ui STATIC
     ct_button_group.cpp       # UI7: exclusive radio group coordinator
     ct_radio_button.cpp       # UI7: radio button
     ct_tool_button.cpp        # UI7: text-only tool button
+    ct_frame.cpp              # UI8 W1-b: frame
+    ct_group_box.cpp          # UI8 W1-b: group box
+    ct_abstract_slider.cpp    # UI8 W1-b: abstract slider base
+    ct_slider.cpp             # UI8 W1-b: slider
+    ct_progress_bar.cpp       # UI8 W1-b: progress bar
 )
 
 # platform layer (WARN-5: REQUIRED on Win32, README exception clause):

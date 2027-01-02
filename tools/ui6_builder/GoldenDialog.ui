@@ -12,6 +12,12 @@ window "GoldenDialog" {
     }
     checkbox "Tri" id=triState tristate
     hbox {
+      frame shape=hline lineWidth=2 id=divider
+      groupbox "Options" checkable id=options
+      slider min=0 max=50 value=25 orientation=horizontal id=volume
+      progressbar min=0 max=100 value=75 textVisible=false id=progress
+    }
+    hbox {
       radio "One" id=radioOne group=mainChoice checked
       radio "Two" id=radioTwo group=mainChoice
       toolbutton "Tool" id=toolButton checkable checked

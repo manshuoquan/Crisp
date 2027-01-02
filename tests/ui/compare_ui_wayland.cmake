@@ -1,7 +1,7 @@
 # compare_ui_wayland.cmake - Wayland vs Qt widget-tree dual-run comparator
 # (W-UI4, docs/ui/17 D11/D12). Compares ui_wayland.log against ui_qt.log
 # byte-for-byte when a Qt host backend is available. When Qt6 is absent from
-# the configure, compares against the fixed 15-line golden trace from
+# the configure, compares against the fixed 19-line golden trace from
 # docs/ui/09 section 4 instead, so the native Wayland path is still gated.
 # Runs via `cmake -P` with WORKING_DIRECTORY set to the tests/ui build dir;
 # DEPENDS guarantees the Wayland backend ran first.
@@ -21,7 +21,7 @@ if(wayland_len EQUAL 0)
     message(FATAL_ERROR "ui_wayland.log is EMPTY (backend failed to write?)")
 endif()
 
-# Authoritative 15-line golden from docs/ui/09 section 4 (identical to
+# Authoritative 19-line golden from docs/ui/09 section 4 (identical to
 # compare_ui_x11.cmake / compare_ui_dual.cmake). This is the ONLY golden
 # source: the native log must match it before any Qt cross-check, so two
 # identically wrong logs cannot pass.
@@ -40,6 +40,10 @@ T 9 2
 T 5 2
 T 6 2
 T 5 0
+V 12 50
+V 12 3
+V 13 75
+T 11 2
 ]=])
 
 if(NOT wayland_contents STREQUAL golden_trace)

@@ -226,6 +226,7 @@ static bool clipPixel(int& x, int& y,
 | 7 | 与 `docs/ui/19` §3.2 G1 清单的范围裁减 | 首版实现 `kDrawLine`/`kFillEllipse`/`kDrawArc`（W1-d）与记录期 `cmd.clip`，不做 `kDrawPolygon` 与独立 `kSetClip` 命令；clip 沿用既有 painter 状态；后端名单以 PixelBuffer/RHI/GDI 为主（GL 经 RHI 覆盖），逐像素一致口径按偏差 #6；登记为 W1 范围裁减，后续如 ItemViews 需要多边形再独立扩展 |
 | 8 | `docs/ui/05` §4.1 UI2 权威接口 | W1-a 以「UI8 经审查的增量注记」追加 `CtPaintCmd::clip` 与枚举 2/3（W1-d 追加 4）及栈深更新，不静默改写 UI2 原始正文 |
 | 9 | `CtProgressBar` 语义事件 | 只发 `CtValueChangedPayload`（`docs/ui/19` A 组「同上」承接上一行 `CtAbstractSlider` 的双载荷）；进度条无拖拽，故不发 `CtSliderMovedPayload` |
+| 11 | 对 `docs/ui/09` §2 输入流与 `docs/ui/10` §3.5 U6-D3 属性面的覆盖 | UI8 W1-b 将 `CtDualInput` 从纯 mapper 输入变体扩展为含 mode-agnostic 模型步骤 `CtDualStep`（固定步序 11 的 `setValue(75)`，两后端同一位置入队，不经 mapper 交叉验证），并在 `docs/ui/09` §2 步骤 11 明确登记；同时逐波扩展离线 DSL 的 `kindType()` 映射与 `key=value` 属性白名单（`docs/ui/10` §3.5 UI8 增量注记）。二者均为经审查的显式覆盖，不静默改写历史正文 |
 | 10 | 对 `docs/ui/11` §5.3 / RHI-D4 / RHI-D19「整帧单一 scissor、切批键 `(管线, 纹理)`」的覆盖 | UI8 W1-a 为 `CtPaintCmd` 增加 `hasClip`/`clip`，§2.1 要求三后端按 `cmd.clip ∩ surface` 再裁；RHI 几何在光栅层裁剪（切批键不变），字形路径则按 `cmd.clip ∩ surface` 设置逐命令 scissor，并将 glyph 切批键扩展为 `(管线, 纹理, scissor)`，空 clip 文本计 `glyphsSkipped` 并跳过；RHI1a 自动分段上传与 G1 像素一致性不变。登记为 UI8 对 UI11 上述条款的显式覆盖，`docs/ui/11` §5.3 追加对应增量注记 |
 
 ---

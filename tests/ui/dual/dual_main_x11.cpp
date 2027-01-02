@@ -1,6 +1,6 @@
 // dual_main_x11.cpp - widget-tree dual-run, X11 native mapper backend
 // (B-UI2). Maps the FIXED semantic sequence through mapX11Mouse/mapX11Key
-// (synthetic CtX11Msg — no X server needed), then drives the shared widget
+// (synthetic CtX11Msg -- no X server needed), then drives the shared widget
 // tree. The log must match dual_run_ui_qt byte-for-byte.
 
 #include <cstdio>
@@ -85,6 +85,11 @@ std::vector<CtDualInput> x11Sequence() {
     appendClick(20, 155, 3000); // tri-state: Partial -> Checked
     appendClick(20, 90, 4000);  // radio1
     appendClick(110, 90, 5000); // radio2 (clears radio1)
+    // UI8 W1-b fixed steps 9-12 (docs/ui/20 rev.3 sec. 5.2).
+    appendClick(50, 205, 6000);  // slider track -> V 12 50
+    appendClick(20, 205, 7000);  // slider track -> V 12 3
+    out.emplace_back(crisp::ui::dual::CtDualStep{75});
+    appendClick(110, 180, 9000); // group box indicator -> T 11 2
     return out;
 }
 

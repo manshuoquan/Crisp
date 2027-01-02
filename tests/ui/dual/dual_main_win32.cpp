@@ -1,12 +1,12 @@
-// dual_main_win32.cpp — widget-tree dual-run, WIN32 mapper backend
-// (UI3 O4: 控件树级完整双跑). Maps the FIXED semantic sequence through
-// mapWin32Key/mapWin32Mouse (synthetic CtRawMsg — pure, no HWND needed)
+// dual_main_win32.cpp -- widget-tree dual-run, WIN32 mapper backend
+// (UI3 O4: full widget-tree dual-run). Maps the FIXED semantic sequence through
+// mapWin32Key/mapWin32Mouse (synthetic CtRawMsg -- pure, no HWND needed)
 // into core crisp::input payloads, then drives the shared widget tree
 // (ui_dual_driver.cpp). The semantic-event log must be byte-identical to
 // the Qt-host backend's (dual_main_qt.cpp).
 //
 // Part of the CRISP project. Authoritative spec:
-// docs/ui/06-ui3-architecture.md §17 (O4); M3 §6.2 (byte compare).
+// docs/ui/06-ui3-architecture.md sec. 17 (O4); M3 sec. 6.2 (byte compare).
 
 #include <cstdio>
 #include <fstream>
@@ -114,6 +114,11 @@ std::vector<CtDualInput> win32Sequence() {
     const crisp::ui::CtSize widgetSize{300, 220};
     appendWin32Baseline(out, widgetSize, dbl);
     appendWin32Ui7(out, widgetSize, dbl);
+    // UI8 W1-b fixed steps 9-12 (docs/ui/20 rev.3 sec. 5.2).
+    appendWin32Click(out, widgetSize, dbl, 50, 205, 6000);
+    appendWin32Click(out, widgetSize, dbl, 20, 205, 7000);
+    out.emplace_back(crisp::ui::dual::CtDualStep{75});
+    appendWin32Click(out, widgetSize, dbl, 110, 180, 9000);
     return out;
 }
 
@@ -141,7 +146,7 @@ int main(int argc, char** argv) {
     // WARN-2 fix: remove any STALE log first (an incremental rebuild must
     // not leave an old file that the comparator could diff), and fail
     // loudly when the log cannot be opened (a silently-empty log would
-    // byte-match the other backend's empty log — a false green).
+    // byte-match the other backend's empty log -- a false green).
     std::remove(path.c_str());
     std::ofstream out(path.c_str(), std::ios::trunc);
     if (!out) {

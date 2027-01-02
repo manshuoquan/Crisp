@@ -11,6 +11,12 @@
 #include "ui/ct_button_group.h"
 #include "ui/ct_radio_button.h"
 #include "ui/ct_tool_button.h"
+#include "ui/ct_scroll_bar.h"
+#include "ui/ct_frame.h"
+#include "ui/ct_group_box.h"
+#include "ui/ct_abstract_slider.h"
+#include "ui/ct_slider.h"
+#include "ui/ct_progress_bar.h"
 
 namespace crisp::ui {
 
@@ -25,6 +31,10 @@ struct CtGoldenDialogUi {
     std::shared_ptr<CtPushButton> ok;
     std::shared_ptr<CtComboBox> choice;
     std::shared_ptr<CtCheckBox> triState;
+    std::shared_ptr<CtFrame> divider;
+    std::shared_ptr<CtGroupBox> options;
+    std::shared_ptr<CtSlider> volume;
+    std::shared_ptr<CtProgressBar> progress;
     std::shared_ptr<CtRadioButton> radioOne;
     std::shared_ptr<CtRadioButton> radioTwo;
     std::shared_ptr<CtToolButton> toolButton;
@@ -65,24 +75,45 @@ inline CtGoldenDialogUi buildGoldenDialogUi(
     rootLayout->addWidget(w5);
     auto l2 = std::make_unique<CtBoxLayout>(
         CtBoxLayout::Direction::kHorizontal);
-        auto w6 = CtRadioButton::create(ui.root, u"One", ui.groupMainChoice);
-        ui.radioOne = w6;
-        w6->setChecked(true);
+        auto w6 = CtFrame::create(ui.root, CtFrame::Shape::kHLine, 2);
+        ui.divider = w6;
         l2->addWidget(w6);
-        auto w7 = CtRadioButton::create(ui.root, u"Two", ui.groupMainChoice);
-        ui.radioTwo = w7;
+        auto w7 = CtGroupBox::create(ui.root, u"Options", true);
+        ui.options = w7;
+        w7->setCheckable(true);
         l2->addWidget(w7);
-        auto w8 = CtToolButton::create(ui.root, u"Tool");
-        ui.toolButton = w8;
-        w8->setCheckable(true);
-        w8->setChecked(true);
+        auto w8 = CtSlider::create(ui.root, CtAbstractSlider::Orientation::kHorizontal);
+        ui.volume = w8;
+        w8->setRange(0, 50);
+        w8->setValue(25);
         l2->addWidget(w8);
-        auto w9 = CtPushButton::create(ui.root, u"Toggle");
-        ui.toggleButton = w9;
-        w9->setCheckable(true);
-        w9->setChecked(true);
+        auto w9 = CtProgressBar::create(ui.root);
+        ui.progress = w9;
+        w9->setRange(0, 100);
+        w9->setValue(75);
+        w9->setTextVisible(false);
         l2->addWidget(w9);
     rootLayout->addLayout(std::move(l2));
+    auto l3 = std::make_unique<CtBoxLayout>(
+        CtBoxLayout::Direction::kHorizontal);
+        auto w10 = CtRadioButton::create(ui.root, u"One", ui.groupMainChoice);
+        ui.radioOne = w10;
+        w10->setChecked(true);
+        l3->addWidget(w10);
+        auto w11 = CtRadioButton::create(ui.root, u"Two", ui.groupMainChoice);
+        ui.radioTwo = w11;
+        l3->addWidget(w11);
+        auto w12 = CtToolButton::create(ui.root, u"Tool");
+        ui.toolButton = w12;
+        w12->setCheckable(true);
+        w12->setChecked(true);
+        l3->addWidget(w12);
+        auto w13 = CtPushButton::create(ui.root, u"Toggle");
+        ui.toggleButton = w13;
+        w13->setCheckable(true);
+        w13->setChecked(true);
+        l3->addWidget(w13);
+    rootLayout->addLayout(std::move(l3));
     return ui;
 }
 

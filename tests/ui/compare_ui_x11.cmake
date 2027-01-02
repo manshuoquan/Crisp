@@ -35,6 +35,10 @@ T 9 2
 T 5 2
 T 6 2
 T 5 0
+V 12 50
+V 12 3
+V 13 75
+T 11 2
 ]=])
 
 if(NOT x11_contents STREQUAL golden_trace)

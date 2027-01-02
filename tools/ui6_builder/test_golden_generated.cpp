@@ -18,8 +18,12 @@
 #include "ui/ct_check_box.h"
 #include "ui/ct_combo_box.h"
 #include "ui/ct_label.h"
+#include "ui/ct_frame.h"
+#include "ui/ct_group_box.h"
 #include "ui/ct_line_edit.h"
+#include "ui/ct_progress_bar.h"
 #include "ui/ct_push_button.h"
+#include "ui/ct_slider.h"
 
 #include "GoldenDialog_ui_builder.h" // ordinary checked-in source
 
@@ -27,9 +31,13 @@
 
 using crisp::ui::CtCheckBox;
 using crisp::ui::CtComboBox;
+using crisp::ui::CtFrame;
+using crisp::ui::CtGroupBox;
 using crisp::ui::CtLabel;
 using crisp::ui::CtLineEdit;
+using crisp::ui::CtProgressBar;
 using crisp::ui::CtPushButton;
+using crisp::ui::CtSlider;
 using crisp::ui::CtWidgetBase;
 
 namespace {
@@ -71,6 +79,23 @@ TEST_CASE(golden_header_builds_the_described_tree)
     EXPECT_EQ(ui.ok->parent().lock(), ui.root);
     EXPECT_EQ(ui.choice->parent().lock(), ui.root);
 
+    // UI8 W1-b atomic controls (DSL attributes -> public setters).
+    EXPECT_TRUE(ui.divider != nullptr);
+    EXPECT_EQ(ui.divider->shape(), CtFrame::Shape::kHLine);
+    EXPECT_EQ(ui.divider->lineWidth(), 2);
+    EXPECT_TRUE(ui.options != nullptr);
+    EXPECT_TRUE(ui.options->isCheckable());
+    EXPECT_EQ(ui.options->title(), u"Options");
+    EXPECT_TRUE(ui.volume != nullptr);
+    EXPECT_EQ(ui.volume->minimum(), 0);
+    EXPECT_EQ(ui.volume->maximum(), 50);
+    EXPECT_EQ(ui.volume->value(), 25);
+    EXPECT_EQ(ui.volume->orientation(),
+              crisp::ui::CtAbstractSlider::Orientation::kHorizontal);
+    EXPECT_TRUE(ui.progress != nullptr);
+    EXPECT_EQ(ui.progress->value(), 75);
+    EXPECT_FALSE(ui.progress->isTextVisible());
+
     // The combo's drop rows are its children (U6-D5: children, not a
     // platform popup).
     EXPECT_EQ(ui.choice->children().size(), 2u);
@@ -89,6 +114,8 @@ TEST_CASE(golden_header_is_rebuildable_and_idempotent)
     EXPECT_EQ(u1.enabled->isChecked(), u2.enabled->isChecked());
     EXPECT_EQ(u1.choice->itemCount(), u2.choice->itemCount());
     EXPECT_EQ(u1.choice->itemText(0), u2.choice->itemText(0));
+    EXPECT_EQ(u1.volume->value(), u2.volume->value());
+    EXPECT_EQ(u1.divider->lineWidth(), u2.divider->lineWidth());
 }
 
 } // namespace (anonymous)

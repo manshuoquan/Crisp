@@ -1,12 +1,12 @@
-// dual_main_qt.cpp — widget-tree dual-run, QT-HOST mapper backend
-// (UI3 O4: 控件树级完整双跑). Maps the FIXED semantic sequence through
+// dual_main_qt.cpp -- widget-tree dual-run, QT-HOST mapper backend
+// (UI3 O4: full widget-tree dual-run). Maps the FIXED semantic sequence through
 // mapBridgeKey/mapBridgeMouse (M4 bridge payloads with Qt fields) into
 // core crisp::input payloads, then drives the shared widget tree
 // (ui_dual_driver.cpp). The semantic-event log must be byte-identical to
 // the Win32 backend's (dual_main_win32.cpp).
 //
 // Part of the CRISP project. Authoritative spec:
-// docs/ui/06-ui3-architecture.md §17 (O4); M3 §6.2 (byte compare).
+// docs/ui/06-ui3-architecture.md sec. 17 (O4); M3 sec. 6.2 (byte compare).
 
 #include <chrono>
 #include <cstdio>
@@ -104,6 +104,11 @@ std::vector<CtDualInput> qtSequence() {
     const crisp::ui::CtSize widgetSize{300, 220};
     appendQtBaseline(out, widgetSize);
     appendQtUi7(out, widgetSize);
+    // UI8 W1-b fixed steps 9-12 (docs/ui/20 rev.3 sec. 5.2).
+    appendQtClick(out, widgetSize, 50, 205, 6000);
+    appendQtClick(out, widgetSize, 20, 205, 7000);
+    out.emplace_back(crisp::ui::dual::CtDualStep{75});
+    appendQtClick(out, widgetSize, 110, 180, 9000);
     return out;
 }
 
@@ -131,7 +136,7 @@ int main(int argc, char** argv) {
 
     const std::string path = parseLogPath(argc, argv);
     // WARN-2 fix: remove stale log + fail loudly on open failure (see the
-    // win32 backend — a silently-empty log would be a false green).
+    // win32 backend -- a silently-empty log would be a false green).
     std::remove(path.c_str());
     std::ofstream out(path.c_str(), std::ios::trunc);
     if (!out) {

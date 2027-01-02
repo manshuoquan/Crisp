@@ -136,6 +136,8 @@ window "MyDialog" {
 
 **DSL 属性面（定稿，U6-D3）**：首版仅 `id`（控件标识 → 生成结构成员）、`checked`（checkbox 初始勾选）、`items`（combobox 的 `item "..."` 子块）；**不做**样式/几何/信号连接 DSL（样式走 setStyle 调用方、几何走 relayout、信号走调用方 bind 语义 handler——生成器只建树不连线，对齐 UI4"owner 显式 relayout"）。
 
+> **UI8 W1-b 增量注记（docs/ui/20 rev.3 §5.1，权威规范）**：保留上文 U6-D3 历史原文。UI8 逐波扩展 `tools/ui6_builder` 的 `kindType()` 映射与 `key=value` 属性白名单：W1-b 追加 `frame`/`groupbox`/`slider`/`progressbar`/`scrollbar` 五个可解析 kind，属性为 `title`/`shape`/`lineWidth`/`orientation`/`value`/`min`/`max`/`singleStep`/`pageStep`/`textVisible` 及 `checkable`/`checked`/`tristate`/`group`；未知属性、非白名单枚举值、重复属性、非整数数值一律在离线生成期拒绝。仍**不做**样式/几何/信号连接 DSL，仍为离线 host 工具且生成头为普通源码提交；后续波次 kind 映射可先行登记，但 `isKnownKind()` 只允许已实现控件进入解析。`GoldenDialog.ui` 与 `GoldenDialog_ui_builder.h` 随各子波同步。
+
 **生成产物样例**（`MyDialog_ui_builder.h`，inline 函数；行尾 `\n`、UTF-8 无 BOM）：
 
 ```cpp

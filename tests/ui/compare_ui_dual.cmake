@@ -26,7 +26,7 @@ if(NOT EXISTS "${qt_log}")
     message(FATAL_ERROR "ui_qt.log not found at ${qt_log}")
 endif()
 
-# Authoritative 15-line golden from docs/ui/09 section 4. This is the ONLY
+# Authoritative 19-line golden from docs/ui/09 section 4. This is the ONLY
 # golden source; both backends must match it before they are compared with
 # each other, so two identically wrong logs cannot pass.
 set(golden_trace [=[F 4
@@ -44,6 +44,10 @@ T 9 2
 T 5 2
 T 6 2
 T 5 0
+V 12 50
+V 12 3
+V 13 75
+T 11 2
 ]=])
 
 # WARN-3 fix: an EMPTY log is a failure (the backend removed its stale log
@@ -71,4 +75,4 @@ if(NOT win32_contents STREQUAL qt_contents)
         "UI dual-run mismatch:\n--- ui_win32.log ---\n${win32_contents}\n--- ui_qt.log ---\n${qt_contents}")
 endif()
 
-message(STATUS "ui dual-run: both logs byte-identical to the 15-line golden")
+message(STATUS "ui dual-run: both logs byte-identical to the 19-line golden")

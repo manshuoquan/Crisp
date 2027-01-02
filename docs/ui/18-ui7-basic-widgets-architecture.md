@@ -261,7 +261,7 @@
   3. 点击 tristate checkbox widget-local `(10,10)` 两次 → `T 9 1` + `T 9 2`
   4. 点击 radio1 widget-local `(10,10)` → `T 5 2`
   5. 点击 radio2 widget-local `(10,10)` → `T 6 2` + `T 5 0`（自身先，group 后）
-- 完整期望 golden（15 行）：
+- 完整期望 golden（UI7 定稿时 15 行；UI8 W1-b 覆盖为 19 行，追加步骤见 `docs/ui/09` §2/§4）：
 
   ```text
   F 4

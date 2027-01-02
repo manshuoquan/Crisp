@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace crisp::ui6 {
@@ -32,6 +33,9 @@ struct CtUi6Widget {
     bool checkable = false;   ///< UI7: button/toolbutton checkable flag
     bool tristate = false;    ///< UI7: checkbox tri-state flag
     std::string group;        ///< UI7: radio group identifier (may be empty)
+    /// UI8 W1-b: whitelisted `key=value` attributes in source order.
+    /// An empty value means a word-only attribute (e.g. `textVisible`).
+    std::vector<std::pair<std::string, std::string>> attrs;
     std::vector<CtUi6Item> items; ///< combobox: item list
 };
 
