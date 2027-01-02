@@ -324,10 +324,10 @@ TEST_CASE(ui7_checkbox_partial_paint_uses_smaller_mark)
     cb->setCheckState(CtCheckState::kPartiallyChecked);
 
     CtPaintBackendPixelBuffer backend(CtSize{100, 50});
-    CtPainter painter;
-    EXPECT_TRUE(painter.begin(backend));
-    cb->paint(painter, cb->geometry());
-    painter.end();
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter->begin(backend));
+    cb->paint(*painter, cb->geometry());
+    painter->end();
 
     // Partial mark inset is boxEdge/3; checked inset is boxEdge/5.
     const CtColor partialEdge = backend.pixel(12, 8);
@@ -336,10 +336,10 @@ TEST_CASE(ui7_checkbox_partial_paint_uses_smaller_mark)
     EXPECT_EQ(partialCenter, CtBasicStyle::kDefaultExtended.checkMark);
 
     cb->setCheckState(CtCheckState::kChecked);
-    CtPainter checkedPainter;
-    EXPECT_TRUE(checkedPainter.begin(backend));
-    cb->paint(checkedPainter, cb->geometry());
-    checkedPainter.end();
+    auto checkedPainter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(checkedPainter->begin(backend));
+    cb->paint(*checkedPainter, cb->geometry());
+    checkedPainter->end();
     EXPECT_EQ(backend.pixel(12, 8), CtBasicStyle::kDefaultExtended.checkMark);
 }
 
@@ -546,17 +546,17 @@ TEST_CASE(ui7_checkable_buttons_paint_checked_inner_frame)
 
     // One painter is REUSED: CtPainter owns a large command buffer, so five
     // simultaneous stack instances would overflow the test thread stack.
-    CtPainter painter;
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
     CtPaintBackendPixelBuffer backend(CtSize{100, 50});
-    EXPECT_TRUE(painter.begin(backend));
-    button->paint(painter, button->geometry());
-    painter.end();
+    EXPECT_TRUE(painter->begin(backend));
+    button->paint(*painter, button->geometry());
+    painter->end();
     EXPECT_EQ(backend.pixel(5, 2), CtBasicStyle::kDefaultPalette.background);
 
     button->setChecked(true);
-    EXPECT_TRUE(painter.begin(backend));
-    button->paint(painter, button->geometry());
-    painter.end();
+    EXPECT_TRUE(painter->begin(backend));
+    button->paint(*painter, button->geometry());
+    painter->end();
     EXPECT_EQ(backend.pixel(5, 2), CtBasicStyle::kDefaultPalette.border);
 
     auto tool = CtToolButton::create(root, u"T");
@@ -564,9 +564,9 @@ TEST_CASE(ui7_checkable_buttons_paint_checked_inner_frame)
     tool->setCheckable(true);
     tool->setChecked(true);
     CtPaintBackendPixelBuffer toolBackend(CtSize{100, 70});
-    EXPECT_TRUE(painter.begin(toolBackend));
-    tool->paint(painter, tool->geometry());
-    painter.end();
+    EXPECT_TRUE(painter->begin(toolBackend));
+    tool->paint(*painter, tool->geometry());
+    painter->end();
     EXPECT_EQ(toolBackend.pixel(5, 32), CtBasicStyle::kDefaultPalette.border);
 
     CtBasicStyle::Palette altPalette = CtBasicStyle::kDefaultPalette;
@@ -577,16 +577,16 @@ TEST_CASE(ui7_checkable_buttons_paint_checked_inner_frame)
     tool->setStyle(&altStyle);
 
     CtPaintBackendPixelBuffer styled(CtSize{100, 50});
-    EXPECT_TRUE(painter.begin(styled));
-    button->paint(painter, button->geometry());
-    painter.end();
+    EXPECT_TRUE(painter->begin(styled));
+    button->paint(*painter, button->geometry());
+    painter->end();
     EXPECT_EQ(styled.pixel(5, 2), altPalette.border);
     EXPECT_EQ(styled.pixel(5, 10), altPalette.background);
 
     CtPaintBackendPixelBuffer styledTool(CtSize{100, 70});
-    EXPECT_TRUE(painter.begin(styledTool));
-    tool->paint(painter, tool->geometry());
-    painter.end();
+    EXPECT_TRUE(painter->begin(styledTool));
+    tool->paint(*painter, tool->geometry());
+    painter->end();
     EXPECT_EQ(styledTool.pixel(5, 32), altPalette.border);
 
     sendMouse(button, clickAt(10, 10, CtMouseAction::kPress));

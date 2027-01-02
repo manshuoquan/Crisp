@@ -6,8 +6,9 @@
 // THE translation layer, and the ONLY place where crisp::ui types meet the
 // device API: commands -> premultiplied vertices -> batches -> device.
 //
-// Batch key = (pipeline, texture) pair; scissor = the flush damage rect
-// (docs/ui/11-rhi-architecture.md section 5.3). Vertex upload is
+// Batch key = (pipeline, texture, scissor); the default scissor is the flush
+// damage rect, while hasClip=true text commands scope their glyph batch to
+// cmd.clip intersect surface (UI8 W1-a). Vertex upload is
 // per-segment, so the 65536-vertex cap bounds a SEGMENT, not a frame
 // (section 5.2).
 //
@@ -89,6 +90,10 @@ public:
     const CtRhiTrace& trace() const noexcept { return m_trace; }
 
 private:
+    /// The size backing the current target (pending resize wins when valid).
+    CtRhiSize effectiveSurfaceSize() const noexcept;
+    /// The effective surface as UI device-coordinate rect.
+    crisp::ui::CtRect effectiveSurfaceRect() const noexcept;
     /// Translate the pending batch and submit segment by segment.
     void translateAndDraw(const crisp::ui::CtPaintCmd* cmds,
                          std::size_t count,
@@ -101,6 +106,15 @@ private:
     /// of translateAndDraw() to keep both readable.
     void drawText(const crisp::ui::CtPaintCmd& cmd,
                   const CtRhiRect& scissor) noexcept;
+    /// Draw one UI8 solid geometry command (line/ellipse/rect) using the
+    /// shared CtPaintRaster spans so PixelBuffer/RHI pixels agree.
+    void drawGeometry(const crisp::ui::CtPaintCmd& cmd,
+                      const CtRhiRect& scissor) noexcept;
+    /// Ensure the solid pipeline batch is active for `scissor`.
+    void ensureSolidBatch(const CtRhiRect& scissor) noexcept;
+    /// Emit one premultiplied solid quad in device coordinates.
+    void emitSolidRect(const crisp::ui::CtRect& rect,
+                       std::uint32_t rgba) noexcept;
     /// Emit one glyph quad (or count a miss); advances the pen.
     bool drawOneGlyph(const CtFontKey& key, char16_t cp, int& penX,
                       int penY, std::uint32_t rgba,

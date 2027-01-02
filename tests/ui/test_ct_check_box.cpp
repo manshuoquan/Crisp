@@ -193,10 +193,10 @@ TEST_CASE(checkbox_paints_box_mark_and_text)
 
     // Paint via a local painter session (the owner provides the painter).
     CtPaintBackendPixelBuffer backend(CtSize{100, 50});
-    CtPainter painter;
-    EXPECT_TRUE(painter.begin(backend));
-    cb->paint(painter, cb->geometry());
-    painter.end();
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter->begin(backend));
+    cb->paint(*painter, cb->geometry());
+    painter->end();
 
     // The default style frame: 2*8 h-padding + 2*1 border = 18 wide,
     // 2*4 v-padding + 2*1 border = 10 high.
@@ -213,10 +213,10 @@ TEST_CASE(checkbox_paints_box_mark_and_text)
     // Checked: the inner square is the mark color.
     cb->setChecked(true);
     CtPaintBackendPixelBuffer backend2(CtSize{100, 50});
-    CtPainter painter2;
-    EXPECT_TRUE(painter2.begin(backend2));
-    cb->paint(painter2, cb->geometry());
-    painter2.end();
+    auto painter2 = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter2->begin(backend2));
+    cb->paint(*painter2, cb->geometry());
+    painter2->end();
     const CtColor mark = backend2.pixel(12, 8);
     EXPECT_EQ(mark, CtBasicStyle::kDefaultExtended.checkMark);
 
@@ -239,10 +239,10 @@ TEST_CASE(checkbox_disabled_paints_label_in_disabled_color)
     cb->setEnabled(false);
 
     CtPaintBackendPixelBuffer backend(CtSize{100, 50});
-    CtPainter painter;
-    EXPECT_TRUE(painter.begin(backend));
-    cb->paint(painter, cb->geometry());
-    painter.end();
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter->begin(backend));
+    cb->paint(*painter, cb->geometry());
+    painter->end();
 
     // The check mark survives the disable (state is data, not ink).
     EXPECT_TRUE(cb->isChecked());

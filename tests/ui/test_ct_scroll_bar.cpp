@@ -249,10 +249,10 @@ TEST_CASE(scrollbar_paints_track_and_thumb)
     bar->setValue(50);
 
     CtPaintBackendPixelBuffer backend(CtSize{120, 16});
-    CtPainter painter;
-    EXPECT_TRUE(painter.begin(backend));
-    bar->paint(painter, bar->geometry());
-    painter.end();
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter->begin(backend));
+    bar->paint(*painter, bar->geometry());
+    painter->end();
 
     // The track is the full widget surface (extended style color).
     EXPECT_EQ(backend.pixel(119, 0), CtBasicStyle::kDefaultExtended.scrollTrack);

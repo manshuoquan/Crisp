@@ -10,6 +10,7 @@
 // Hand-written test doubles only (no mock framework).
 
 #include <cstddef>
+#include <memory>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -783,10 +784,10 @@ TEST_CASE(rhi_gl_matches_pixelbuffer_end_to_end)
     // Baseline: the CPU paint backend with the same 6-command solid tree.
     crisp::ui::CtPaintBackendPixelBuffer pixel(crisp::ui::CtSize{W, H});
     {
-        crisp::ui::CtPainter painter;
-        EXPECT_TRUE(painter.begin(pixel));
-        recordEndToEndBaseline(painter);
-        painter.end();
+        auto painter = std::make_unique<crisp::ui::CtPainter>();
+        EXPECT_TRUE(painter->begin(pixel));
+        recordEndToEndBaseline(*painter);
+        painter->end();
     }
 
     CtRhiError err = CtRhiError::kOk;

@@ -4,17 +4,22 @@
 // the SOLID path (fillRect -> premultiplied quad -> batch -> draw); the glyph
 // path lands in RHI1b.
 //
-// Batch key = (pipeline, texture); scissor = the flush damage rect. Uploads
-// are per segment, so kMaxVertices bounds a segment, not a frame
+// Batch key = (pipeline, texture, scissor); default scissor is the flush
+// damage rect, with per-command clip scissor for hasClip=true text (UI8 W1-a).
+// Uploads are per segment, so kMaxVertices bounds a segment, not a frame
 // (docs/ui/11-rhi-architecture.md sections 5.2 / 5.3).
 //
 // Part of the CRISP project. Pure C++17. Includes no platform header.
 
 #include "ct_rhi_paint_backend.h"
 
+#include <algorithm>
+#include <cassert>
+#include <climits>
 #include <new>
 
 #include "ct_glyph_rasterizer.h"
+#include "ui/ct_paint_raster.h"
 
 namespace crisp::rhi {
 
@@ -42,6 +47,19 @@ void quadCorners(const crisp::ui::CtRect& r, float x[4], float y[4]) noexcept {
     y[3] = static_cast<float>(r.y + r.height);
 }
 
+/// Compare two scissor rects by value (batch-key component).
+bool sameRect(const CtRhiRect& a, const CtRhiRect& b) noexcept {
+    return a.x == b.x && a.y == b.y && a.width == b.width &&
+           a.height == b.height;
+}
+
+/// Clamp a uint32 device extent into the int coordinate range.
+int toIntExtent(std::uint32_t v) noexcept {
+    return v > static_cast<std::uint32_t>(INT_MAX)
+               ? INT_MAX
+               : static_cast<int>(v);
+}
+
 } // namespace
 
 CtRhiPaintBackend::CtRhiPaintBackend(CtRenderDevice& device,
@@ -53,15 +71,25 @@ CtRhiPaintBackend::CtRhiPaintBackend(CtRenderDevice& device,
 
 CtRhiPaintBackend::~CtRhiPaintBackend() = default;
 
+CtRhiSize CtRhiPaintBackend::effectiveSurfaceSize() const noexcept {
+    return (m_pendingSize.width > 0 && m_pendingSize.height > 0)
+               ? m_pendingSize
+               : m_surfaceSize;
+}
+
+crisp::ui::CtRect CtRhiPaintBackend::effectiveSurfaceRect() const noexcept {
+    const CtRhiSize size = effectiveSurfaceSize();
+    return crisp::ui::CtRect{0, 0, toIntExtent(size.width),
+                             toIntExtent(size.height)};
+}
+
 CtRhiError CtRhiPaintBackend::init() noexcept {
     if (!m_affinity.assertSameThread())
         return CtRhiError::kNotInitialized;
     if (m_ready)
         return CtRhiError::kOk;
 
-    const CtRhiSize size = (m_pendingSize.width > 0 && m_pendingSize.height > 0)
-                               ? m_pendingSize
-                               : m_surfaceSize;
+    const CtRhiSize size = effectiveSurfaceSize();
     if (size.width <= 0 || size.height <= 0) {
         m_trace.record(CtRhiPhase::kDegraded, 0, 
                        static_cast<std::uint32_t>(CtRhiError::kTargetSizeInvalid));
@@ -155,9 +183,7 @@ crisp::ui::CtSize CtRhiPaintBackend::size() const noexcept {
         return crisp::ui::CtSize{};
     if (!m_ready)
         return crisp::ui::CtSize{};
-    const CtRhiSize size = (m_pendingSize.width > 0 && m_pendingSize.height > 0)
-                               ? m_pendingSize
-                               : m_surfaceSize;
+    const CtRhiSize size = effectiveSurfaceSize();
     return crisp::ui::CtSize{size.width, size.height};
 }
 
@@ -227,6 +253,79 @@ void CtRhiPaintBackend::flushBatch() noexcept {
     m_vertexCount = 0;
 }
 
+void CtRhiPaintBackend::ensureSolidBatch(
+    const CtRhiRect& scissor) noexcept {
+    if (!m_solidPipeline)
+        return;
+    if (!m_hasBatch || m_batch.pipeline != m_solidPipeline.get() ||
+        m_batch.texture != nullptr) {
+        flushBatch();
+        startBatch(*m_solidPipeline, nullptr, scissor);
+    }
+}
+
+void CtRhiPaintBackend::emitSolidRect(
+    const crisp::ui::CtRect& rect, std::uint32_t rgba) noexcept {
+    // Caller (drawGeometry) has already activated the solid batch/scissor.
+    if (!m_solidPipeline || !m_hasBatch || rect.isEmpty())
+        return;
+    float cx[4];
+    float cy[4];
+    quadCorners(rect, cx, cy);
+    const CtRhiVertex quad[4] = {
+        CtRhiVertex{cx[0], cy[0], 0, 0, rgba},
+        CtRhiVertex{cx[1], cy[1], 0, 0, rgba},
+        CtRhiVertex{cx[2], cy[2], 0, 0, rgba},
+        CtRhiVertex{cx[3], cy[3], 0, 0, rgba},
+    };
+    appendQuad(quad);
+}
+
+void CtRhiPaintBackend::drawGeometry(
+    const crisp::ui::CtPaintCmd& cmd, const CtRhiRect& scissor) noexcept {
+    const crisp::ui::CtRect surface = effectiveSurfaceRect();
+    const crisp::ui::CtRect clip =
+        crisp::ui::detail::CtPaintRaster::effectiveClip(
+            cmd.clip, surface, cmd.hasClip);
+    ensureSolidBatch(scissor);
+    const std::uint32_t rgba = premultiply(cmd.color);
+    switch (cmd.type) {
+    case crisp::ui::CtPaintCmdType::kFillRect:
+        // Raw batches without an explicit clip keep their own cmd.rect.
+        emitSolidRect(cmd.hasClip
+                          ? clip
+                          : crisp::ui::detail::CtPaintRaster::clipRect(
+                                cmd.rect, surface, false, crisp::ui::CtRect{}),
+                      rgba);
+        break;
+    case crisp::ui::CtPaintCmdType::kDrawLine:
+        crisp::ui::detail::CtPaintRaster::forEachLinePixel(
+            cmd.origin, cmd.end, cmd.thickness, [&](int x, int y) {
+                if (crisp::ui::detail::CtPaintRaster::clipPixel(
+                        x, y, surface, clip, cmd.hasClip))
+                    emitSolidRect(crisp::ui::CtRect{x, y, 1, 1}, rgba);
+            });
+        break;
+    case crisp::ui::CtPaintCmdType::kFillEllipse:
+        crisp::ui::detail::CtPaintRaster::forEachEllipseSpan(
+            cmd.rect, [&](int y, int x0, int x1) {
+                std::int64_t lo = x0;
+                std::int64_t hi = x1;
+                if (crisp::ui::detail::CtPaintRaster::clipSpan(
+                        y, lo, hi, surface, clip, cmd.hasClip)) {
+                    const int sx = static_cast<int>(lo);
+                    emitSolidRect(
+                        crisp::ui::CtRect{sx, y, static_cast<int>(hi) - sx, 1},
+                        rgba);
+                }
+            });
+        break;
+    default:
+        assert(false && "CtRhiPaintBackend::drawGeometry: unexpected type");
+        break;
+    }
+}
+
 void CtRhiPaintBackend::translateAndDraw(const crisp::ui::CtPaintCmd* cmds,
                                          std::size_t count,
                                          const CtRhiRect& scissor) noexcept {
@@ -236,30 +335,22 @@ void CtRhiPaintBackend::translateAndDraw(const crisp::ui::CtPaintCmd* cmds,
         return;
     for (std::size_t i = 0; i < count; ++i) {
         const crisp::ui::CtPaintCmd& cmd = cmds[i];
-        if (cmd.type == crisp::ui::CtPaintCmdType::kDrawText) {
+        switch (cmd.type) {
+        case crisp::ui::CtPaintCmdType::kDrawText:
             drawText(cmd, scissor);
-            continue;
+            break;
+        case crisp::ui::CtPaintCmdType::kFillRect:
+        case crisp::ui::CtPaintCmdType::kDrawLine:
+        case crisp::ui::CtPaintCmdType::kFillEllipse:
+            drawGeometry(cmd, scissor);
+            break;
+        case crisp::ui::CtPaintCmdType::kDrawArc:
+            assert(false && "kDrawArc is implemented in UI8 W1-d");
+            break;
+        default:
+            assert(false && "CtRhiPaintBackend: unknown paint command");
+            break;
         }
-
-        if (!m_solidPipeline)
-            continue;
-        if (!m_hasBatch || m_batch.pipeline != m_solidPipeline.get() ||
-            m_batch.texture != nullptr) {
-            flushBatch();
-            startBatch(*m_solidPipeline, nullptr, scissor);
-        }
-
-        float cx[4];
-        float cy[4];
-        quadCorners(cmd.rect, cx, cy);
-        const std::uint32_t rgba = premultiply(cmd.color);
-        const CtRhiVertex quad[4] = {
-            CtRhiVertex{cx[0], cy[0], 0, 0, rgba},
-            CtRhiVertex{cx[1], cy[1], 0, 0, rgba},
-            CtRhiVertex{cx[2], cy[2], 0, 0, rgba},
-            CtRhiVertex{cx[3], cy[3], 0, 0, rgba},
-        };
-        appendQuad(quad);
     }
     flushBatch();
 }
@@ -290,9 +381,10 @@ bool CtRhiPaintBackend::drawOneGlyph(const CtFontKey& key, char16_t cp,
         m_stats.glyphsSkipped++;
         return false;
     }
-    // Batch key = (glyph pipeline, PAGE texture): a page switch flushes.
+    // Batch key = (glyph pipeline, PAGE texture, scissor): any change flushes
+    // so per-command text clips cannot leak into neighbouring commands.
     if (!m_hasBatch || m_batch.pipeline != m_glyphPipeline.get() ||
-        m_batch.texture != page) {
+        m_batch.texture != page || !sameRect(m_batch.scissor, scissor)) {
         flushBatch();
         startBatch(*m_glyphPipeline, page, scissor);
     }
@@ -325,6 +417,20 @@ void CtRhiPaintBackend::drawText(const crisp::ui::CtPaintCmd& cmd,
         return;
     }
 
+    CtRhiRect textScissor = scissor;
+    if (cmd.hasClip) {
+        const crisp::ui::CtRect clip =
+            crisp::ui::detail::CtPaintRaster::effectiveClip(
+                cmd.clip, effectiveSurfaceRect(), true);
+        if (clip.isEmpty()) {
+            m_stats.glyphsSkipped +=
+                static_cast<std::uint32_t>(
+                    std::min<std::size_t>(cmd.text.size(), UINT32_MAX));
+            return;
+        }
+        textScissor = CtRhiRect{clip.x, clip.y, clip.width, clip.height};
+    }
+
     CtFontKey key;
     key.pixelSize = cmd.fontPixelSize;
     key.family = cmd.family;
@@ -332,7 +438,7 @@ void CtRhiPaintBackend::drawText(const crisp::ui::CtPaintCmd& cmd,
     const std::uint32_t rgba = premultiply(cmd.color);
     int penX = cmd.origin.x;
     for (const char16_t cp : cmd.text)
-        drawOneGlyph(key, cp, penX, cmd.origin.y, rgba, scissor);
+        drawOneGlyph(key, cp, penX, cmd.origin.y, rgba, textScissor);
 }
 
 void CtRhiPaintBackend::beginFrameFor(const crisp::ui::CtRegion& damage) noexcept {

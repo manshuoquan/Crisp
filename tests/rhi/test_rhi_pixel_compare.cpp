@@ -13,14 +13,17 @@
 // Hand-written test doubles, no mock framework (project rule).
 
 #include <cstddef>
+#include <memory>
 #include <cstdint>
 #include <vector>
 
+#include "event/ct_thread_affinity.h"
 #include "rhi/ct_glyph_rasterizer.h"
 #include "rhi/ct_render_device_ref.h"
 #include "rhi/ct_rhi_paint_backend.h"
 #include "rhi/null/ct_render_device_null.h"
 
+#include "ui/ct_paint_backend.h"
 #include "ui/ct_paint_backend_pixel.h"
 #include "ui/ct_paint_cmd.h"
 #include "ui/ct_paint_types.h"
@@ -88,6 +91,88 @@ std::vector<CtPaintCmd> solidTree() {
     };
 }
 
+/// Deterministic solid coverage stub for text-clip tests (no platform font).
+class SolidRasterizer final : public CtGlyphRasterizer {
+public:
+    bool rasterize(const CtFontKey&, char16_t, CtGlyphBitmap& out) override {
+        static constexpr std::uint8_t kCoverage[16] = {
+            255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255};
+        out.coverage = kCoverage;
+        out.width = 4;
+        out.height = 4;
+        out.bearingX = 0;
+        out.bearingY = 0;
+        out.advance = 8;
+        return true;
+    }
+    bool metrics(const CtFontKey&, std::u16string_view text,
+                 CtRhiTextMetrics& out) override {
+        out.width = static_cast<int>(text.size()) * 8;
+        out.height = 16;
+        return true;
+    }
+};
+
+/// Count RGBA8888 differences between the CPU reference backend and the
+/// RHI CPU reference device; returns the first mismatch coordinate.
+int countPixelMismatches(const CtPaintBackendPixelBuffer& pixel,
+                         const std::uint8_t* refPixels, const CtSize& size,
+                         int& firstX, int& firstY) {
+    int mismatches = 0;
+    firstX = -1;
+    firstY = -1;
+    for (int y = 0; y < size.height; ++y) {
+        for (int x = 0; x < size.width; ++x) {
+            const CtColor want = pixel.pixel(x, y);
+            const std::size_t idx =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) +
+                 static_cast<std::size_t>(x)) * 4u;
+            const std::uint8_t* got = refPixels + idx;
+            if (got[0] != want.r || got[1] != want.g || got[2] != want.b ||
+                got[3] != want.a) {
+                if (mismatches == 0) {
+                    firstX = x;
+                    firstY = y;
+                }
+                ++mismatches;
+            }
+        }
+    }
+    return mismatches;
+}
+
+/// Capture the painter's recorded batch so both backends consume the exact
+/// same commands and damage (UI8 W1-a geometry consistency).
+class CtCaptureBackend final : public crisp::ui::CtPaintBackend {
+public:
+    explicit CtCaptureBackend(const CtSize& size) : m_size(size) {}
+
+    CtSize size() const noexcept override { return m_size; }
+    void submitCommands(const CtPaintCmd* cmds,
+                        std::size_t count) noexcept override {
+        m_cmds.assign(cmds, cmds + count);
+    }
+    void flush(const CtRegion& damage) noexcept override {
+        m_damage = damage;
+    }
+    bool present(const CtRect&) noexcept override { return true; }
+    bool fontMetrics(const crisp::ui::CtFont&, const std::u16string_view&,
+                     crisp::ui::CtPaintMetrics&) const noexcept override {
+        return false;
+    }
+    const std::vector<CtPaintCmd>& commands() const noexcept {
+        return m_cmds;
+    }
+    CtRegion damage() const noexcept { return m_damage; }
+
+private:
+    CtSize m_size;
+    std::vector<CtPaintCmd> m_cmds;
+    CtRegion m_damage;
+    crisp::event::CtThreadAffinity m_affinity;
+};
+
 } // namespace
 
 TEST_CASE(rhi_ref_matches_pixelbuffer_for_a_solid_tree)
@@ -98,14 +183,14 @@ TEST_CASE(rhi_ref_matches_pixelbuffer_for_a_solid_tree)
     // --- baseline: the existing CPU backend ---
     CtPaintBackendPixelBuffer pixel(size);
     {
-        CtPainter painter;
-        EXPECT_TRUE(painter.begin(pixel));
+        auto painter = std::make_unique<crisp::ui::CtPainter>();
+        EXPECT_TRUE(painter->begin(pixel));
         for (const CtPaintCmd& c : cmds) {
             // Record through the painter so the baseline follows the same
             // path a control would take.
-            painter.fillRect(c.rect, c.color);
+            painter->fillRect(c.rect, c.color);
         }
-        painter.end();
+        painter->end();
     }
 
     // --- candidate: RHI paint backend + CPU reference device ---
@@ -251,4 +336,167 @@ TEST_CASE(rhi_backend_counts_skipped_text)
     rhi.flush(damage);
 
     EXPECT_EQ(rhi.stats().glyphsSkipped, 5u); // one per glyph, counted
+}
+
+TEST_CASE(rhi_ref_matches_pixelbuffer_for_line_and_ellipse)
+{
+    // UI8 W1-a: both backends share CtPaintRaster, so line and ellipse
+    // primitives must produce byte-identical RGBA8888 frames.
+    const CtSize size{48, 36};
+    CtCaptureBackend capture(size);
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter->begin(capture));
+    painter->clip(CtRect{4, 3, 36, 26});
+    painter->fillEllipse(CtRect{2, 2, 40, 30}, CtColor{0, 0, 255, 255});
+    painter->drawLine(CtPoint{0, 16}, CtPoint{47, 16},
+                      CtColor{255, 0, 0, 255}, 1);
+    painter->drawLine(CtPoint{8, 6}, CtPoint{30, 22},
+                      CtColor{0, 255, 0, 255}, 3);
+    painter->end();
+
+    CtPaintBackendPixelBuffer pixel(size);
+    pixel.submitCommands(capture.commands().data(), capture.commands().size());
+    pixel.flush(capture.damage());
+
+    CtRenderDeviceRef device(CtRhiSize{size.width, size.height});
+    StubRasterizer raster;
+    CtRhiPaintBackend rhi(device, raster, CtRhiSize{size.width, size.height});
+    EXPECT_EQ(static_cast<int>(rhi.init()), static_cast<int>(CtRhiError::kOk));
+    rhi.submitCommands(capture.commands().data(), capture.commands().size());
+    rhi.flush(capture.damage());
+    EXPECT_TRUE(rhi.present(CtRect{0, 0, size.width, size.height}));
+
+    int firstX = -1;
+    int firstY = -1;
+    const int mismatches =
+        countPixelMismatches(pixel, device.pixels(), size, firstX, firstY);
+    if (mismatches != 0)
+        std::printf("first geometry pixel mismatch at (%d,%d)\n", firstX, firstY);
+    EXPECT_EQ(mismatches, 0);
+}
+
+TEST_CASE(rhi_ref_matches_pixelbuffer_after_resize)
+{
+    // UI8 W1-a: drawGeometry/effectiveClip must use the resized surface,
+    // not the construction-time one (docs/ui/11 section 5.5).
+    const CtSize size{40, 30};
+    CtCaptureBackend capture(size);
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter->begin(capture));
+    painter->clip(CtRect{5, 5, 20, 20});
+    painter->fillEllipse(CtRect{0, 0, 30, 30}, CtColor{0, 0, 255, 255});
+    painter->drawLine(CtPoint{0, 15}, CtPoint{39, 15},
+                      CtColor{255, 0, 0, 255}, 1);
+    painter->end();
+
+    CtPaintBackendPixelBuffer pixel(size);
+    pixel.submitCommands(capture.commands().data(), capture.commands().size());
+    pixel.flush(capture.damage());
+
+    CtRenderDeviceRef device(CtRhiSize{16, 16});
+    StubRasterizer raster;
+    CtRhiPaintBackend rhi(device, raster, CtRhiSize{16, 16});
+    EXPECT_EQ(static_cast<int>(rhi.init()), static_cast<int>(CtRhiError::kOk));
+    EXPECT_EQ(static_cast<int>(rhi.resizeSurface(size.width, size.height)),
+              static_cast<int>(CtRhiError::kOk));
+    rhi.submitCommands(capture.commands().data(), capture.commands().size());
+    rhi.flush(capture.damage());
+    EXPECT_TRUE(rhi.present(CtRect{0, 0, size.width, size.height}));
+
+    int firstX = -1;
+    int firstY = -1;
+    const int mismatches =
+        countPixelMismatches(pixel, device.pixels(), size, firstX, firstY);
+    if (mismatches != 0)
+        std::printf("first resize mismatch at (%d,%d)\n", firstX, firstY);
+    EXPECT_EQ(mismatches, 0);
+}
+
+TEST_CASE(rhi_ref_matches_pixelbuffer_for_raw_and_empty_clip_batches)
+{
+    const CtSize size{24, 16};
+    CtPaintCmd rawRect{};
+    rawRect.type = CtPaintCmdType::kFillRect;
+    rawRect.rect = CtRect{2, 2, 8, 6};
+    rawRect.color = CtColor{10, 20, 30, 255}; // hasClip=false: legacy batch
+    CtPaintCmd rawLine{};
+    rawLine.type = CtPaintCmdType::kDrawLine;
+    rawLine.origin = CtPoint{0, 10};
+    rawLine.end = CtPoint{23, 10};
+    rawLine.color = CtColor{255, 0, 0, 255};
+    CtPaintCmd emptyClip{};
+    emptyClip.type = CtPaintCmdType::kFillRect;
+    emptyClip.rect = CtRect{0, 0, 24, 16};
+    emptyClip.color = CtColor{0, 255, 0, 255};
+    emptyClip.hasClip = true; // explicit empty clip: draws nothing
+    const CtPaintCmd cmds[] = {rawRect, rawLine, emptyClip};
+
+    CtRegion damage;
+    damage.bounds = CtRect{0, 0, size.width, size.height};
+    CtPaintBackendPixelBuffer pixel(size);
+    pixel.submitCommands(cmds, 3);
+    pixel.flush(damage);
+
+    CtRenderDeviceRef device(CtRhiSize{size.width, size.height});
+    StubRasterizer raster;
+    CtRhiPaintBackend rhi(device, raster, CtRhiSize{size.width, size.height});
+    EXPECT_EQ(static_cast<int>(rhi.init()), static_cast<int>(CtRhiError::kOk));
+    rhi.submitCommands(cmds, 3);
+    rhi.flush(damage);
+    EXPECT_TRUE(rhi.present(CtRect{0, 0, size.width, size.height}));
+
+    int firstX = -1;
+    int firstY = -1;
+    EXPECT_EQ(countPixelMismatches(pixel, device.pixels(), size, firstX, firstY),
+              0);
+    EXPECT_EQ(pixel.pixel(3, 3).r, 10);
+    EXPECT_EQ(pixel.pixel(5, 10).r, 255);
+    EXPECT_EQ(pixel.pixel(20, 3).g, 0); // empty-clip command did not paint
+}
+
+TEST_CASE(rhi_text_respects_per_command_clip)
+{
+    // UI8 W1-a: when two clipped text commands share a frame, each glyph
+    // batch must be clipped by its own cmd.clip, not just frame damage.
+    const CtSize size{40, 20};
+    CtPaintCmd left{};
+    left.type = CtPaintCmdType::kDrawText;
+    left.origin = CtPoint{2, 10};
+    left.color = CtColor{255, 0, 0, 255};
+    left.text = u"AA";
+    left.hasClip = true;
+    left.clip = CtRect{0, 0, 8, 20};
+    CtPaintCmd right{};
+    right.type = CtPaintCmdType::kDrawText;
+    right.origin = CtPoint{20, 10};
+    right.color = CtColor{0, 0, 255, 255};
+    right.text = u"BB";
+    right.hasClip = true;
+    right.clip = CtRect{24, 0, 16, 20};
+    const CtPaintCmd cmds[] = {left, right};
+
+    CtRenderDeviceRef device(CtRhiSize{size.width, size.height});
+    SolidRasterizer raster;
+    CtRhiPaintBackend rhi(device, raster, CtRhiSize{size.width, size.height});
+    EXPECT_EQ(static_cast<int>(rhi.init()), static_cast<int>(CtRhiError::kOk));
+    CtRegion damage;
+    damage.bounds = CtRect{0, 0, size.width, size.height};
+    for (int frame = 0; frame < 2; ++frame) {
+        // First frame stages glyphs; second draws them from the atlas.
+        rhi.submitCommands(cmds, 2);
+        rhi.flush(damage);
+    }
+    EXPECT_TRUE(rhi.present(damage.bounds));
+
+    const std::uint8_t* px = device.pixels();
+    auto at = [&](int x, int y) {
+        const std::size_t idx =
+            (static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) +
+             static_cast<std::size_t>(x)) * 4u;
+        return CtColor{px[idx], px[idx + 1], px[idx + 2], px[idx + 3]};
+    };
+    EXPECT_EQ(at(3, 11).r, 255); // inside left clip
+    EXPECT_EQ(at(11, 11).a, 0);  // second glyph of left text is outside clip
+    EXPECT_EQ(at(29, 11).b, 255); // inside right clip
+    EXPECT_EQ(at(21, 11).a, 0);   // first glyph of right text is outside clip
 }

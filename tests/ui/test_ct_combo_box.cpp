@@ -283,10 +283,10 @@ TEST_CASE(combo_paints_header_arrow_and_drop_list)
     // Closed: paint the header only. The widget is 24 high - the drop
     // area is NOT drawn.
     CtPaintBackendPixelBuffer backend(CtSize{120, 24});
-    CtPainter painter;
-    EXPECT_TRUE(painter.begin(backend));
-    combo->paint(painter, combo->geometry());
-    painter.end();
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter->begin(backend));
+    combo->paint(*painter, combo->geometry());
+    painter->end();
 
     // The arrow: frame.width = 18 (2*8 + 2*1). arrowX = right - 9 - 16 =
     // 120-9-16 = 95; arrowY = (24-16)/2 = 4. The lower arrow bar spans
@@ -299,10 +299,10 @@ TEST_CASE(combo_paints_header_arrow_and_drop_list)
     // is NOT highlighted - assert that first, then the highlight.
     combo->setOpen(true);
     CtPaintBackendPixelBuffer backendOpen(CtSize{120, 72});
-    CtPainter painterOpen;
-    EXPECT_TRUE(painterOpen.begin(backendOpen));
-    combo->paint(painterOpen, combo->geometry());
-    painterOpen.end();
+    auto painterOpen = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painterOpen->begin(backendOpen));
+    combo->paint(*painterOpen, combo->geometry());
+    painterOpen->end();
     EXPECT_EQ(backendOpen.pixel(60, 30),
               CtBasicStyle::kDefaultPalette.background); // row 0, no selection
 
@@ -311,10 +311,10 @@ TEST_CASE(combo_paints_header_arrow_and_drop_list)
     combo->setCurrentIndex(0);
     combo->setOpen(true);
     CtPaintBackendPixelBuffer backend3(CtSize{120, 72});
-    CtPainter painter3;
-    EXPECT_TRUE(painter3.begin(backend3));
-    combo->paint(painter3, combo->geometry());
-    painter3.end();
+    auto painter3 = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter3->begin(backend3));
+    combo->paint(*painter3, combo->geometry());
+    painter3->end();
     const CtColor row0Bg = backend3.pixel(60, 30);
     EXPECT_EQ(row0Bg, CtBasicStyle::kDefaultPalette.border);
     // Row 1 background = the widget background (not highlighted).

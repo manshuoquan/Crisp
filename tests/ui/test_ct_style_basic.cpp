@@ -1,8 +1,8 @@
-// Unit tests: crisp::ui basic style + widget paint via style (UI5 §4.5).
+// Unit tests: crisp::ui basic style + widget paint via style (UI5 sec. 4.5).
 //
 // Covers: deterministic per-state palette mapping (table-driven), the
-// style's sizeHint frame contribution, and the P3 contract — a control
-// paints ONLY through the style (same widget, different style → different
+// style's sizeHint frame contribution, and the P3 contract -- a control
+// paints ONLY through the style (same widget, different style -> different
 // pixels, asserted on the PixelBuffer backend).
 //
 // Hand-written test doubles, no mock framework (project rule).
@@ -43,7 +43,7 @@ using crisp::ui::CtWidgetBase;
 namespace {
 
 /// A custom style with a distinctive palette (same interface, different
-/// data — the P3 mock-free assertion driver).
+/// data -- the P3 mock-free assertion driver).
 class CtDistinctStyle final : public CtStyle {
 public:
     CtColor textColor(const CtWidgetBase&) const noexcept override {
@@ -67,7 +67,7 @@ public:
     }
     CtExtendedControlStyle extendedControlStyle(
         const CtWidgetBase&) const noexcept override {
-        // (UI6, U6-D6) A DISTINCT extended palette — the P3 assertion
+        // (UI6, U6-D6) A DISTINCT extended palette -- the P3 assertion
         // driver for the extended controls.
         CtExtendedControlStyle ext;
         ext.checkBoxBoxBorder = CtColor{9, 9, 9, 255};
@@ -144,11 +144,11 @@ TEST_CASE(style_button_size_hint_adds_frame)
 /// into it).
 template <typename Widget>
 void paintWidget(Widget& w, CtPaintBackend& backend) {
-    CtPainter painter;
-    if (!painter.begin(backend))
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    if (!painter->begin(backend))
         return;
-    w.paint(painter, w.geometry());
-    painter.end();
+    w.paint(*painter, w.geometry());
+    painter->end();
 }
 
 TEST_CASE(style_button_paints_background_and_text_via_style)
@@ -186,7 +186,7 @@ TEST_CASE(style_same_widget_different_style_different_pixels)
     const CtColor defaultBorder = backendDefault.pixel(0, 0);
 
     // Paint the SAME widget with a DIFFERENT style (P3: the control only
-    // asks the style — different style → different pixels, mock-free).
+    // asks the style -- different style -> different pixels, mock-free).
     CtDistinctStyle distinct;
     btn->setStyle(&distinct);
     CtPaintBackendPixelBuffer backendDistinct(CtSize{100, 60});
@@ -297,10 +297,10 @@ TEST_CASE(style_extended_size_drives_checkbox_and_combo_paint)
     // (x = 9 + 8 = 17) is the background, while at the default it is fill.
     cb->setStyle(&smallStyle);
     CtPaintBackendPixelBuffer smallPixels(CtSize{100, 50});
-    CtPainter painterSmall;
-    EXPECT_TRUE(painterSmall.begin(smallPixels));
-    cb->paint(painterSmall, cb->geometry());
-    painterSmall.end();
+    auto painterSmall = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painterSmall->begin(smallPixels));
+    cb->paint(*painterSmall, cb->geometry());
+    painterSmall->end();
     EXPECT_NE(smallPixels.pixel(17, 12),
               CtBasicStyle::kDefaultExtended.checkBoxBoxFill);
 

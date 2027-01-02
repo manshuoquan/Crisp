@@ -844,6 +844,8 @@ flushBatch():
 4. 顺序 = 记录顺序（不重排，UI 依赖 z 序）；
 5. 顶点容量耗尽必须**中途切批**：不丢顶点、不分配。
 
+> **UI8 W1-a 增量注记（权威规范见 docs/ui/20 rev.3 §2.3 / §6 偏差 #10）**：`CtPaintCmd` 追加 `hasClip` 与 `clip` 后，上表「无 per-command scissor」与切批键 `(管线, 纹理)` 在 UI8 下扩展为：几何命令仍在光栅层按 `cmd.clip ∩ surface` 裁剪（切批键不变），字形路径对 `hasClip=true` 的文本以 `cmd.clip ∩ surface` 作为该批次 scissor，切批键扩展为 `(管线, 纹理, scissor)`；空 clip 文本计入 `glyphsSkipped` 并跳过。合批不变量 1–5 在各自 scissor 段内保持成立，RHI1a 分段上传与 G1 逐像素一致性不变。
+
 ### 5.4 坐标与像素对齐契约（rev.1 缺失 M-5.4）
 
 | 项 | 定案 |
@@ -1203,7 +1205,7 @@ endif()
 | RHI-D1 | 第三方 RHI | **否**，自研 | 零框架依赖 |
 | RHI-D2 | 着色器策略 | **内置固定着色器**（2 个），不引入 glslang/DXC | 只有 2 条绘制路径 |
 | RHI-D3 | 首版后端 | **Null + Ref + D3D11**，OpenGL 次之 | D3D11 覆盖目标平台 |
-| RHI-D4 | 合批粒度 | **切批键 = (管线, 纹理) 对**（见 RHI-D19）；scissor = 整帧 damage 常量 | `CtPaintCmd` 无 clip 字段（C2） |
+| RHI-D4 | 合批粒度 | **切批键 = (管线, 纹理) 对**（见 RHI-D19）；scissor = 整帧 damage 常量（**UI8 W1-a 扩展见 §5.3 增量注记 / docs/ui/20 偏差 #10**） | `CtPaintCmd` 无 clip 字段（C2）；UI8 追加 clip 后按命令裁剪 |
 | RHI-D5 | 文本路径 | **glyph atlas quad**；页满 → 跳过 + 计数（**不回退 CPU**） | GPU 无 CPU 表面（C-Fix） |
 | RHI-D6 | alpha 模型 | **预乘 alpha 不变量**，`ONE/ONE_MINUS_SRC_ALPHA` | 否则边缘发黑 |
 | RHI-D7 | 顶点容量 | **按顶点 `kMaxVertices=65536`**（1.25 MB），超限中途切批 | 文本 6 顶点/字形（C8） |
@@ -1217,7 +1219,7 @@ endif()
 | RHI-D15 | 上传时序 | **翻译边分段上传（uploadVertices / uploadTexture）-> draw -> endFrame**；无 batch 对象 | 分段上传 + 单一通道（§5.2） |
 | RHI-D16 | 交换链归属 | **RHI 平台设备后端**，`resizeTarget` 重建 | 修正非目标表述（C5） |
 | RHI-D18 | 权威图像存储 | **持久离屏 m_colorTarget**（surface 尺寸）：flush 只重绘 damage；present 时 **blit 整目标**到 backbuffer，`rect` 仅作 Present1 dirty hint | 交换链不跨帧保留内容；也是 G1 的比对载体（§5.0） |
-| RHI-D19 | 切批键完整定义 | **(管线, 纹理)** 对；两页 atlas 按页切批 | §5.3 |
+| RHI-D19 | 切批键完整定义 | **(管线, 纹理)** 对；两页 atlas 按页切批（**UI8 W1-a 字形路径扩展为 (管线, 纹理, scissor)**） | §5.3 |
 | RHI-D20 | 后端构造失败通道 | **两阶段**：ctor 无失败 + init() 返回 CtRhiError；失败后 inert | ctor 无法返回错误码（§4.7） |
 | RHI-D21 | resize 触发者 | **应用窗口驱动层显式调用** resizeSurface + attachSurface；RHI 不订阅窗口事件 | G4 + §13#6（§5.5） |
 | RHI-D22 | trace 粒度 | Stats（单帧计数）+ CtRhiTrace（跨帧 12 相位环）并存 | 计数器不等于 trace（§7B） |

@@ -1,15 +1,16 @@
-// Unit tests: crisp::ui backing store (CtBackingStore, UI2 §4.3).
+// Unit tests: crisp::ui backing store (CtBackingStore, UI2 sec. 4.3).
 //
 // Covers: N addDamage -> 1 flush batching (lastFlushBatchCount == N, MUST-3
 // frame sequence); flush writes kPainted + clears widget damage (MUST-2
 // kDamage -> kPainted pairing); flush clears the store damage + resets the
 // batch count; the full hot path (addDamage + flush) performs ZERO heap
-// allocations (§6.1/§6.2); kDamage -> kPainted pairing purity (no
+// allocations (sec. 6.1/sec. 6.2); kDamage -> kPainted pairing purity (no
 // kPaintState pollution, WARN-A).
 //
 // Hand-written test doubles, no mock framework (project rule).
 
 #include <atomic>
+#include <memory>
 #include <cstddef>
 #include <cstdlib>
 #include <new>
@@ -73,14 +74,14 @@ TEST_CASE(backing_store_flush_writes_kpainted_and_clears_damage)
 
     // The painting step of the frame: the painter draws into the store's
     // backend; end() executes the commands (backend.flush).
-    crisp::ui::CtPainter painter;
-    EXPECT_TRUE(painter.begin(store.backend()));
-    painter.fillRect(CtRect{0, 0, 10, 10}, CtColor::white());
-    painter.end();
+    auto painter = std::make_unique<crisp::ui::CtPainter>();
+    EXPECT_TRUE(painter->begin(store.backend()));
+    painter->fillRect(CtRect{0, 0, 10, 10}, CtColor::white());
+    painter->end();
 
     // store.flush() writes kPainted on the affected widget + clears its
     // damage (MUST-2: kDamage -> kPainted pairing). It does NOT repaint
-    // (the drawing already happened in painter.end() -> backend.flush).
+    // (the drawing already happened in painter->end() -> backend.flush).
     store.flush();
 
     EXPECT_TRUE(widget->dirtyRegion().isEmpty()); // clearDamage called
@@ -121,13 +122,13 @@ TEST_CASE(backing_store_hot_path_allocates_zero)
 
     // Warm-up: construct everything + one full frame so the store's
     // reserved list and the widget's ring are set up (allocations BEFORE
-    // arming, §6.2).
+    // arming, sec. 6.2).
     std::vector<std::weak_ptr<CtWidgetBase>> affected{widget};
     store.addDamage(CtRegion{CtRect{0, 0, 5, 5}}, affected);
     store.flush();
 
     // Armed hot path: N addDamage + 1 flush must perform ZERO heap
-    // allocations (§6.1: addDamage is O(1) single-rect union + bounded
+    // allocations (sec. 6.1: addDamage is O(1) single-rect union + bounded
     // list push; flush only presents + bookkeeping).
     g_allocCount.store(0, std::memory_order_relaxed);
     g_counting.store(true, std::memory_order_relaxed);
@@ -152,24 +153,24 @@ TEST_CASE(backing_store_flush_kpainted_pair_has_no_paint_state)
 
     // The painter's trace sink is a SEPARATE ring (WARN-A): the stack-
     // depth records land THERE, never inside the widget's own kDamage ->
-    // kPainted pairing (the pairing stays pure, §7.2).
+    // kPainted pairing (the pairing stays pure, sec. 7.2).
     crisp::ui::CtWidgetTrace painterTrace;
-    crisp::ui::CtPainter painter(&painterTrace);
+    auto painter = std::make_unique<crisp::ui::CtPainter>(&painterTrace);
 
     widget->markDamage(CtRect{0, 0, 10, 10});
     std::vector<std::weak_ptr<CtWidgetBase>> affected{widget};
     store.addDamage(CtRegion{widget->dirtyRegion().bounds}, affected);
 
     // MUST-3 frame sequence with the sink wired in.
-    EXPECT_TRUE(painter.begin(store.backend()));
-    painter.save();
-    painter.restore();
-    painter.fillRect(CtRect{0, 0, 10, 10}, CtColor::white());
-    painter.end(); // -> backend.flush(damage)
+    EXPECT_TRUE(painter->begin(store.backend()));
+    painter->save();
+    painter->restore();
+    painter->fillRect(CtRect{0, 0, 10, 10}, CtColor::white());
+    painter->end(); // -> backend.flush(damage)
     store.flush(); // -> kPainted + clearDamage
 
     // The widget's ring has only its OWN records: kCreated, kDamage,
-    // kPainted — NO kPaintState inside the kDamage -> kPainted pair
+    // kPainted -- NO kPaintState inside the kDamage -> kPainted pair
     // (pairing purity, SUGGEST; WARN-A).
     crisp::ui::CtWidgetRecord out[8];
     const std::size_t n = widget->trace().copyOut(out, 8);

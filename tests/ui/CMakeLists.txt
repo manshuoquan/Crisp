@@ -35,6 +35,7 @@ add_executable(ui_tests
     test_ct_widget_base.cpp
     test_ct_paint_types.cpp
     test_ct_painter.cpp
+    test_ct_paint_raster.cpp    # UI8 W1-a: integer raster + geometry commands
     test_ct_paint_backend_pixel.cpp
     test_ct_backing_store.cpp
     test_ct_input_mapper.cpp     # UI3: mapper table-driven tests

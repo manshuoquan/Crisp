@@ -1,8 +1,8 @@
 #pragma once
 
-// ct_painter.h — UI2 painter state machine (crisp::ui).
+// ct_painter.h -- UI2 painter state machine (crisp::ui).
 // Record-style command buffer (D1); begin/end pair; save/restore stack.
-// Authoritative spec: docs/ui/05-ui2-architecture.md §4.1 / §10.
+// Authoritative spec: docs/ui/05-ui2-architecture.md sec. 4.1 / sec. 10.
 
 #include <cstddef>
 #include <cstdint>
@@ -15,15 +15,15 @@
 namespace crisp::ui {
 
 /// One transform+clip stack entry (D3: the transform is applied to
-/// commands AT RECORD TIME — the entry only stores the current translate
+/// commands AT RECORD TIME -- the entry only stores the current translate
 /// and clip used for that application, so save/restore can roll back).
 struct CtPaintState {
-    int tx = 0;        ///< current translate dx (device coords)
-    int ty = 0;        ///< current translate dy (device coords)
+    std::int64_t tx = 0; ///< current translate dx (64-bit saturating sum)
+    std::int64_t ty = 0; ///< current translate dy (64-bit saturating sum)
     CtRect clip;       ///< current clip rect (device coords)
-    bool clipSet = false; ///< true once clip() was called — distinguishes
+    bool clipSet = false; ///< true once clip() was called -- distinguishes
                           ///< "no clip" (draw anywhere on the surface) from
-                          ///< "clip(empty)" (nothing draws, §4.1/§14)
+                          ///< "clip(empty)" (nothing draws, sec. 4.1/sec. 14)
 };
 
 /// Painter state machine. begin() targets a CtPaintBackend; end() flushes.
@@ -77,6 +77,17 @@ public:
     void drawText(const CtPoint& origin, const std::u16string_view& text,
                   const CtFont& font, const CtColor& color) noexcept;
 
+    /// Draw a solid line from `p1` to `p2` with square caps (UI8 W1-a).
+    /// Translate/clip are applied at record time; cmd.clip includes the
+    /// thickness expansion. Over-budget commands set overflowed() and are
+    /// rejected so all backends see the same command set.
+    void drawLine(const CtPoint& p1, const CtPoint& p2, const CtColor& color,
+                  int thickness = 1) noexcept;
+
+    /// Fill an ellipse inscribed in `rect` (UI8 W1-a). `cmd.rect` keeps the
+    /// translated full bounding box; cmd.clip bounds the drawn pixels.
+    void fillEllipse(const CtRect& rect, const CtColor& color) noexcept;
+
     /// Number of commands recorded this session (test hook).
     std::size_t commandCount() const noexcept;
 
@@ -109,7 +120,7 @@ private:
 
     CtPaintBackend* m_backend = nullptr;      ///< active backend (null when idle)
     CtSize m_surfaceSize;                     ///< cached at begin() (PA5: clipped()
-                                              ///< must NOT re-query size() — the
+                                              ///< must NOT re-query size() -- the
                                               ///< thread-guard abort would move from
                                               ///< begin() into fillRect)
     CtPaintCmd m_cmds[kMaxPaintCmds];         ///< record-style buffer
@@ -122,8 +133,9 @@ private:
     std::size_t m_stackDepth = 0;             ///< valid entries (<= kMaxStackDepth)
 
     // NOTE (WARN-2): CtPainter is INTENDED to live on the heap or as a
-    // per-window member — m_cmds[kMaxPaintCmds] is ~0.5MB; do NOT stack-
-    // allocate in deep call chains (MinGW 8.1 1MB default stack).
+    // per-window member -- m_cmds[kMaxPaintCmds] is ~0.8MB after UI8 W1-a
+    // added per-command clip/geometry fields; do NOT stack-allocate in deep
+    // call chains (MinGW 8.1 1MB default stack).
 };
 
 /// Whether a widget phase is the UI2 painter stack-depth marker.

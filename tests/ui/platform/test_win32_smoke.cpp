@@ -32,7 +32,7 @@ using crisp::input::CtMouseButtons;
 namespace {
 
 // ---------------------------------------------------------------------------
-// mapWin32* - table-driven field assertions (UI3 §8.2/§8.3)
+// mapWin32* - table-driven field assertions (UI3 sec. 8.2/sec. 8.3)
 // ---------------------------------------------------------------------------
 
 TEST_CASE(win32_mapper_mouse_press_release)
@@ -221,7 +221,7 @@ TEST_CASE(win32_mapper_timestamp_filled)
 }
 
 // ---------------------------------------------------------------------------
-// CtPlatformWindow surfaceSize/eventSource contract (§8.2)
+// CtPlatformWindow surfaceSize/eventSource contract (sec. 8.2)
 // ---------------------------------------------------------------------------
 
 TEST_CASE(win32_platform_window_contract)
@@ -236,13 +236,13 @@ TEST_CASE(win32_platform_window_contract)
 }
 
 // ---------------------------------------------------------------------------
-// CtPaintBackendGdi contract (UI3 §5.4 thread guard + basic ops)
+// CtPaintBackendGdi contract (UI3 sec. 5.4 thread guard + basic ops)
 // ---------------------------------------------------------------------------
 
 TEST_CASE(gdi_backend_thread_guard_and_contract)
 {
     // GDI backend targets a real window DC (thread-affined to the
-    // constructing thread, UI3 §5.4). Create a hidden window.
+    // constructing thread, UI3 sec. 5.4). Create a hidden window.
     crisp::ui::CtPlatformWindowWin32 win("GDI smoke", 320, 240);
     const auto size = win.surfaceSize();
 
@@ -261,17 +261,32 @@ TEST_CASE(gdi_backend_thread_guard_and_contract)
     EXPECT_TRUE(gdi.present(crisp::ui::CtRect{0, 0, 10, 10}));
 
     // Real command batch: submit a fill + text, flush executes into the
-    // memory DC, present blits (05 §4.2.2 FillRect/DrawTextW path).
+    // memory DC, present blits (05 sec. 4.2.2 FillRect/DrawTextW path).
     const char16_t text[] = u"Hi";
-    const crisp::ui::CtPaintCmd cmds[] = {
-        {crisp::ui::CtPaintCmdType::kFillRect,
-         crisp::ui::CtRect{0, 0, 20, 20}, {}, crisp::ui::CtColor{255, 0, 0, 255},
-         14, {}, {}},
-        {crisp::ui::CtPaintCmdType::kDrawText,
-         {}, crisp::ui::CtPoint{2, 2}, crisp::ui::CtColor{0, 0, 255, 255},
-         14, {}, std::u16string_view(text, 2)},
-    };
-    gdi.submitCommands(cmds, 2);
+    crisp::ui::CtPaintCmd fill{};
+    fill.type = crisp::ui::CtPaintCmdType::kFillRect;
+    fill.rect = crisp::ui::CtRect{0, 0, 20, 20};
+    fill.color = crisp::ui::CtColor{255, 0, 0, 255};
+    crisp::ui::CtPaintCmd textCmd{};
+    textCmd.type = crisp::ui::CtPaintCmdType::kDrawText;
+    textCmd.origin = crisp::ui::CtPoint{2, 2};
+    textCmd.color = crisp::ui::CtColor{0, 0, 255, 255};
+    textCmd.text = std::u16string_view(text, 2);
+    crisp::ui::CtPaintCmd line{};
+    line.type = crisp::ui::CtPaintCmdType::kDrawLine;
+    line.origin = crisp::ui::CtPoint{0, 0};
+    line.end = crisp::ui::CtPoint{19, 19};
+    line.color = crisp::ui::CtColor{0, 255, 0, 255};
+    line.hasClip = true;
+    line.clip = crisp::ui::CtRect{0, 0, 20, 20};
+    crisp::ui::CtPaintCmd ellipse{};
+    ellipse.type = crisp::ui::CtPaintCmdType::kFillEllipse;
+    ellipse.rect = crisp::ui::CtRect{2, 2, 10, 10};
+    ellipse.color = crisp::ui::CtColor{0, 0, 255, 255};
+    ellipse.hasClip = true;
+    ellipse.clip = crisp::ui::CtRect{0, 0, 20, 20};
+    const crisp::ui::CtPaintCmd cmds[] = {fill, textCmd, line, ellipse};
+    gdi.submitCommands(cmds, 4);
     gdi.flush(crisp::ui::CtRegion{});
     EXPECT_TRUE(gdi.present(crisp::ui::CtRect{0, 0, 20, 20}));
     // fontMetrics on a non-empty font.

@@ -272,6 +272,8 @@ private:
     // allocate in deep call chains (MinGW 8.1 1MB default stack).
 };
 
+> **UI8 W1-a 增量注记（经架构审查 PASS，权威规范见 docs/ui/20 rev.3 §2）**：`CtPaintCmd` 追加 POD 字段 `hasClip`（区分无显式裁剪与空裁剪；`CtPainter` 记录命令恒 true）与 `clip`（记录期 `bbox ∩ 当前 clip ∩ surface`）、`end`、`thickness`、`angleStart`、`angleSpan`，枚举 append-only 追加 `kDrawLine=2` / `kFillEllipse=3` / `kDrawArc=4`（W1-d）；`m_cmds[kMaxPaintCmds]` 由约 0.5 MB 增至约 0.8 MB，WARN-2 栈深警告同样适用且更严格（测试中的 `CtPainter` 局部一律堆分配）。三后端显式分派 5 类命令，无 `else` 兜底；公共预算准入 `kMaxQuadsPerCommand=16384` 由 `CtPainter` 记录期统一执行。
+
 
 } // namespace crisp::ui
 ```
